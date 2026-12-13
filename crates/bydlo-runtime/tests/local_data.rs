@@ -49,6 +49,33 @@ fn migrate_and_recover_without_overwriting_original() {
     );
 }
 #[test]
+fn newer_state_with_changed_layout_blocks_recovery_and_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().into());
+    let path = dir.path().join("state.json");
+    let backup = dir.path().join("state.bak");
+    store.save(&State::default()).unwrap();
+    let previous = fs::read(&backup).unwrap();
+    for future in [
+        r#"{"version":99,"state":{},"metadata":{}}"#,
+        r#"{"payload":{},"version":99}"#,
+    ] {
+        fs::write(&path, future).unwrap();
+        assert!(matches!(store.load(), Err(StoreError::Version(99))));
+        assert!(matches!(
+            store.restore_backup(),
+            Err(StoreError::Version(99))
+        ));
+        assert!(matches!(
+            store.save(&State::default()),
+            Err(StoreError::Version(99))
+        ));
+        assert_eq!(fs::read_to_string(&path).unwrap(), future);
+        assert_eq!(fs::read(&backup).unwrap(), previous);
+    }
+}
+
+#[test]
 fn failed_backup_keeps_original_and_newer_schemas_are_refused() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::at(dir.path().into());
