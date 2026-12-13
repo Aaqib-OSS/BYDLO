@@ -208,10 +208,9 @@ macOS поддерживается только на Apple Silicon; упаков
 ### Слияние и обязательные проверки
 
 Автоматического слияния нет: PR сливает мейнтейнер вручную (см. [GIT-WORKFLOW.md](GIT-WORKFLOW.md)).
-В ruleset `main` должно быть правило **Require status checks to pass** с источником GitHub Actions и проверками
-`Build & test (ubuntu-latest)`, `Build & test (windows-latest)`, `Cross-build AmneziaWG for macOS ARM64`,
-`Publish win-x64`, `Publish win-arm64`, `Publish linux-x64`, `Publish linux-arm64`, `Publish osx-arm64`.
-Если переименовать задачи в `ci.yml`, обновите и этот список. Настройка репозитория
+В ruleset `main` правило **Require status checks to pass** с источником GitHub Actions требует две проверки:
+`Build & test (ubuntu-latest)` и `Build & test (windows-latest)`. Сборки установщиков и кросс-сборка AmneziaWG
+выполняются, но слияние не блокируют. Если переименовать задачи в `ci.yml`, обновите и этот список. Настройка репозитория
 **Automatically delete head branches** удаляет рабочие ветки после merge.
 
 ### Ручная проверка Apple Silicon перед релизом
