@@ -13,6 +13,8 @@ use uuid::Uuid;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ImportError {
+    #[error("expected a PNG or JPEG with one readable QR code")]
+    Qr,
     #[error("empty input")]
     Empty,
     #[error("unsupported scheme")]
@@ -49,7 +51,7 @@ fn base64(s: &str) -> Result<String> {
     String::from_utf8(bytes).map_err(|_| E::Encoding)
 }
 
-fn decode(s: &str) -> Result<String> {
+pub(crate) fn decode(s: &str) -> Result<String> {
     if s.split('%').skip(1).any(|part| {
         !part
             .get(..2)
@@ -155,6 +157,23 @@ fn vmess(body: &str) -> Result<ImportedProfile> {
 
 fn auth(scheme: &str, raw: &str, legacy: bool) -> Result<(Protocol, Credentials)> {
     match scheme {
+        "socks" | "http" | "https" => {
+            let protocol = if scheme == "socks" {
+                Protocol::Socks
+            } else {
+                Protocol::Http
+            };
+            let credentials = if raw.is_empty() {
+                Credentials::Anonymous
+            } else {
+                let (username, pw) = raw.split_once(':').ok_or(E::Credentials)?;
+                Credentials::Login {
+                    username: password(&decode(username)?)?,
+                    password: password(&decode(pw)?)?,
+                }
+            };
+            Ok((protocol, credentials))
+        }
         "vless" => Ok((Protocol::Vless, Credentials::Uuid(uuid(&decode(raw)?)?))),
         "trojan" => Ok((
             Protocol::Trojan,
@@ -226,7 +245,7 @@ pub fn parse_link(input: &str) -> Result<ImportedProfile> {
             }
             return Ok(result);
         }
-        "ss" | "vless" | "trojan" | "tuic" | "hysteria2" | "hy2" => {}
+        "socks" | "http" | "https" | "ss" | "vless" | "trojan" | "tuic" | "hysteria2" | "hy2" => {}
         _ => return Err(E::UnknownScheme),
     }
     let (authority, query) = body.split_once('?').unwrap_or((body, ""));
@@ -238,7 +257,12 @@ pub fn parse_link(input: &str) -> Result<ImportedProfile> {
     } else {
         authority
     };
-    let (user, server) = authority.rsplit_once('@').ok_or(E::Credentials)?;
+    let (user, server) = match authority.rsplit_once('@') {
+        Some(("", _)) => return Err(E::Credentials),
+        Some(parts) => parts,
+        None if matches!(scheme.as_str(), "socks" | "http" | "https") => ("", authority),
+        None => return Err(E::Credentials),
+    };
     let (protocol, credentials) = auth(&scheme, user, legacy)?;
     if server.chars().any(char::is_whitespace)
         || server.trim_end_matches('/').contains('/')
@@ -254,7 +278,7 @@ pub fn parse_link(input: &str) -> Result<ImportedProfile> {
         port,
         protocol,
         transport: None,
-        security: None,
+        security: (scheme == "https").then(|| "tls".into()),
         server_name: None,
     };
     let mut options = Vec::new();
@@ -264,6 +288,7 @@ pub fn parse_link(input: &str) -> Result<ImportedProfile> {
         let value = decode(v)?;
         match key.as_str() {
             "type" => profile.transport = Some(value),
+            "security" if scheme == "https" && value != "tls" => return Err(E::Link),
             "security" => profile.security = Some(value),
             "sni" => profile.server_name = Some(value),
             _ => options.push((key, value)),
@@ -327,4 +352,31 @@ pub fn parse_subscription(input: &str) -> Result<Subscription> {
 /// Input is already recognized QR text, never an image or a URL to fetch.
 pub fn parse_qr_text(input: &str) -> Result<Subscription> {
     parse_subscription(input)
+}
+
+/// Bound both the compressed input and the decoded raster before QR detection.
+pub fn parse_qr_image(bytes: &[u8]) -> Result<Subscription> {
+    use image::{ImageFormat, ImageReader, Limits};
+    if bytes.len() > 8 * 1024 * 1024 {
+        return Err(E::Qr);
+    }
+    let format = image::guess_format(bytes).map_err(|_| E::Qr)?;
+    if !matches!(format, ImageFormat::Png | ImageFormat::Jpeg) {
+        return Err(E::Qr);
+    }
+    let mut reader = ImageReader::with_format(std::io::Cursor::new(bytes), format);
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    reader.limits(limits);
+    let pixels = reader.decode().map_err(|_| E::Qr)?.into_luma8();
+    let mut decoder = quircs::Quirc::default();
+    let mut codes = decoder.identify(pixels.width() as usize, pixels.height() as usize, &pixels);
+    let code = codes.next().ok_or(E::Qr)?.map_err(|_| E::Qr)?;
+    if codes.next().is_some() {
+        return Err(E::Qr);
+    }
+    let data = code.decode().map_err(|_| E::Qr)?;
+    parse_qr_text(std::str::from_utf8(&data.payload).map_err(|_| E::Encoding)?)
 }

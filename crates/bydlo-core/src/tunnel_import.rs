@@ -224,3 +224,38 @@ pub fn openvpn(input: &str) -> Result<Secret<String>, Invalid> {
     }
     Ok(Secret::new(out))
 }
+
+/// Explicit WireGuard URI dialect. Reuse the same key and network validation as .conf.
+pub fn wireguard_link(input: &str) -> Result<WireGuard, Invalid> {
+    let url = url::Url::parse(input).map_err(|_| Invalid(0))?;
+    if url.scheme() != "wireguard" || url.password().is_some() || !matches!(url.path(), "" | "/") {
+        return Err(Invalid(0));
+    }
+    let private = crate::import::decode(url.username()).map_err(|_| Invalid(0))?;
+    let server = url.host_str().ok_or(Invalid(0))?;
+    let port = url.port().ok_or(Invalid(0))?;
+    let mut interface = format!("[Interface]\nPrivateKey={private}\n");
+    let mut peer = format!("[Peer]\nEndpoint={server}:{port}\n");
+    let mut allowed = false;
+    for param in url.query().unwrap_or_default().split('&') {
+        let (name, value) = param.split_once('=').ok_or(Invalid(0))?;
+        let value = crate::import::decode(value).map_err(|_| Invalid(0))?;
+        let (section, field) = match name {
+            "address" => (&mut interface, "Address"),
+            "dns" => (&mut interface, "DNS"),
+            "publickey" | "publicKey" => (&mut peer, "PublicKey"),
+            "presharedkey" | "preSharedKey" => (&mut peer, "PresharedKey"),
+            "allowedips" | "allowedIPs" => {
+                allowed = true;
+                (&mut peer, "AllowedIPs")
+            }
+            "keepalive" => (&mut peer, "PersistentKeepalive"),
+            _ => return Err(Invalid(0)),
+        };
+        section.push_str(&format!("{field}={value}\n"));
+    }
+    if !allowed {
+        peer.push_str("AllowedIPs=0.0.0.0/0,::/0\n")
+    }
+    wireguard(&(interface + &peer))
+}

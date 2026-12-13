@@ -76,6 +76,9 @@ impl<K: KeyStore> Vault<K> {
     pub fn write(&self, data: &Secret<impl AsRef<[u8]>>) -> Result<(), VaultError> {
         let _lock = crate::storage::writer_lock(self.path.parent().ok_or(VaultError::Io)?)
             .map_err(|_| VaultError::Io)?;
+        self.write_locked(data)
+    }
+    fn write_locked(&self, data: &Secret<impl AsRef<[u8]>>) -> Result<(), VaultError> {
         let old = match fs::read(&self.path) {
             Ok(bytes) => Some(bytes),
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
@@ -99,5 +102,138 @@ impl<K: KeyStore> Vault<K> {
             )
             .map_err(|_| VaultError::Invalid)?;
         atomic(&self.path, &[MAGIC, &nonce, &encrypted].concat()).map_err(|_| VaultError::Io)
+    }
+}
+
+use crate::storage::SavedProfile;
+use bydlo_core::profile::{Credentials, ImportedProfile, Profile};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use zeroize::Zeroize;
+
+// Private wire format. Never enable serde on Secret or Credentials themselves.
+#[derive(Deserialize, Serialize)]
+enum Auth {
+    Anonymous,
+    Login(String, String),
+    Password(String),
+    Uuid(String),
+    Tuic(String, String),
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    binding: Profile,
+    auth: Auth,
+    options: Vec<(String, String)>,
+}
+impl Drop for Record {
+    fn drop(&mut self) {
+        match &mut self.auth {
+            Auth::Anonymous => (),
+            Auth::Login(a, b) | Auth::Tuic(a, b) => {
+                a.zeroize();
+                b.zeroize()
+            }
+            Auth::Password(s) | Auth::Uuid(s) => s.zeroize(),
+        }
+        for (k, v) in &mut self.options {
+            k.zeroize();
+            v.zeroize()
+        }
+    }
+}
+impl Record {
+    fn new(input: &ImportedProfile) -> Self {
+        let auth = match &input.credentials {
+            Credentials::Anonymous => Auth::Anonymous,
+            Credentials::Login { username, password } => {
+                Auth::Login(username.expose().clone(), password.expose().clone())
+            }
+            Credentials::Password(s) => Auth::Password(s.expose().clone()),
+            Credentials::Uuid(id) => Auth::Uuid(id.expose().to_string()),
+            Credentials::Tuic { uuid, password } => {
+                Auth::Tuic(uuid.expose().to_string(), password.expose().clone())
+            }
+        };
+        let mut binding = input.profile.clone();
+        binding.name = None;
+        Self {
+            binding,
+            auth,
+            options: input.options.expose().clone(),
+        }
+    }
+    fn unlock(&self, profile: &Profile) -> Result<ImportedProfile, VaultError> {
+        // Renaming is harmless. Never send credentials to a modified endpoint.
+        let mut binding = profile.clone();
+        binding.name = None;
+        if binding != self.binding {
+            return Err(VaultError::Invalid);
+        }
+        let credentials = match &self.auth {
+            Auth::Anonymous => Credentials::Anonymous,
+            Auth::Login(user, pw) => Credentials::Login {
+                username: Secret::new(user.clone()),
+                password: Secret::new(pw.clone()),
+            },
+            Auth::Password(pw) => Credentials::Password(Secret::new(pw.clone())),
+            Auth::Uuid(id) => {
+                Credentials::Uuid(Secret::new(id.parse().map_err(|_| VaultError::Invalid)?))
+            }
+            Auth::Tuic(id, pw) => Credentials::Tuic {
+                uuid: Secret::new(id.parse().map_err(|_| VaultError::Invalid)?),
+                password: Secret::new(pw.clone()),
+            },
+        };
+        Ok(ImportedProfile {
+            profile: profile.clone(),
+            credentials,
+            options: Secret::new(self.options.clone()),
+        })
+    }
+}
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Profiles {
+    profiles_v1: BTreeMap<String, Record>,
+}
+impl<K: KeyStore> Vault<K> {
+    fn profiles(&self) -> Result<Profiles, VaultError> {
+        let data = self.read()?;
+        serde_json::from_slice(data.expose()).map_err(|_| VaultError::Invalid)
+    }
+    /// Insert before publishing the public state. Never replace an existing ID:
+    /// recovery of state.bak must still refer to the original credentials.
+    pub fn insert_profile(
+        &self,
+        id: String,
+        input: ImportedProfile,
+    ) -> Result<SavedProfile, VaultError> {
+        let _lock = crate::storage::writer_lock(self.path.parent().ok_or(VaultError::Io)?)
+            .map_err(|_| VaultError::Io)?;
+        let mut data = if self.path.try_exists().map_err(|_| VaultError::Io)? {
+            self.profiles()?
+        } else {
+            Profiles::default()
+        };
+        if id.is_empty() || data.profiles_v1.contains_key(&id) {
+            return Err(VaultError::Invalid);
+        }
+        data.profiles_v1.insert(id.clone(), Record::new(&input));
+        let mut bytes = Zeroizing::new(Vec::new());
+        serde_json::to_writer(&mut *bytes, &data).map_err(|_| VaultError::Invalid)?;
+        self.write_locked(&Secret::new(bytes))?;
+        Ok(SavedProfile {
+            id,
+            profile: input.profile,
+        })
+    }
+    pub fn unlock_profile(&self, saved: &SavedProfile) -> Result<ImportedProfile, VaultError> {
+        self.profiles()?
+            .profiles_v1
+            .get(&saved.id)
+            .ok_or(VaultError::Invalid)?
+            .unlock(&saved.profile)
     }
 }

@@ -40,3 +40,15 @@ pub fn diagnostic_report(output: &str, active: &[Secret<String>]) -> String {
         .map(|line| format!("{:?}\n", engine_event(line, active)))
         .collect()
 }
+
+/// A subscription host may itself contain a credential, e.g. a UUID subdomain.
+pub fn journal_host(host: &str) -> String {
+    if host
+        .split('.')
+        .any(|label| uuid::Uuid::try_parse(label).is_ok())
+    {
+        "[redacted]".to_owned()
+    } else {
+        host.to_owned()
+    }
+}

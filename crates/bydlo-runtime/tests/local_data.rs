@@ -231,3 +231,77 @@ fn mock_start_has_no_requests_or_real_transport() {
     let mock = Client::new(MockTransport);
     assert!(mock.journal().is_empty());
 }
+
+#[test]
+fn encrypted_profiles_are_bound_to_their_original_destination() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().into());
+    let keys = Keys::default();
+    let vault = Vault::new(&store, &keys);
+    let import =
+        || parse_link("trojan://not-for-logs@example.org:443?type=ws&path=private-path").unwrap();
+    let mut saved = vault.insert_profile("a".into(), import()).unwrap();
+    let other = vault
+        .insert_profile(
+            "b".into(),
+            parse_link("https://user:other-secret@example.com:443").unwrap(),
+        )
+        .unwrap();
+    assert!(vault.insert_profile("a".into(), import()).is_err());
+    saved.profile.name = Some("Renamed".into());
+    let restored = vault.unlock_profile(&saved).unwrap();
+    let config = bydlo_core::generate::generate(
+        bydlo_core::config_import::Engine::SingBox,
+        &restored,
+        bydlo_core::generate::Mode::Tun,
+        bydlo_core::generate::Routing::All,
+    )
+    .unwrap();
+    for s in ["not-for-logs", "private-path"] {
+        assert!(config.expose().contains(s));
+        assert!(!diagnostic_report(config.expose(), &[]).contains(s));
+    }
+    assert!(vault.unlock_profile(&other).is_ok());
+    saved.profile.host = "changed.example.org".into();
+    assert!(matches!(
+        vault.unlock_profile(&saved),
+        Err(VaultError::Invalid)
+    ));
+    store
+        .save(&State {
+            profiles: vec![saved, other],
+            ..Default::default()
+        })
+        .unwrap();
+    for file in ["secrets.bin", "state.json"] {
+        let bytes = fs::read(dir.path().join(file)).unwrap();
+        for s in ["not-for-logs", "private-path", "other-secret"] {
+            assert!(!String::from_utf8_lossy(&bytes).contains(s))
+        }
+    }
+}
+
+#[test]
+fn journal_redacts_uuid_hosts_and_bounds_history() {
+    let mut client = Client::new(bydlo_runtime::network::MockTransport);
+    let settings = Default::default();
+    for i in 0..256 {
+        client
+            .request(
+                Trigger::User(Purpose::Component),
+                &settings,
+                &format!("https://host{i}.example.org/"),
+            )
+            .unwrap();
+    }
+    client
+        .request(
+            Trigger::User(Purpose::Subscription),
+            &settings,
+            "https://12345678-1234-4123-8123-123456789abc.example.org/private",
+        )
+        .unwrap();
+    assert_eq!(client.journal().len(), 256);
+    assert_eq!(client.journal()[0].host, "host1.example.org");
+    assert_eq!(client.journal()[255].host, "[redacted]");
+}

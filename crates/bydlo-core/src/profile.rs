@@ -2,7 +2,7 @@
 use std::num::NonZeroU16;
 use uuid::Uuid;
 
-#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
     pub name: Option<String>,
@@ -14,9 +14,11 @@ pub struct Profile {
     pub server_name: Option<String>,
 }
 
-#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum Protocol {
+    Socks,
+    Http,
     Vless,
     Vmess {
         alter_id: u32,
@@ -53,6 +55,11 @@ impl<T> Secret<T> {
 
 #[allow(missing_debug_implementations)] // ADR-0005
 pub enum Credentials {
+    Anonymous,
+    Login {
+        username: Secret<String>,
+        password: Secret<String>,
+    },
     Uuid(Secret<Uuid>),
     Password(Secret<String>),
     Tuic {
