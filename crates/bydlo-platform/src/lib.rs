@@ -35,3 +35,8 @@ impl KeyStore for OsKeyring {
         entry()?.set_secret(key).map_err(|_| KeyringUnavailable)
     }
 }
+
+#[cfg(unix)]
+mod key_file;
+#[cfg(unix)]
+pub use key_file::OwnerKeyFile;
