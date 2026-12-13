@@ -3,6 +3,7 @@
 //! The UI talks only to this crate; it never starts processes or touches the OS directly.
 
 pub mod safety;
+pub mod tg_ws;
 
 pub use bydlo_core::VERSION;
 pub mod network;

@@ -16,6 +16,13 @@
 | Zapret | в разработке | в разработке | не планируется в 0.9 |
 | TgWsProxy | в разработке | в разработке | в разработке |
 
+В `bydlo-runtime` реализованы прямой WSS, резервные TCP, Worker и CF, HTTP/2 для медиа,
+Fake TLS, локальный доступ и PROXY v1. Объём и ограничения описаны в [ADR-0009](adr/0009-tg-ws-proxy.md).
+Режимы MTProto abridged, intermediate и padded intermediate проверены на синтетических данных.
+На Windows мейнтейнер проверил импорт в Telegram Desktop через пример `telegram_check`.
+Зафиксирован обмен данными через WSS без резервного TCP. Остальные транспорты, Linux,
+macOS и интеграция с интерфейсом BYDLO требуют отдельной проверки.
+
 Android — после 0.9.0.
 
 ## BYDLO 0.4
