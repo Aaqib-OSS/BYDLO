@@ -25,7 +25,7 @@ inside a release **before** any catalog is signed with it.
 - `scripts/new-update-signing-key.ps1` needs PowerShell 7 (`pwsh`). Without it, generate the pair with an
   equivalent throwaway .NET program outside the repo (`ECDsa.Create(ECCurve.NamedCurves.nistP256)`,
   `ExportSubjectPublicKeyInfo()` → base64 SPKI, `ExportPkcs8PrivateKeyPem()` → PEM). Do not download tools for it.
-- Follow the normal git flow from `CLAUDE.md`: issue → branch from `developer` → PR into `developer`.
+- Follow the normal git flow from `CLAUDE.md`: issue → branch from `main` → PR into `main`.
 - Verify with the `safe-check` skill. CI's "Update catalog interop" step proves the script and `Bydlo.Core`
   agree and that a non-matching key is refused.
 
