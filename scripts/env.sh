@@ -13,6 +13,8 @@ export NUGET_PLUGINS_CACHE_PATH="$BYDLO_ROOT/.tmp/nuget/plugins-cache"
 export DOTNET_CLI_TELEMETRY_OPTOUT=1
 export DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
 export DOTNET_NOLOGO=1
+# Cargo registry and git caches stay in the checkout; toolchains stay with rustup.
+export CARGO_HOME="$BYDLO_ROOT/.tmp/cargo-home"
 export PIP_CACHE_DIR="$BYDLO_ROOT/.tmp/pip-cache"
 export PYTHONPYCACHEPREFIX="$BYDLO_ROOT/.tmp/pycache"
 # Development safety lock: real network engines refuse to start while this is set.

@@ -12,6 +12,8 @@ $env:NUGET_PLUGINS_CACHE_PATH = Join-Path $root '.tmp/nuget/plugins-cache'
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:DOTNET_SKIP_FIRST_TIME_EXPERIENCE = '1'
 $env:DOTNET_NOLOGO = '1'
+# Cargo registry and git caches stay in the checkout; toolchains stay with rustup.
+$env:CARGO_HOME = Join-Path $root '.tmp/cargo-home'
 $env:PIP_CACHE_DIR = Join-Path $root '.tmp/pip-cache'
 $env:PYTHONPYCACHEPREFIX = Join-Path $root '.tmp/pycache'
 # Development safety lock: real network engines refuse to start while this is set.

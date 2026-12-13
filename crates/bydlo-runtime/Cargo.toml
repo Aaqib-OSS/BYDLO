@@ -1,0 +1,17 @@
+[package]
+name = "bydlo-runtime"
+description = "BYDLO orchestration: engines, supervisor, Mock, safety policy, storage, network client."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+bydlo-core.workspace = true
+bydlo-ipc.workspace = true
+bydlo-platform.workspace = true
+
+[lints]
+workspace = true

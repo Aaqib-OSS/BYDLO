@@ -5,6 +5,23 @@
 - .NET SDK 10.0.100 или новее в той же линейке (см. `global.json`).
 - Git. Bash (на Windows — Git Bash) для скриптов `*.sh` или PowerShell для скриптов `*.ps1`.
 
+## Rust (BYDLO 0.9, в разработке)
+
+Новая кодовая база живёт в Cargo workspace в корне репозитория: `crates/` (библиотеки) и `apps/`
+(приложение и helper), структура — в [ADR-0001](adr/0001-rust-workspace.md). Версия Rust закреплена
+в `rust-toolchain.toml`; rustup установит её сам при первой команде.
+
+```bash
+source scripts/env.sh        # BYDLO_SAFE_DEV=1, кеш cargo в .tmp/cargo-home
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+Пока UI нет (#543), `cargo run -p bydlo -- --mock` только сообщает режим движков. Политика безопасности
+`bydlo_runtime::safety` повторяет правило 0.4: при `BYDLO_SAFE_DEV=1` или в Mock-режиме реальные движки
+и привилегированные операции не запускаются.
+
 ## Обычный запуск с реальными движками
 
 Для сборки нужны Git и .NET SDK 10.0.100 или новее в линейке 10.0 (см. `global.json`),
