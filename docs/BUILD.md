@@ -224,11 +224,11 @@ macOS поддерживается только на Apple Silicon; упаков
 
 ### Слияние и обязательные проверки
 
-Автоматического слияния нет: PR сливает мейнтейнер вручную (см. [GIT-WORKFLOW.md](GIT-WORKFLOW.md)).
-В ruleset `main` правило **Require status checks to pass** с источником GitHub Actions требует две проверки:
-`Build & test (ubuntu-latest)` и `Build & test (windows-latest)`. Сборки установщиков и кросс-сборка AmneziaWG
-выполняются, но слияние не блокируют. Если переименовать задачи в `ci.yml`, обновите и этот список. Настройка репозитория
-**Automatically delete head branches** удаляет рабочие ветки после merge.
+PR сливают вручную или через GitHub auto-merge (см. [GIT-WORKFLOW.md](GIT-WORKFLOW.md)).
+В ruleset `main` правило **Require status checks to pass** с источником GitHub Actions требует проверки Rust
+из `rust.yml`: `Rust (ubuntu-latest)`, `Rust (windows-latest)`, `Rust (macos-latest)` и `cargo deny`.
+Задачи C#-сборки из `ci.yml` выполняются, но слияние не блокируют. Если переименовать задачи в `rust.yml`,
+обновите и этот список. Настройка репозитория **Automatically delete head branches** удаляет рабочие ветки после merge.
 
 ### Ручная проверка Apple Silicon перед релизом
 
