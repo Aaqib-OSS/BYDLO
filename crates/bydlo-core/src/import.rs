@@ -276,8 +276,23 @@ pub fn parse_link(input: &str) -> Result<ImportedProfile> {
     })
 }
 
-/// Import plain or base64 text atomically. Line numbers refer to decoded text.
-pub fn parse_subscription(input: &str) -> Result<Vec<ImportedProfile>> {
+/// A failed link without its potentially sensitive input.
+#[derive(Debug, PartialEq, Eq)]
+pub struct SkippedLine {
+    /// One-based position in the decoded body, including blank lines.
+    pub number: usize,
+    pub error: ImportError,
+}
+
+/// Successful imports contain at least one profile. Both lists preserve input order.
+#[allow(missing_debug_implementations)] // Imported profiles contain secrets.
+pub struct Subscription {
+    pub profiles: Vec<ImportedProfile>,
+    pub skipped: Vec<SkippedLine>,
+}
+
+/// Import plain or base64 text. If every link fails, report the first failure.
+pub fn parse_subscription(input: &str) -> Result<Subscription> {
     let decoded;
     let body = if input.contains("://") {
         input
@@ -286,21 +301,30 @@ pub fn parse_subscription(input: &str) -> Result<Vec<ImportedProfile>> {
         &decoded
     };
     let mut profiles = Vec::new();
+    let mut skipped = Vec::new();
     for (i, line) in body.lines().enumerate() {
-        if !line.trim().is_empty() {
-            profiles.push(parse_link(line).map_err(|source| E::Line {
+        if line.trim().is_empty() {
+            continue;
+        }
+        match parse_link(line) {
+            Ok(profile) => profiles.push(profile),
+            Err(error) => skipped.push(SkippedLine {
                 number: i + 1,
-                source: Box::new(source),
-            })?);
+                error,
+            }),
         }
     }
     if profiles.is_empty() {
-        return Err(E::Empty);
+        let first = skipped.into_iter().next().ok_or(E::Empty)?;
+        return Err(E::Line {
+            number: first.number,
+            source: Box::new(first.error),
+        });
     }
-    Ok(profiles)
+    Ok(Subscription { profiles, skipped })
 }
 
 /// Input is already recognized QR text, never an image or a URL to fetch.
-pub fn parse_qr_text(input: &str) -> Result<Vec<ImportedProfile>> {
+pub fn parse_qr_text(input: &str) -> Result<Subscription> {
     parse_subscription(input)
 }

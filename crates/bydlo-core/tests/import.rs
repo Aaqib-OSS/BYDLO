@@ -30,7 +30,9 @@ fn examples(port: u16) -> Vec<String> {
 
 #[test]
 fn profiles_and_credentials() -> Result<(), E> {
-    let parsed = parse_subscription(&examples(443).join("\r\n"))?;
+    let result = parse_subscription(&examples(443).join("\r\n"))?;
+    assert!(result.skipped.is_empty());
+    let parsed = result.profiles;
     let snapshot = parsed
         .iter()
         .map(|p| format!("{:?}", p.profile))
@@ -104,13 +106,51 @@ fn invalid_inputs() {
     ] {
         assert!(parse_link(bad).is_err());
     }
-    let Err(error) =
-        parse_subscription("hy2://ok@example.net:443\n\nvless://fake-secret@example.net:80")
-    else {
+    assert!(matches!(
+        parse_subscription(&STANDARD.encode(" \r\n")),
+        Err(E::Empty)
+    ));
+    let Err(error) = parse_subscription("\n\nvless://fake-secret@example.net:80\nvmess://!") else {
         panic!()
     };
-    assert!(matches!(error, E::Line { number: 3, .. }));
+    assert!(matches!(&error, E::Line { number: 3, source } if **source == E::Credentials));
     assert!(!format!("{error} {error:?}").contains("fake-secret"));
+}
+
+#[test]
+fn mixed_subscription_keeps_valid_links_and_reports_decoded_positions() -> Result<(), E> {
+    let plain = "hy2://ok@example.net:443\r\nwireguard://fake-secret@example.net:1\r\n\r\nvmess://eA==\r\nbroken\r\ntrojan://ok@example.com:80";
+    for body in [plain.to_owned(), STANDARD.encode(plain)] {
+        for result in [parse_subscription(&body)?, parse_qr_text(&body)?] {
+            let ports: Vec<_> = result
+                .profiles
+                .iter()
+                .map(|p| p.profile.port.get())
+                .collect();
+            assert_eq!(ports, [443, 80]);
+            assert!(!format!("{:?}", result.skipped).contains("fake-secret"));
+            let errors: Vec<_> = result
+                .skipped
+                .into_iter()
+                .map(|s| (s.number, s.error))
+                .collect();
+            assert_eq!(errors, [(2, E::UnknownScheme), (4, E::Json), (5, E::Link)]);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn unsupported_subscription_reports_first_nonblank_line() {
+    let body = "\nwireguard://example.com\nother://example.net";
+    for result in [
+        parse_subscription(body),
+        parse_qr_text(&STANDARD.encode(body)),
+    ] {
+        assert!(
+            matches!(result, Err(E::Line { number: 2, source }) if *source == E::UnknownScheme)
+        );
+    }
 }
 
 proptest! {
@@ -125,10 +165,21 @@ proptest! {
         for body in [link.clone(),STANDARD.encode(link),URL_SAFE_NO_PAD.encode(link)]{
             for result in [parse_subscription(&body),parse_qr_text(&body)]{
                 let Ok(values)=result else{return Err(TestCaseError::fail("body rejected"))};
-                prop_assert_eq!(values.len(),1);
-                prop_assert_eq!(&values[0].profile,&p.profile);
+                prop_assert!(values.skipped.is_empty());
+                prop_assert_eq!(values.profiles.len(),1);
+                prop_assert_eq!(&values.profiles[0].profile,&p.profile);
             }
         }
+    }
+
+    #[test]
+    fn skipped_positions_include_blank_lines(blanks in 0usize..32, port in 1u16..=65535) {
+        let body = format!("{}wireguard://example.net\nhy2://ok@example.com:{port}\ninvalid", "\n".repeat(blanks));
+        let Ok(result) = parse_subscription(&body) else { return Err(TestCaseError::fail("valid link lost")) };
+        prop_assert_eq!(result.profiles.len(), 1);
+        prop_assert_eq!(result.profiles[0].profile.port.get(), port);
+        let numbers: Vec<_> = result.skipped.iter().map(|line| line.number).collect();
+        prop_assert_eq!(numbers, [blanks + 1, blanks + 3]);
     }
 
     #[test]
@@ -147,7 +198,13 @@ fn wrapped_subscription_preserves_order() -> Result<(), E> {
     let encoded = STANDARD.encode(&body);
     let wrapped = format!("{}\r\n{}", &encoded[..64], &encoded[64..]);
     let profiles = |text: &str| {
-        parse_qr_text(text).map(|items| items.into_iter().map(|p| p.profile).collect::<Vec<_>>())
+        parse_qr_text(text).map(|items| {
+            items
+                .profiles
+                .into_iter()
+                .map(|p| p.profile)
+                .collect::<Vec<_>>()
+        })
     };
     assert_eq!(profiles(&wrapped)?, profiles(&body)?);
     Ok(())
