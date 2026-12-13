@@ -210,9 +210,10 @@ mod platform {
     pub(super) fn create(w: &AppWindow) -> Result<Updater, Box<dyn std::error::Error>> {
         let (rgba, width, height) = logo_rgba(w).ok_or("logo is not decodable")?;
         // SNI wants ARGB32 in network byte order.
-        let argb = rgba
-            .chunks_exact(4)
-            .flat_map(|p| [p[3], p[0], p[1], p[2]])
+        let (pixels, _) = rgba.as_chunks::<4>();
+        let argb = pixels
+            .iter()
+            .flat_map(|&[r, g, b, a]| [a, r, g, b])
             .collect();
         let tray = Sni {
             weak: w.as_weak(),
