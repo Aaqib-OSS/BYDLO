@@ -1,0 +1,330 @@
+//! Pure text import. Errors never include the input or underlying decoder messages.
+use crate::profile::{Credentials, ImportedProfile, Profile, Protocol, Secret};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD},
+};
+use percent_encoding::percent_decode_str;
+use serde_json::Value;
+use std::num::NonZeroU16;
+use thiserror::Error;
+use url::{Host, Url};
+use uuid::Uuid;
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum ImportError {
+    #[error("empty input")]
+    Empty,
+    #[error("unsupported scheme")]
+    UnknownScheme,
+    #[error("invalid base64")]
+    Base64,
+    #[error("invalid UTF-8")]
+    Encoding,
+    #[error("invalid link")]
+    Link,
+    #[error("invalid host or port")]
+    Endpoint,
+    #[error("invalid credentials")]
+    Credentials,
+    #[error("invalid VMess JSON")]
+    Json,
+    #[error("line {number}: {source}")]
+    Line {
+        number: usize,
+        source: Box<ImportError>,
+    },
+}
+use ImportError as E;
+type Result<T> = std::result::Result<T, E>;
+
+fn base64(s: &str) -> Result<String> {
+    if s.is_empty() {
+        return Err(E::Empty);
+    }
+    let bytes = [STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD]
+        .iter()
+        .find_map(|engine| engine.decode(s).ok())
+        .ok_or(E::Base64)?;
+    String::from_utf8(bytes).map_err(|_| E::Encoding)
+}
+
+fn decode(s: &str) -> Result<String> {
+    if s.split('%').skip(1).any(|part| {
+        !part
+            .get(..2)
+            .is_some_and(|p| p.bytes().all(|c| c.is_ascii_hexdigit()))
+    }) {
+        return Err(E::Encoding);
+    }
+    let value = percent_decode_str(s)
+        .decode_utf8()
+        .map_err(|_| E::Encoding)?;
+    if value.chars().any(char::is_control) {
+        return Err(E::Encoding);
+    }
+    Ok(value.into_owned())
+}
+
+fn uuid(s: &str) -> Result<Secret<Uuid>> {
+    Uuid::parse_str(s)
+        .map(Secret::new)
+        .map_err(|_| E::Credentials)
+}
+fn password(s: &str) -> Result<Secret<String>> {
+    if s.is_empty() {
+        return Err(E::Credentials);
+    }
+    Ok(Secret::new(s.to_owned()))
+}
+fn host(s: &str) -> Result<String> {
+    if s.is_empty() || s.contains(['@', '/', '?', '#', '\\']) || s.chars().any(char::is_whitespace)
+    {
+        return Err(E::Endpoint);
+    }
+    if let Ok(ip) = s.parse::<std::net::Ipv6Addr>() {
+        return Ok(ip.to_string());
+    }
+    match Host::parse(s).map_err(|_| E::Endpoint)? {
+        Host::Ipv6(ip) => Ok(ip.to_string()),
+        other => Ok(other.to_string()),
+    }
+}
+
+fn vmess(body: &str) -> Result<ImportedProfile> {
+    let json: Value = serde_json::from_str(&base64(body)?).map_err(|_| E::Json)?;
+    let fields = json.as_object().ok_or(E::Json)?;
+    let string = |key: &str| {
+        fields
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    };
+    let number = |key: &str| {
+        fields
+            .get(key)
+            .and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
+    };
+    let port = number("port")
+        .and_then(|n| u16::try_from(n).ok())
+        .and_then(NonZeroU16::new)
+        .ok_or(E::Endpoint)?;
+    let alter_id = if fields.contains_key("aid") {
+        number("aid")
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or(E::Json)?
+    } else {
+        0
+    };
+    let profile = Profile {
+        name: string("ps").map(str::to_owned),
+        host: host(string("add").ok_or(E::Endpoint)?)?,
+        port,
+        protocol: Protocol::Vmess {
+            alter_id,
+            cipher: string("scy").map(str::to_owned),
+        },
+        transport: string("net").map(str::to_owned),
+        security: string("tls").map(str::to_owned),
+        server_name: string("sni").map(str::to_owned),
+    };
+    let credentials = Credentials::Uuid(uuid(string("id").ok_or(E::Credentials)?)?);
+    let options = fields
+        .iter()
+        .filter(|(k, _)| {
+            !matches!(
+                k.as_str(),
+                "id" | "add" | "port" | "aid" | "ps" | "scy" | "net" | "tls" | "sni" | "v"
+            )
+        })
+        .map(|(k, v)| {
+            (
+                k.clone(),
+                v.as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| v.to_string()),
+            )
+        })
+        .collect();
+    Ok(ImportedProfile {
+        profile,
+        credentials,
+        options: Secret::new(options),
+    })
+}
+
+fn auth(scheme: &str, raw: &str, legacy: bool) -> Result<(Protocol, Credentials)> {
+    match scheme {
+        "vless" => Ok((Protocol::Vless, Credentials::Uuid(uuid(&decode(raw)?)?))),
+        "trojan" => Ok((
+            Protocol::Trojan,
+            Credentials::Password(password(&decode(raw)?)?),
+        )),
+        "hy2" | "hysteria2" => Ok((
+            Protocol::Hysteria2,
+            Credentials::Password(password(&decode(raw)?)?),
+        )),
+        "tuic" => {
+            let (id, pw) = raw.split_once(':').ok_or(E::Credentials)?;
+            Ok((
+                Protocol::Tuic,
+                Credentials::Tuic {
+                    uuid: uuid(&decode(id)?)?,
+                    password: password(&decode(pw)?)?,
+                },
+            ))
+        }
+        "ss" => {
+            let user = if legacy {
+                raw.to_owned()
+            } else {
+                let decoded = decode(raw)?;
+                if decoded.contains(':') {
+                    decoded
+                } else {
+                    base64(&decoded)?
+                }
+            };
+            let (method, pw) = user.split_once(':').ok_or(E::Credentials)?;
+            if method.is_empty()
+                || !method
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+            {
+                return Err(E::Credentials);
+            }
+            Ok((
+                Protocol::Shadowsocks {
+                    method: method.to_owned(),
+                },
+                Credentials::Password(password(pw)?),
+            ))
+        }
+        _ => Err(E::UnknownScheme),
+    }
+}
+
+/// Parse a single share link without fetching anything.
+pub fn parse_link(input: &str) -> Result<ImportedProfile> {
+    let input = input.trim();
+    if input.is_empty() {
+        return Err(E::Empty);
+    }
+    if input.chars().any(char::is_control) {
+        return Err(E::Link);
+    }
+    let (scheme, body) = input.split_once("://").ok_or(E::Link)?;
+    let scheme = scheme.to_ascii_lowercase();
+    let (body, name) = body
+        .split_once('#')
+        .map_or((body, None), |(b, n)| (b, Some(n)));
+    match scheme.as_str() {
+        "vmess" => {
+            let mut result = vmess(body)?;
+            if let Some(name) = name {
+                result.profile.name = Some(decode(name)?)
+            }
+            return Ok(result);
+        }
+        "ss" | "vless" | "trojan" | "tuic" | "hysteria2" | "hy2" => {}
+        _ => return Err(E::UnknownScheme),
+    }
+    let (authority, query) = body.split_once('?').unwrap_or((body, ""));
+    let legacy = scheme == "ss" && !authority.contains('@');
+    let expanded;
+    let authority = if legacy {
+        expanded = base64(authority)?;
+        expanded.as_str()
+    } else {
+        authority
+    };
+    let (user, server) = authority.rsplit_once('@').ok_or(E::Credentials)?;
+    let (protocol, credentials) = auth(&scheme, user, legacy)?;
+    if server.chars().any(char::is_whitespace)
+        || server.trim_end_matches('/').contains('/')
+        || server.ends_with("//")
+    {
+        return Err(E::Endpoint);
+    }
+    let url = Url::parse(&format!("profile://{server}")).map_err(|_| E::Endpoint)?;
+    let port = url.port().and_then(NonZeroU16::new).ok_or(E::Endpoint)?;
+    let mut profile = Profile {
+        name: name.map(decode).transpose()?,
+        host: host(url.host_str().ok_or(E::Endpoint)?)?,
+        port,
+        protocol,
+        transport: None,
+        security: None,
+        server_name: None,
+    };
+    let mut options = Vec::new();
+    for pair in query.split('&').filter(|p| !p.is_empty()) {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        let key = decode(k)?;
+        let value = decode(v)?;
+        match key.as_str() {
+            "type" => profile.transport = Some(value),
+            "security" => profile.security = Some(value),
+            "sni" => profile.server_name = Some(value),
+            _ => options.push((key, value)),
+        }
+    }
+    Ok(ImportedProfile {
+        profile,
+        credentials,
+        options: Secret::new(options),
+    })
+}
+
+/// A failed link without its potentially sensitive input.
+#[derive(Debug, PartialEq, Eq)]
+pub struct SkippedLine {
+    /// One-based position in the decoded body, including blank lines.
+    pub number: usize,
+    pub error: ImportError,
+}
+
+/// Successful imports contain at least one profile. Both lists preserve input order.
+#[allow(missing_debug_implementations)] // Imported profiles contain secrets.
+pub struct Subscription {
+    pub profiles: Vec<ImportedProfile>,
+    pub skipped: Vec<SkippedLine>,
+}
+
+/// Import plain or base64 text. If every link fails, report the first failure.
+pub fn parse_subscription(input: &str) -> Result<Subscription> {
+    let decoded;
+    let body = if input.contains("://") {
+        input
+    } else {
+        decoded = base64(&input.split_whitespace().collect::<String>())?;
+        &decoded
+    };
+    let mut profiles = Vec::new();
+    let mut skipped = Vec::new();
+    for (i, line) in body.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        match parse_link(line) {
+            Ok(profile) => profiles.push(profile),
+            Err(error) => skipped.push(SkippedLine {
+                number: i + 1,
+                error,
+            }),
+        }
+    }
+    if profiles.is_empty() {
+        let first = skipped.into_iter().next().ok_or(E::Empty)?;
+        return Err(E::Line {
+            number: first.number,
+            source: Box::new(first.error),
+        });
+    }
+    Ok(Subscription { profiles, skipped })
+}
+
+/// Input is already recognized QR text, never an image or a URL to fetch.
+pub fn parse_qr_text(input: &str) -> Result<Subscription> {
+    parse_subscription(input)
+}

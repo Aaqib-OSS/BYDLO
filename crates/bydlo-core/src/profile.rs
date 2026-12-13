@@ -1,0 +1,68 @@
+//! Public profile data and the separate credentials produced during import.
+use std::num::NonZeroU16;
+use uuid::Uuid;
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Profile {
+    pub name: Option<String>,
+    pub host: String,
+    pub port: NonZeroU16,
+    pub protocol: Protocol,
+    pub transport: Option<String>,
+    pub security: Option<String>,
+    pub server_name: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Protocol {
+    Vless,
+    Vmess {
+        alter_id: u32,
+        cipher: Option<String>,
+    },
+    Trojan,
+    Shadowsocks {
+        method: String,
+    },
+    Hysteria2,
+    Tuic,
+}
+
+/// Only explicit access can reveal a value.
+/// ```compile_fail
+/// use bydlo_core::profile::Secret;
+/// println!("{:?}", Secret::new("value"));
+/// ```
+/// ```compile_fail
+/// use bydlo_core::profile::Secret;
+/// println!("{}", Secret::new("value"));
+/// ```
+#[allow(missing_debug_implementations)] // ADR-0005
+pub struct Secret<T>(T);
+
+impl<T> Secret<T> {
+    pub fn new(value: T) -> Self {
+        Self(value)
+    }
+    pub fn expose(&self) -> &T {
+        &self.0
+    }
+}
+
+#[allow(missing_debug_implementations)] // ADR-0005
+pub enum Credentials {
+    Uuid(Secret<Uuid>),
+    Password(Secret<String>),
+    Tuic {
+        uuid: Secret<Uuid>,
+        password: Secret<String>,
+    },
+}
+
+#[allow(missing_debug_implementations)] // ADR-0005
+pub struct ImportedProfile {
+    pub profile: Profile,
+    pub credentials: Credentials,
+    /// Unclassified parameters can contain keys, tokens, or plugin passwords.
+    pub options: Secret<Vec<(String, String)>>,
+}

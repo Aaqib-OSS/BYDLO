@@ -1,0 +1,7 @@
+Profile { name: Some("Hello world"), host: "example.com", port: 443, protocol: Vless, transport: Some("tcp"), security: Some("reality"), server_name: None }
+Profile { name: None, host: "example.com", port: 443, protocol: Vmess { alter_id: 0, cipher: None }, transport: Some("ws"), security: Some("tls"), server_name: None }
+Profile { name: None, host: "example.com", port: 443, protocol: Trojan, transport: None, security: None, server_name: Some("example.net") }
+Profile { name: None, host: "example.com", port: 443, protocol: Shadowsocks { method: "aes-256-gcm" }, transport: None, security: None, server_name: None }
+Profile { name: None, host: "example.com", port: 443, protocol: Hysteria2, transport: None, security: None, server_name: None }
+Profile { name: None, host: "example.com", port: 443, protocol: Hysteria2, transport: None, security: None, server_name: None }
+Profile { name: None, host: "example.com", port: 443, protocol: Tuic, transport: None, security: None, server_name: None }

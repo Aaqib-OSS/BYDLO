@@ -168,6 +168,7 @@ The model is defined in `docs/adr/0007-git-and-review.md`.
 - No AI `Co-Authored-By` trailers, no agent signatures in commits or PRs.
 - Do not change `git config user.name` / `user.email`. Do not rewrite history to hide or fake authorship.
 - Do not list AI as a project participant in metadata.
+- Use the GitHub CLI (`gh`) for GitHub operations, including issues, PR creation, updates, reviews and merges.
 
 ## 7. Agent configuration locations
 
