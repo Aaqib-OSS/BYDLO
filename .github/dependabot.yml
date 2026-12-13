@@ -1,12 +1,5 @@
 version: 2
 updates:
-  - package-ecosystem: nuget
-    directories:
-      - "/**"
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
-
   - package-ecosystem: cargo
     directory: "/"
     schedule:
@@ -15,12 +8,6 @@ updates:
 
   - package-ecosystem: github-actions
     directory: "/"
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
-
-  - package-ecosystem: gomod
-    directory: "/tools/amneziawg"
     schedule:
       interval: weekly
     open-pull-requests-limit: 5

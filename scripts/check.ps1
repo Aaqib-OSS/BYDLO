@@ -1,10 +1,14 @@
-# Safe project check: restore, build (Release), isolated unit tests.
+# Safe project check: formatting, clippy, isolated tests.
 # Never runs engines, never touches system networking.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'env.ps1')
 Set-Location $env:BYDLO_ROOT
+# Cargo prints progress on stderr; Windows PowerShell would treat it as an error. Check exit codes instead.
+$ErrorActionPreference = 'Continue'
 
-dotnet build BYDLO.slnx -c Release -warnaserror --nologo -v quiet
+cargo fmt --all --check
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-dotnet test tests/Bydlo.Tests/Bydlo.Tests.csproj -c Release --no-build --nologo -v quiet --results-directory .tmp/TestResults
+cargo clippy --workspace --all-targets --locked -- -D warnings
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+cargo test --workspace --locked
 exit $LASTEXITCODE

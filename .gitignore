@@ -1,20 +1,17 @@
 # Local temp, caches and research checkouts
 .tmp/
 artifacts/
-TestResults/
 
-# .NET build output
-bin/
-obj/
-*.user
-*.suo
+# Rust build output
+/target/
+
+# Editors
 .vs/
 .idea/
-*.DotSettings.user
+.vscode/
 
 # Runtime data accidentally created in repo
 *.log
-/engines/cache/
 
 # OS
 .DS_Store
@@ -22,6 +19,3 @@ Thumbs.db
 
 # Claude Code local settings
 .claude/settings.local.json
-
-# Rust build output
-/target/
