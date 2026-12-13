@@ -80,9 +80,21 @@ struct Document<T> {
     state: T,
 }
 
+const CURRENT_VERSION: u64 = 2;
+
 fn decode(bytes: &[u8]) -> Result<State, StoreError> {
-    let doc: Document<serde_json::Value> =
-        serde_json::from_slice(bytes).map_err(|_| StoreError::Damaged)?;
+    let doc: Document<serde_json::Value> = serde_json::from_slice(bytes).map_err(|_| {
+        // A future schema may change the envelope itself. Check its version
+        // before offering recovery, keeping known schemas strict.
+        #[derive(Deserialize)]
+        struct Header {
+            version: u64,
+        }
+        match serde_json::from_slice::<Header>(bytes) {
+            Ok(header) if header.version > CURRENT_VERSION => StoreError::Version(header.version),
+            _ => StoreError::Damaged,
+        }
+    })?;
     match doc.version {
         1 => {
             #[derive(Deserialize)]
@@ -100,7 +112,7 @@ fn decode(bytes: &[u8]) -> Result<State, StoreError> {
                 profiles: old.profiles,
             })
         }
-        2 => serde_json::from_value(doc.state).map_err(|_| StoreError::Damaged),
+        CURRENT_VERSION => serde_json::from_value(doc.state).map_err(|_| StoreError::Damaged),
         v => Err(StoreError::Version(v)),
     }
 }
@@ -141,8 +153,11 @@ impl Store {
     }
     pub fn save(&self, state: &State) -> Result<(), StoreError> {
         let _lock = writer_lock(&self.dir)?;
-        let bytes =
-            serde_json::to_vec(&Document { version: 2, state }).map_err(|_| StoreError::Damaged)?;
+        let bytes = serde_json::to_vec(&Document {
+            version: CURRENT_VERSION,
+            state,
+        })
+        .map_err(|_| StoreError::Damaged)?;
         match fs::read(self.path()) {
             Ok(old) => {
                 decode(&old)?;
