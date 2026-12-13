@@ -1,4 +1,24 @@
 use super::*;
+
+#[test]
+fn diagnostics_exclude_peer_content_and_retain_stage() -> Result<()> {
+    use tokio_tungstenite::tungstenite::{Error as Ws, http::Response};
+    let response = Response::builder()
+        .status(403)
+        .header("location", "https://example.net/fake-secret")
+        .body(Some(b"fake-secret".to_vec()))
+        .map_err(|_| Error::Config)?;
+    let error = websocket_error("upgrade", Ws::Http(Box::new(response)));
+    assert!(matches!(error, Error::HttpStatus(403)));
+    assert!(!format!("{error} {error:?}").contains("fake-secret"));
+    let error = websocket_error("receive", Ws::Io(std::io::Error::other("fake-secret")));
+    assert!(error.to_string().contains("receive"));
+    assert!(!format!("{error} {error:?}").contains("fake-secret"));
+    let tls = rustls::Error::InvalidCertificate(rustls::CertificateError::Expired);
+    let error = websocket_error("upgrade", Ws::Io(std::io::Error::other(tls)));
+    assert!(matches!(error, Error::Certificate));
+    Ok(())
+}
 use aes::cipher::{KeyIvInit, StreamCipher};
 use tokio::io::duplex;
 use tokio_tungstenite::tungstenite::protocol::Role;

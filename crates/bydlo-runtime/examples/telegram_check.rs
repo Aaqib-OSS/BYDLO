@@ -17,6 +17,7 @@ fn read_command() -> io::Result<Option<String>> {
 #[derive(PartialEq, Eq)]
 enum Start {
     Import,
+    Auto,
     Manual,
     Cancel,
 }
@@ -24,6 +25,7 @@ enum Start {
 fn start_choice(command: Option<&str>) -> Start {
     match command {
         Some("" | "open") => Start::Import,
+        Some("auto") => Start::Auto,
         Some("start") => Start::Manual,
         _ => Start::Cancel,
     }
@@ -44,9 +46,10 @@ fn open_telegram(link: &str) {
 
 fn report(stats: &Stats) {
     eprintln!(
-        "Клиентов сейчас {} | WSS {} | отправлено {} Б | получено {} Б | ошибки маршрутов {} | ошибки сеансов {}",
+        "Клиентов сейчас {} | WSS {} | TCP {} | отправлено {} Б | получено {} Б | ошибки маршрутов {} | ошибки сеансов {}",
         stats.active.load(Relaxed),
         stats.ws.load(Relaxed),
+        stats.tcp.load(Relaxed),
         stats.bytes_up.load(Relaxed),
         stats.bytes_down.load(Relaxed),
         stats.route_errors.load(Relaxed),
@@ -70,8 +73,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let policy = SafetyPolicy::from_process();
     policy.ensure_allowed(GuardedAction::StartEngine)?;
     eprintln!("BYDLO · Ручная проверка Telegram Desktop через WSS");
-    eprintln!("Только этот компьютер. Запасные маршруты и обновление доменов отключены.");
-    eprintln!("Enter — запустить и открыть импорт в Telegram Desktop");
+    eprintln!("Только этот компьютер. Обновление доменов отключено.");
+    eprintln!("Enter — только WSS и импорт в Telegram Desktop");
+    eprintln!("auto — WSS с резервным TCP и импорт в Telegram Desktop");
     eprintln!("start — только запустить прокси · q — выйти");
     let choice = start_choice(read_command()?.as_deref());
     if choice == Start::Cancel {
@@ -79,7 +83,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     }
     let config = Config {
         port: 0,
-        tcp_fallback: false,
+        tcp_fallback: choice == Start::Auto,
         ..Config::default()
     };
     let proxy = TgWsProxy::bind_with_config(&policy, config, TgWsProxy::generate_secret()?).await?;
@@ -95,7 +99,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     std::thread::Builder::new()
         .name("manual-input".into())
         .spawn(move || {
-            if choice == Start::Import {
+            if matches!(choice, Start::Import | Start::Auto) {
                 open_telegram(link.expose());
             }
             while let Ok(Some(command)) = read_command() {
@@ -124,15 +128,38 @@ async fn run() -> Result<(), Box<dyn Error>> {
             }
             let _ = stop.send(());
         })?;
-    let result = proxy
-        .serve(
-            async {
-                let _ = stopped.await;
-            },
-            |host| eprintln!("Подключение WSS к {host}"),
-            |error| eprintln!("Ошибка сеанса. {error}"),
-        )
-        .await;
+    let serve = proxy.serve(
+        async {
+            let _ = stopped.await;
+        },
+        |host| {
+            if host.parse::<std::net::IpAddr>().is_ok() {
+                eprintln!("Попытка резервного TCP-подключения");
+            } else {
+                eprintln!("Попытка WSS · {host}");
+            }
+        },
+        |error| eprintln!("Ошибка сеанса. {error}"),
+    );
+    tokio::pin!(serve);
+    let mut reported = false;
+    let mut ticks = 0u64;
+    let result = loop {
+        tokio::select! {
+            result = &mut serve => break result,
+            _ = tokio::time::sleep(std::time::Duration::from_secs(2)), if !reported => {
+                ticks += 1;
+                if stats.bytes_up.load(Relaxed) > 0 && stats.bytes_down.load(Relaxed) > 0 {
+                    eprintln!("Данные передаются в обе стороны. Проверьте доставку сообщения в Telegram.");
+                    report(&stats);
+                    reported = true;
+                } else if ticks.is_multiple_of(5) {
+                    eprintln!("Пока нет обмена в обе стороны.");
+                    report(&stats);
+                }
+            }
+        }
+    };
     report(&stats);
     result?;
     eprintln!("Проверка завершена. Восстановите прежние настройки Telegram.");
@@ -149,6 +176,7 @@ mod tests {
             assert!(start_choice(command) == Start::Import);
         }
         assert!(start_choice(Some("start")) == Start::Manual);
+        assert!(start_choice(Some("auto")) == Start::Auto);
         for command in [None, Some("q"), Some("key"), Some("unexpected")] {
             assert!(start_choice(command) == Start::Cancel);
         }

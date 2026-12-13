@@ -39,7 +39,7 @@ use tokio::{
     time::timeout,
 };
 use tokio_tungstenite::{
-    MaybeTlsStream, WebSocketStream, connect_async_with_config,
+    MaybeTlsStream, WebSocketStream,
     tungstenite::{Message, client::IntoClientRequest, protocol::WebSocketConfig},
 };
 use zeroize::Zeroizing;
@@ -72,8 +72,56 @@ pub enum Error {
     Random,
     #[error("Telegram upstream unavailable")]
     Upstream,
+    #[error("DC {dc} · {transport}: {source}")]
+    Route {
+        dc: i16,
+        transport: &'static str,
+        source: Box<Error>,
+    },
+    #[error("retry delay active for DC {0}")]
+    Backoff(i16),
+    #[error("DNS: {0:?}")]
+    Dns(std::io::ErrorKind),
+    #[error("TCP: {0:?}")]
+    Tcp(std::io::ErrorKind),
+    #[error("TLS certificate rejected")]
+    Certificate,
+    #[error("TLS handshake failed")]
+    Tls,
+    #[error("WebSocket upgrade: HTTP {0}")]
+    HttpStatus(u16),
+    #[error("WebSocket subprotocol mismatch")]
+    Subprotocol,
+    #[error("WebSocket {0}: {1:?}")]
+    WsIo(&'static str, std::io::ErrorKind),
+    #[error("WebSocket {0}: peer closed connection")]
+    Closed(&'static str),
+    #[error("WebSocket {0}: invalid protocol or frame")]
+    Protocol(&'static str),
     #[error("Telegram session timed out")]
     Timeout,
+}
+
+// Keep peer-provided headers, body, close reason and nested I/O messages out of errors.
+fn websocket_error(stage: &'static str, error: tokio_tungstenite::tungstenite::Error) -> Error {
+    use tokio_tungstenite::tungstenite::{Error as Ws, error::ProtocolError};
+    match error {
+        Ws::Http(response) => Error::HttpStatus(response.status().as_u16()),
+        Ws::Io(io) => match io
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<rustls::Error>())
+        {
+            Some(rustls::Error::InvalidCertificate(_)) => Error::Certificate,
+            Some(_) => Error::Tls,
+            None => Error::WsIo(stage, io.kind()),
+        },
+        Ws::Tls(_) => Error::Tls,
+        Ws::Protocol(ProtocolError::SecWebSocketSubProtocolError(_)) => Error::Subprotocol,
+        Ws::AlreadyClosed
+        | Ws::ConnectionClosed
+        | Ws::Protocol(ProtocolError::ResetWithoutClosingHandshake) => Error::Closed(stage),
+        _ => Error::Protocol(stage),
+    }
 }
 
 impl From<std::io::Error> for Error {
@@ -298,8 +346,15 @@ async fn relay<C: AsyncRead + AsyncWrite + Unpin>(
         .await
         .map_err(|_| Error::Timeout)??;
     let session = Session::accept(&init, key)?;
+    let dc = session.dc;
     match router.connect(&session).await? {
-        Connected::Web(ws) => bridge(client, *ws, session, &router.stats).await,
+        Connected::Web(ws) => bridge(client, *ws, session, &router.stats)
+            .await
+            .map_err(|source| Error::Route {
+                dc,
+                transport: "WebSocket",
+                source: Box::new(source),
+            }),
         Connected::Http(host) => http2::bridge(client, session, router, &host).await,
         Connected::Tcp(stream) => {
             tcp_bridge(
@@ -362,16 +417,17 @@ where
     // Keep the packet reader alive while replies arrive, including partial headers.
     let upload = async {
         while let Some(packet) = session.upload.packet(&mut reader, session.abridged).await? {
-            stats.bytes_up.fetch_add(packet.len() as u64, Relaxed);
+            let size = packet.len() as u64;
             sink.send(Message::binary(packet))
                 .await
-                .map_err(|_| Error::Upstream)?;
+                .map_err(|e| websocket_error("send", e))?;
+            stats.bytes_up.fetch_add(size, Relaxed);
         }
         Ok(())
     };
     let download = async {
         while let Some(message) = source.next().await {
-            match message.map_err(|_| Error::Upstream)? {
+            match message.map_err(|e| websocket_error("receive", e))? {
                 Message::Binary(data) => {
                     let mut reply = data.to_vec();
                     session.download.translate(&mut reply);
@@ -380,7 +436,7 @@ where
                 }
                 Message::Close(_) => break,
                 Message::Ping(_) | Message::Pong(_) => continue,
-                _ => return Err(Error::Upstream),
+                _ => return Err(Error::Protocol("receive")),
             }
         }
         Ok(())

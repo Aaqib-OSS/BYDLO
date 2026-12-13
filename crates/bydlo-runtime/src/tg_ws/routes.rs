@@ -19,6 +19,22 @@ pub(super) enum Route {
     Tcp(Ipv4Addr),
 }
 
+impl Route {
+    fn failure(&self, dc: i16, source: Error) -> Error {
+        let transport = match self {
+            Self::Web { tls: true, .. } => "WSS",
+            Self::Web { .. } => "WS",
+            Self::Http(_) => "HTTP/2",
+            Self::Tcp(_) => "TCP",
+        };
+        Error::Route {
+            dc,
+            transport,
+            source: Box::new(source),
+        }
+    }
+}
+
 fn address(dc: u16, test: bool) -> Result<Ipv4Addr> {
     let bytes = match (dc, test) {
         (1, false) => [149, 154, 175, 50],
@@ -162,12 +178,24 @@ impl Router {
             .max_frame_size(Some(LIMIT))
             .max_message_size(Some(LIMIT));
         (self.log)(host);
-        let result = if let Some(ip) = ip {
-            let stream = TcpStream::connect((*ip, 443)).await?;
-            tokio_tungstenite::client_async_tls_with_config(req, stream, Some(config), None).await
+        let port = if *tls { 443 } else { 80 };
+        let addresses = if let Some(ip) = ip {
+            vec![std::net::SocketAddr::from((*ip, port))]
         } else {
-            connect_async_with_config(req, Some(config), true).await
+            tokio::net::lookup_host((host.as_str(), port))
+                .await
+                .map_err(|e| Error::Dns(e.kind()))?
+                .collect::<Vec<_>>()
         };
+        if addresses.is_empty() {
+            return Err(Error::Dns(std::io::ErrorKind::NotFound));
+        }
+        let stream = TcpStream::connect(addresses.as_slice())
+            .await
+            .map_err(|e| Error::Tcp(e.kind()))?;
+        stream.set_nodelay(true).map_err(|e| Error::Tcp(e.kind()))?;
+        let result =
+            tokio_tungstenite::client_async_tls_with_config(req, stream, Some(config), None).await;
         if let Err(tokio_tungstenite::tungstenite::Error::Http(response)) = &result
             && path.contains('?')
             && response.status() == 429
@@ -183,7 +211,9 @@ impl Router {
                 .worker_reset
                 .insert(host.clone(), until);
         }
-        result.map(|(ws, _)| ws).map_err(|_| Error::Upstream)
+        result
+            .map(|(ws, _)| ws)
+            .map_err(|e| websocket_error("upgrade", e))
     }
 
     pub(super) async fn update_domains(&self, names: Vec<String>) {
@@ -234,7 +264,9 @@ impl Router {
         match route {
             Route::Tcp(ip) => {
                 (self.log)(&ip.to_string());
-                let mut stream = TcpStream::connect((*ip, 443)).await?;
+                let mut stream = TcpStream::connect((*ip, 443))
+                    .await
+                    .map_err(|e| Error::Tcp(e.kind()))?;
                 stream.write_all(&session.init).await?;
                 Ok(Connected::Tcp(stream))
             }
@@ -279,7 +311,7 @@ impl Router {
                         let mut ws = self.dial_ws(route).await?;
                         ws.send(Message::binary(session.init.to_vec()))
                             .await
-                            .map_err(|_| Error::Upstream)?;
+                            .map_err(|e| websocket_error("init", e))?;
                         ws
                     }
                 };
@@ -314,6 +346,7 @@ impl Router {
             }
         }
         let deadline = Instant::now() + Duration::from_secs(45);
+        let mut last = Error::Backoff(s.dc);
         for route in routes {
             if self.state.lock().await.blocked(&route, Instant::now()) {
                 continue;
@@ -328,27 +361,30 @@ impl Router {
                 continue;
             }
             let until = end.min(Instant::now() + DEADLINE);
-            if let Ok(Ok(connected)) = tokio::time::timeout_at(until, self.attempt(&route, s)).await
-            {
-                let mut state = self.state.lock().await;
-                state.retry.remove(&route);
-                match &route {
-                    Route::Web { cf, .. } => {
-                        self.stats.ws.fetch_add(1, Relaxed);
-                        if *cf {
+            match tokio::time::timeout_at(until, self.attempt(&route, s)).await {
+                Err(_) => last = route.failure(s.dc, Error::Timeout),
+                Ok(Err(error)) => last = route.failure(s.dc, error),
+                Ok(Ok(connected)) => {
+                    let mut state = self.state.lock().await;
+                    state.retry.remove(&route);
+                    match &route {
+                        Route::Web { cf, .. } => {
+                            self.stats.ws.fetch_add(1, Relaxed);
+                            if *cf {
+                                self.stats.cf.fetch_add(1, Relaxed);
+                            }
+                        }
+                        Route::Tcp(_) => {
+                            self.stats.tcp.fetch_add(1, Relaxed);
+                        }
+                        Route::Http(_) => {
+                            self.stats.h2.fetch_add(1, Relaxed);
                             self.stats.cf.fetch_add(1, Relaxed);
                         }
                     }
-                    Route::Tcp(_) => {
-                        self.stats.tcp.fetch_add(1, Relaxed);
-                    }
-                    Route::Http(_) => {
-                        self.stats.h2.fetch_add(1, Relaxed);
-                        self.stats.cf.fetch_add(1, Relaxed);
-                    }
+                    state.preferred.insert(key, route);
+                    return Ok(connected);
                 }
-                state.preferred.insert(key, route);
-                return Ok(connected);
             }
             self.stats.route_errors.fetch_add(1, Relaxed);
             let mut state = self.state.lock().await;
@@ -356,7 +392,7 @@ impl Router {
             *count = (*count + 1).min(7);
             *until = Instant::now() + Duration::from_secs(1 << *count);
         }
-        Err(Error::Upstream)
+        Err(last)
     }
 }
 #[cfg(test)]
