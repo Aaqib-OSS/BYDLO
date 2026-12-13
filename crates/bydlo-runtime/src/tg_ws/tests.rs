@@ -58,8 +58,8 @@ async fn intermediate_preserves_length_and_payload() -> Result<()> {
 
 #[test]
 fn websocket_handshake_is_binary_and_contains_no_credentials() -> Result<()> {
-    for (test, path) in [(true, "/apiws_test"), (false, "/apiws")] {
-        let req = request("example.com", test)?;
+    for path in ["/apiws_test", "/apiws"] {
+        let req = request(&format!("wss://example.com{path}"))?;
         assert_eq!(req.uri().scheme_str(), Some("wss"));
         assert_eq!(req.uri().path(), path);
         assert!(req.uri().query().is_none());
@@ -113,11 +113,44 @@ fn policy_and_local_address_are_checked_without_binding() -> Result<()> {
         |key| (key == crate::safety::SAFE_DEV_VAR).then(|| "1".into()),
         std::iter::empty::<&str>(),
     );
-    assert!(matches!(local_address(&locked, 0), Err(Error::Refused(_))));
-    assert!(matches!(local_address(&policy, 443), Err(Error::Port)));
-    assert_eq!(local_address(&policy, 0)?, (Ipv4Addr::LOCALHOST, 0));
     assert!(matches!(
-        local_address(&policy.with_saved_mock(true), 5555),
+        local_address(
+            &locked,
+            &Config {
+                port: 0,
+                ..Config::default()
+            }
+        ),
+        Err(Error::Refused(_))
+    ));
+    assert!(matches!(
+        local_address(
+            &policy,
+            &Config {
+                port: 443,
+                ..Config::default()
+            }
+        ),
+        Err(Error::Port)
+    ));
+    assert_eq!(
+        local_address(
+            &policy,
+            &Config {
+                port: 0,
+                ..Config::default()
+            }
+        )?,
+        (Ipv4Addr::LOCALHOST, 0)
+    );
+    assert!(matches!(
+        local_address(
+            &policy.with_saved_mock(true),
+            &Config {
+                port: 5555,
+                ..Config::default()
+            }
+        ),
         Err(Error::Refused(_))
     ));
     Ok(())
@@ -125,7 +158,7 @@ fn policy_and_local_address_are_checked_without_binding() -> Result<()> {
 
 #[test]
 fn link_uses_the_bound_port_and_padded_secret() {
-    let link = telegram_link(41234, &[0x0b; 16]);
+    let link = telegram_link(&Config::default(), 41234, &[0x0b; 16]);
     assert!(
         link.expose()
             .starts_with("tg://proxy?server=127.0.0.1&port=41234&secret=dd")
@@ -137,9 +170,13 @@ fn link_uses_the_bound_port_and_padded_secret() {
 async fn full_duplex_bridge_uses_only_in_memory_streams() -> Result<()> {
     let (mut app, proxy) = duplex(32);
     let (local, remote) = duplex(256);
-    let ws = WebSocketStream::from_raw_socket(local, Role::Client, None).await;
+    let mut ws = WebSocketStream::from_raw_socket(local, Role::Client, None).await;
     let mut peer = WebSocketStream::from_raw_socket(remote, Role::Server, None).await;
     let session = Session::accept(&header(PADDED), &KEY)?;
+    ws.send(Message::binary(session.init.to_vec()))
+        .await
+        .map_err(|_| Error::Upstream)?;
+    let stats = Stats::default();
     let exercise = async {
         let Some(Ok(Message::Binary(init))) = peer.next().await else {
             panic!("expected init")
@@ -178,9 +215,249 @@ async fn full_duplex_bridge_uses_only_in_memory_streams() -> Result<()> {
         Ok::<(), Error>(())
     };
     timeout(Duration::from_secs(3), async {
-        tokio::try_join!(bridge(proxy, ws, session), exercise)
+        tokio::try_join!(bridge(proxy, ws, session, &stats), exercise)
     })
     .await
     .map_err(|_| Error::Timeout)??;
     Ok(())
+}
+
+#[test]
+fn defaults_keep_remote_inputs_off_and_validate_private_listeners() {
+    let mut cfg = Config::default();
+    assert!(cfg.listen.is_loopback() && !cfg.refresh_domains && cfg.trusted_proxy.is_none());
+    cfg.listen = Ipv4Addr::UNSPECIFIED;
+    assert!(cfg.validate().is_err());
+    cfg.listen = Ipv4Addr::new(192, 168, 1, 4);
+    cfg.trusted_proxy = Some(Ipv4Addr::new(192, 168, 1, 5));
+    assert!(cfg.validate().is_ok());
+    assert!(config::check_peer(&cfg, Ipv4Addr::LOCALHOST).is_err());
+    assert!(config::check_peer(&cfg, Ipv4Addr::new(192, 168, 1, 5)).is_ok());
+    cfg.worker_domains.push("example.net/invalid".into());
+    assert!(cfg.validate().is_err());
+}
+
+#[tokio::test]
+async fn proxy_v1_is_bounded_and_preserves_the_client_message() -> Result<()> {
+    let mut bytes = &b"PROXY TCP4 192.168.1.1 192.168.1.2 4444 1443\r\nhello"[..];
+    config::proxy_header(&mut bytes).await?;
+    assert_eq!(bytes, b"hello");
+    for text in [
+        "PROXY TCP4 bad bad 0 0\r\n",
+        "PROXY UNKNOWN\n",
+        "PROXY UNKNOWN",
+    ] {
+        assert!(config::proxy_header(&mut text.as_bytes()).await.is_err());
+    }
+    assert!(config::proxy_header(&mut &[b'x'; 109][..]).await.is_err());
+    Ok(())
+}
+
+#[test]
+fn imported_domains_are_normalized_and_require_quorum() -> Result<()> {
+    let domains = config::parse_list(
+        "# test\r\nExample.net\nexample.net\na.example.net\nexample.com\n127.0.0.1\nhttp://example.net\n",
+    )?;
+    assert_eq!(domains.len(), 3);
+    assert_eq!(domains[0], "example.net");
+    assert!(domains[2].ends_with(".co.uk"));
+    assert!(config::parse_list("example.net\ninvalid\nexample.net").is_err());
+    Ok(())
+}
+
+#[test]
+fn fallback_plan_separates_media_workers_and_test_dcs() -> Result<()> {
+    use routes::Route;
+    let mut cfg = Config {
+        cf_domains: vec!["example.com".into()],
+        worker_domains: vec!["example.net".into()],
+        ..Config::default()
+    };
+    let s = Session::accept(&header(PADDED), &KEY)?;
+    let plan = routes::plan(&s, &cfg)?;
+    assert!(
+        matches!(plan.as_slice(),[Route::Web{cf:false,..},Route::Web{cf:false,..},Route::Web{path,..},Route::Http(_),Route::Web{cf:true,..},Route::Tcp(_)] if path.ends_with("&dc=2"))
+    );
+    cfg.force_test_dc = true;
+    let plan = routes::plan(&s, &cfg)?;
+    assert!(matches!(&plan[0],Route::Web{path,..} if path=="apiws_test"));
+    assert!(!plan.iter().any(|r| matches!(r, Route::Http(_))));
+    cfg.force_test_dc = false;
+    cfg.plain_cf = true;
+    cfg.tcp_fallback = false;
+    assert!(
+        routes::plan(&s, &cfg)?
+            .iter()
+            .all(|r| matches!(r,Route::Web{tls,cf,..} if tls!=cf))
+    );
+    Ok(())
+}
+
+#[test]
+fn native_media_strips_padding_and_rebuilds_headers() -> Result<()> {
+    let mut body = vec![0; 24];
+    body[16] = 4;
+    for (short, padded) in [(true, false), (false, false), (false, true)] {
+        let frame = http2::frame(&body, short, padded)?;
+        assert_eq!(http2::body(frame, if short { 1 } else { 4 }, padded)?, body);
+    }
+    assert_eq!(
+        &http2::frame(&[1; 508], true, false)?[..4],
+        &[127, 127, 0, 0]
+    );
+    assert!(http2::body(vec![0; 24], 4, true).is_err());
+    assert!(http2::frame(&[0; 3], false, false).is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn tcp_fallback_translates_both_streams_and_counts_bytes() -> Result<()> {
+    let (mut app, client) = duplex(64);
+    let (remote, mut peer) = duplex(64);
+    let session = Session::accept(&header(PADDED), &KEY)?;
+    let mut rx = relay_cipher(&session.init[8..56]);
+    rx.apply_keystream(&mut [0; 64]);
+    let mut tx = relay_cipher(
+        &session.init[8..56]
+            .iter()
+            .rev()
+            .copied()
+            .collect::<Vec<_>>(),
+    );
+    let stats = Stats::default();
+    let check = async {
+        app.write_all(&[145, 219, 0, 68]).await?;
+        let mut data = [0; 4];
+        peer.read_exact(&mut data).await?;
+        rx.apply_keystream(&mut data);
+        assert_eq!(data, [4, 0, 0, 128]);
+        data = [1, 2, 3, 4];
+        tx.apply_keystream(&mut data);
+        peer.write_all(&data).await?;
+        app.read_exact(&mut data).await?;
+        assert_eq!(data, [191, 150, 123, 123]);
+        app.shutdown().await?;
+        Ok::<_, Error>(())
+    };
+    timeout(Duration::from_secs(2), async {
+        tokio::try_join!(check, tcp_bridge(client, remote, session, &stats, 2))
+    })
+    .await
+    .map_err(|_| Error::Timeout)??;
+    assert_eq!(stats.bytes_up.load(Relaxed), 4);
+    assert_eq!(stats.bytes_down.load(Relaxed), 4);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ee_records_allow_ccs_and_simultaneous_replies() -> Result<()> {
+    let (mut wire, stream) = duplex(128);
+    let (pipe, mut app) = duplex(128);
+    let check = async {
+        wire.write_all(&[20, 3, 3, 0, 1, 1, 23, 3, 3, 0, 2, 7, 8])
+            .await?;
+        let mut bytes = [0; 2];
+        app.read_exact(&mut bytes).await?;
+        assert_eq!(bytes, [7, 8]);
+        app.write_all(&bytes).await?;
+        let mut response = [0; 7];
+        wire.read_exact(&mut response).await?;
+        assert_eq!(response, [23, 3, 3, 0, 2, 7, 8]);
+        Ok::<_, Error>(())
+    };
+    timeout(Duration::from_secs(2), async {
+        tokio::select! {
+            result = check => result,
+            _ = records::pump(stream,pipe) => Err(Error::Socket),
+        }
+    })
+    .await
+    .map_err(|_| Error::Timeout)?
+}
+
+#[tokio::test]
+async fn ee_handshakes_reject_stale_repeated_or_modified_messages() -> Result<()> {
+    use hmac::{Hmac, Mac};
+    let mut hello = [0; 76];
+    hello[0] = 22;
+    hello[5] = 1;
+    hello[43] = 32;
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&KEY).map_err(|_| Error::Handshake)?;
+    mac.update(&hello);
+    hello[11..43].copy_from_slice(&mac.finalize().into_bytes());
+    for (dest, time) in hello[39..43].iter_mut().zip(1000u32.to_le_bytes()) {
+        *dest ^= time
+    }
+    let replay = records::Replay::default();
+    assert!(replay.verify(&mut hello.clone(), &KEY, 2000).await.is_err());
+    assert!(
+        replay
+            .verify(&mut hello.clone(), &[0; 16], 1000)
+            .await
+            .is_err()
+    );
+    replay.verify(&mut hello.clone(), &KEY, 1000).await?;
+    assert!(replay.verify(&mut hello, &KEY, 1000).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn ee_server_response_authenticates_all_records() -> Result<()> {
+    use hmac::{Hmac, Mac};
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let mut hello = [0; 80];
+    hello[..11].copy_from_slice(&[22, 3, 1, 0, 75, 1, 0, 0, 71, 3, 3]);
+    hello[43] = 32;
+    hello[44..76].fill(33);
+    hello[76..].copy_from_slice(&[0, 2, 19, 3]);
+    let mut hash = Hmac::<sha2::Sha256>::new_from_slice(&KEY).map_err(|_| Error::Handshake)?;
+    hash.update(&hello);
+    hello[11..43].copy_from_slice(&hash.finalize().into_bytes());
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| Error::Handshake)?
+        .as_secs() as u32;
+    for (dest, time) in hello[39..43].iter_mut().zip(now.to_le_bytes()) {
+        *dest ^= time
+    }
+    let (mut client, mut server) = duplex(4096);
+    client.write_all(&hello).await?;
+    records::handshake(&mut server, &KEY, &records::Replay::default()).await?;
+    drop(server);
+    let mut response = Vec::new();
+    client.read_to_end(&mut response).await?;
+    assert_eq!(&response[44..76], &hello[44..76]);
+    assert_eq!(&response[76..78], &[19, 3]);
+    let mut signature = [0; 32];
+    signature.copy_from_slice(&response[11..43]);
+    response[11..43].fill(0);
+    let mut hash = Hmac::<sha2::Sha256>::new_from_slice(&KEY).map_err(|_| Error::Handshake)?;
+    hash.update(&hello[11..43]);
+    hash.update(&response);
+    assert!(hash.verify_slice(&signature).is_ok());
+    let mut cursor = 0;
+    for kind in [22, 20, 23] {
+        assert_eq!(response[cursor], kind);
+        cursor += 5 + usize::from(u16::from_be_bytes([
+            response[cursor + 3],
+            response[cursor + 4],
+        ]));
+    }
+    assert_eq!(response.len(), cursor);
+    Ok(())
+}
+
+#[test]
+fn ee_link_contains_private_interface_and_domain() {
+    let cfg = Config {
+        listen: Ipv4Addr::new(192, 168, 1, 20),
+        fake_tls_domain: Some("example.net".into()),
+        ..Config::default()
+    };
+    let link = telegram_link(&cfg, 1443, &KEY);
+    assert!(
+        link.expose()
+            .starts_with("tg://proxy?server=192.168.1.20&port=1443&secret=ee")
+    );
+    assert!(link.expose().ends_with("6578616d706c652e6e6574"));
 }

@@ -24,6 +24,7 @@ pub(super) struct Session {
     pub(super) upload: Direction,
     pub(super) download: Direction,
     pub(super) abridged: bool,
+    pub(super) padded: bool,
 }
 
 fn cipher(init: &[u8; 64], reverse: bool, secret: Option<&[u8; 16]>) -> Cipher {
@@ -95,6 +96,7 @@ impl Session {
             test,
             init,
             abridged: tag == ABRIDGED,
+            padded: tag == PADDED,
             upload: Direction {
                 input: decrypt,
                 output: encrypt,
@@ -113,12 +115,28 @@ impl Direction {
         self.output.apply_keystream(bytes);
     }
 
-    // Read exact packet boundaries even if TCP coalesces or fragments messages.
+    pub(super) fn reply(&mut self, bytes: &mut [u8]) {
+        self.output.apply_keystream(bytes);
+    }
+
     pub(super) async fn packet(
         &mut self,
         reader: &mut (impl AsyncRead + Unpin),
         abridged: bool,
     ) -> Result<Option<Vec<u8>>> {
+        let Some((mut data, _)) = self.plain_packet(reader, abridged).await? else {
+            return Ok(None);
+        };
+        self.output.apply_keystream(&mut data);
+        Ok(Some(data))
+    }
+
+    // Read exact packet boundaries even if TCP coalesces or fragments messages.
+    pub(super) async fn plain_packet(
+        &mut self,
+        reader: &mut (impl AsyncRead + Unpin),
+        abridged: bool,
+    ) -> Result<Option<(Vec<u8>, usize)>> {
         let mut header = [0; 4];
         if reader.read(&mut header[..1]).await? == 0 {
             return Ok(None);
@@ -146,7 +164,6 @@ impl Direction {
         bytes[..prefix].copy_from_slice(&header[..prefix]);
         reader.read_exact(&mut bytes[prefix..]).await?;
         self.input.apply_keystream(&mut bytes[prefix..]);
-        self.output.apply_keystream(&mut bytes);
-        Ok(Some(bytes))
+        Ok(Some((bytes, prefix)))
     }
 }

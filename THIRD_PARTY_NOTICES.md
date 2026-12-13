@@ -17,7 +17,7 @@ BYDLO распространяется по лицензии GPL-3.0-or-later.
 
 ### TgWsProxy
 
-Модуль `bydlo_runtime::tg_ws` содержит порт прямого транспорта
+Модуль `bydlo_runtime::tg_ws` содержит порт движка
 [Flowseal/tg-ws-proxy v1.12.0](https://github.com/Flowseal/tg-ws-proxy/tree/3fc8b9ee984fc36f52d59b2323735dc8d681864d).
 Исходный текст лицензии приведён ниже.
 

@@ -16,8 +16,9 @@
 | Zapret | в разработке | в разработке | не планируется в 0.9 |
 | TgWsProxy | в разработке | в разработке | в разработке |
 
-В `bydlo-runtime` реализован прямой транспорт TgWsProxy через WSS. Режимы MTProto
-abridged, intermediate и padded intermediate проверены на синтетических данных.
+В `bydlo-runtime` реализованы прямой WSS, резервные TCP, Worker и CF, HTTP/2 для медиа,
+Fake TLS, локальный доступ и PROXY v1. Объём и ограничения описаны в [ADR-0009](adr/0009-tg-ws-proxy.md).
+Режимы MTProto abridged, intermediate и padded intermediate проверены на синтетических данных.
 Интеграция с интерфейсом и ручная проверка подключения на целевых ОС ещё предстоят.
 
 Android — после 0.9.0.
