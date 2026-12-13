@@ -32,6 +32,10 @@ Agents MUST NOT, under any circumstances:
 Allowed: reading docs, reading source code, fetching dependencies, static analysis, compiling,
 and isolated tests that do not touch system networking.
 
+Engines run automatically **only** in the e2e workflow on GitHub-hosted runners (ADR-0008). An agent may trigger it
+with `gh workflow run` / a pushed branch and read its logs; it never runs those tests, or unsets
+`BYDLO_SAFE_DEV` to imitate CI, on the local machine. CI checks that connections work, not that censorship is bypassed.
+
 ### Agent workflow (not the user launch instructions)
 
 Before any .NET / NuGet / Python / Cargo command, load `scripts/env.ps1` or `scripts/env.sh`.
