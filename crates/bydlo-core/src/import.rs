@@ -223,9 +223,13 @@ fn auth(scheme: &str, raw: &str, legacy: bool) -> Result<(Protocol, Credentials)
     }
 }
 
+fn without_bom(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
 /// Parse a single share link without fetching anything.
 pub fn parse_link(input: &str) -> Result<ImportedProfile> {
-    let input = input.trim();
+    let input = without_bom(input).trim();
     if input.is_empty() {
         return Err(E::Empty);
     }
@@ -318,12 +322,13 @@ pub struct Subscription {
 
 /// Import plain or base64 text. If every link fails, report the first failure.
 pub fn parse_subscription(input: &str) -> Result<Subscription> {
+    let input = without_bom(input);
     let decoded;
     let body = if input.contains("://") {
         input
     } else {
         decoded = base64(&input.split_whitespace().collect::<String>())?;
-        &decoded
+        without_bom(&decoded)
     };
     let mut profiles = Vec::new();
     let mut skipped = Vec::new();

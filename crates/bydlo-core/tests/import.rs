@@ -118,6 +118,34 @@ fn invalid_inputs() {
 }
 
 #[test]
+fn utf8_bom_preserves_first_profile_and_line_numbers() -> Result<(), E> {
+    assert!(matches!(parse_subscription("\u{feff}"), Err(E::Empty)));
+    assert!(matches!(
+        parse_subscription(&STANDARD.encode("\u{feff}\r\n")),
+        Err(E::Empty)
+    ));
+    let link = "\u{feff}hy2://ok@example.net:443#A\u{feff}B";
+    assert_eq!(
+        parse_link(link)?.profile.name.as_deref(),
+        Some("A\u{feff}B")
+    );
+    let plain = format!("{link}\r\n\r\nbroken\r\ntrojan://ok@example.com:80");
+    for body in [
+        plain.clone(),
+        STANDARD.encode(&plain),
+        format!("\u{feff}{}", STANDARD.encode(&plain)),
+    ] {
+        for result in [parse_subscription(&body)?, parse_qr_text(&body)?] {
+            assert_eq!(result.profiles.len(), 2);
+            assert_eq!(result.profiles[0].profile.port.get(), 443);
+            assert_eq!(result.skipped.len(), 1);
+            assert_eq!(result.skipped[0].number, 3);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn mixed_subscription_keeps_valid_links_and_reports_decoded_positions() -> Result<(), E> {
     let plain = "hy2://ok@example.net:443\r\nwireguard://fake-secret@example.net:1\r\n\r\nvmess://eA==\r\nbroken\r\ntrojan://ok@example.com:80";
     for body in [plain.to_owned(), STANDARD.encode(plain)] {
