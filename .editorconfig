@@ -8,10 +8,8 @@ indent_style = space
 indent_size = 4
 trim_trailing_whitespace = true
 
-[*.{axaml,xml,csproj,props,targets,json,yml,yaml}]
+[*.{json,yml,yaml}]
 indent_size = 2
 
-[*.cs]
-csharp_style_namespace_declarations = file_scoped:warning
-dotnet_sort_system_directives_first = true
-csharp_prefer_braces = when_multiline:suggestion
+[*.ps1]
+end_of_line = crlf

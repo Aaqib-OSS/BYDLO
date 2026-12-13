@@ -32,7 +32,7 @@ check 2 'systemctl stop openvpn'
 # Must be allowed (exit 0)
 check 0 'cp general.bat tests/fixtures/'
 check 0 'grep -n winws.exe service.bat'
-check 0 'dotnet test BYDLO.slnx'
+check 0 'cargo test --workspace'
 check 0 'git status'
 
 if [ "$fail" = 0 ]; then

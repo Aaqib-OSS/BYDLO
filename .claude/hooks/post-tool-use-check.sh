@@ -18,8 +18,8 @@ if printf '%s' "$input" | grep -q 'git commit'; then
   fi
 fi
 
-# Hardcoded absolute drive paths in C# sources.
-hits="$(grep -rnE '"[A-Za-z]:\\\\' "$root/src" "$root/tests" --include='*.cs' 2>/dev/null | head -3)"
+# Hardcoded absolute drive paths in Rust sources.
+hits="$(grep -rnE '"[A-Za-z]:\\\\' "$root/crates" "$root/apps" --include='*.rs' 2>/dev/null | head -3)"
 [ -n "$hits" ] && problems+=("possible hardcoded absolute path: $hits")
 
 if [ ${#problems[@]} -gt 0 ]; then

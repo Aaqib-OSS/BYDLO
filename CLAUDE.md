@@ -7,9 +7,9 @@ This file is the **single** instruction file for coding agents working on this r
 Never create `AGENTS.md` or any other parallel instruction file.
 
 **BYDLO 0.9 is a rewrite in Rust** with a deliberately smaller feature set. Before changing anything, read
-`docs/adr/` (accepted decisions) and `docs/ROADMAP.md` (tasks). Sections 1–5 below still describe the
-C# 0.4 code base that remains in the repository until the Rust workspace replaces it; the safety rules in
-section 0 apply to both. When a task conflicts with an ADR, the ADR wins; propose a new ADR instead of
+`docs/adr/` (accepted decisions) and `docs/ROADMAP.md` (tasks; epic issue #538). The C# 0.4 code base
+lives in the `legacy/0.4` branch and receives only critical fixes; its own rules are in that branch's
+`CLAUDE.md`. When a task conflicts with an ADR, the ADR wins; propose a new ADR instead of
 silently diverging. Do not add features outside `docs/adr/0006-scope-0.9.md`.
 
 ---
@@ -41,91 +41,95 @@ Never execute the user commands that clear the safety flags as part of agent ver
 
 ### Manual user launch
 
-README.md and docs/BUILD.md document a separate manual workflow: no `env.*`, no `--mock`,
-no `BYDLO_MOCK=1` or `BYDLO_SAFE_DEV=1`, and the saved Mock Mode switch turned off.
-Fresh settings default to real adapters. Only the maintainer verifies real connectivity.
-`BYDLO_DATA_DIR` selects the settings directory; clearing it leaves development data intact and
-returns to the normal user data directory, whose saved mock preference must also be checked.
-Do not weaken the guard or force mock in normal entry points to reconcile these workflows.
+Real connectivity is verified only by the maintainer, manually, following `docs/TESTING.md`: no `env.*`,
+no `--mock`, no `BYDLO_MOCK=1` or `BYDLO_SAFE_DEV=1`, and the saved Mock Mode preference off.
+Fresh settings default to real engines. `BYDLO_DATA_DIR` selects the data directory.
+Do not weaken the safety policy or force mock in normal entry points to reconcile these workflows.
 
 Safety mechanisms in the code base (keep them working):
 
-- `BYDLO_SAFE_DEV=1` (set by `scripts/env.sh` / `scripts/env.ps1` and by every hook) makes
-  `NetworkSafetyGuard` refuse to launch any real engine or privileged operation.
-- **Mock Mode** (`--mock` flag, `BYDLO_MOCK=1`, or Settings → Advanced) replaces every engine with
-  `MockEngine`. Use it for every UI / flow test. Mock Mode is a *test tool*, never a feature claim.
-- Unit tests use `FakeProcessRunner` and fake HTTP handlers. Tests must never spawn engines.
+- `BYDLO_SAFE_DEV=1` (set by `scripts/env.sh` / `scripts/env.ps1`, `.claude/settings.json` and CI) makes
+  `bydlo_runtime::safety::SafetyPolicy` refuse every real engine start and privileged operation.
+  Every such code path calls `SafetyPolicy::ensure_allowed` first.
+- **Mock Mode** (`--mock` flag, `BYDLO_MOCK=1`, or the saved preference) replaces every engine with the
+  mock engine and also refuses real starts. Use it for every UI / flow test. Mock Mode is a *test tool*,
+  never a feature claim.
+- Tests use fake process runners, fake HTTP transports and in-memory OS services. Tests must never spawn engines,
+  open real connections or change the system.
 
 If a test could possibly affect the connection — **do not run it**. The maintainer runs real network tests manually.
 
 ## 1. Repository layout
 
 ```
-src/Bydlo.Core        Shared business logic: models, import, config builders, engines API,
-                      connection manager, mock engine, security, process supervision.
-src/Bydlo.Engines     Real engine adapters (sing-box, Xray, WireGuard, AmneziaWG, OpenVPN,
-                      Zapret (Flowseal), TgWsProxy (Flowseal)) + engine installer.
-src/Bydlo.Platform    Platform services: paths, secret storage, privileges, system proxy.
-src/Bydlo.App         Cross-platform Avalonia UI (views, view models, themes, localization).
-src/Bydlo.Desktop     Desktop head (Windows / Linux / macOS).
-tests/Bydlo.Tests     Isolated unit tests (no network, no processes).
-engines/engines.lock.json   Pinned third-party engine versions + SHA-256 digests.
-flake.nix, nix/       Nix flake: package, NixOS module, dev shell, NuGet lock (nix/deps.json).
-packaging/            Linux distribution files: .deb/AppImage assets, Arch PKGBUILDs.
-docs/                 Architecture, build, compatibility, testing, roadmap.
-scripts/              Environment + build/check scripts (bash and PowerShell).
-.claude/              Agent skills, hooks, settings (see .claude/README.md).
+crates/bydlo-core      Pure logic, no I/O, no async: model, import, config generators, redaction.
+crates/bydlo-runtime   Orchestration: engines and supervisor, mock engine, safety policy, storage, network client.
+crates/bydlo-platform  OS-specific services behind cfg: paths, keyring, system proxy, autostart, single instance.
+crates/bydlo-ipc       Versioned app <-> helper messages, no logic.
+apps/bydlo             Desktop application (UI and tray), only displays runtime state.
+apps/bydlo-helper      Privileged helper (ADR-0004).
+ui/                    UI files, icons, theme tokens, translations.
+docs/                  Audit, ADRs, roadmap, build, testing, compatibility (Russian).
+scripts/               env + check scripts (bash and PowerShell).
+.claude/               Agent skills, hooks, settings (see .claude/README.md).
+notice.json, themes/   Read by installed 0.4 apps from `main`; keep them until 0.9.0 replaces 0.4.
 ```
 
-Dependency direction: `App → Engines → Platform → Core`; `Core` depends on nothing project-local.
-UI never talks to processes directly — only through `ConnectionManager`.
+Dependency direction (ADR-0001): `apps → bydlo-runtime → bydlo-platform, bydlo-ipc → bydlo-core`.
+`bydlo-core` depends on no project crate. The UI never talks to processes or the OS directly — only through
+`bydlo-runtime`.
 
 ## 2. Environment & files
 
 - Never hardcode absolute paths, drive letters or the repository location. Resolve everything relative to the checkout.
-- Temporary files: `<repo>/.tmp/`. Build output stays inside the project (`bin/`, `obj/`, `artifacts/`).
-- Before using .NET / NuGet / Python, run `source scripts/env.sh` (bash) or `. ./scripts/env.ps1` (PowerShell).
-  They set `TMP`, `TEMP`, `TMPDIR`, `DOTNET_CLI_HOME`, `NUGET_PACKAGES`, NuGet caches, pip cache and `BYDLO_SAFE_DEV=1` for the current shell only.
-- Do not install tools globally, change persistent environment variables, write agent memory to the user profile,
-  create files in system directories, or delete foreign files/caches without explicit permission.
+- Temporary files: `<repo>/.tmp/`. Build output stays inside the project (`target/`, `artifacts/`).
+- Before using Cargo / Python, run `source scripts/env.sh` (bash) or `. ./scripts/env.ps1` (PowerShell).
+  They set `TMP`, `TEMP`, `TMPDIR`, `CARGO_HOME` (registry cache in `.tmp/`), pip cache, `BYDLO_DATA_DIR` and
+  `BYDLO_SAFE_DEV=1` for the current shell only. Toolchains stay with rustup; `rust-toolchain.toml` pins the version.
+- Do not install tools globally (including `cargo install`), change persistent environment variables, write agent
+  memory to the user profile, create files in system directories, or delete foreign files/caches without explicit permission.
 
 ## 3. Build & check
 
 ```bash
 source scripts/env.sh
-./scripts/check.sh          # restore + build (Release) + tests, never runs engines
+./scripts/check.sh          # hook self-test + cargo fmt --check + clippy -D warnings + tests; never runs engines
 ```
 
-PowerShell: `. ./scripts/env.ps1; ./scripts/check.ps1`.
-Android is not part of v0.1 (planned; see docs/ROADMAP.md).
+PowerShell: `. ./scripts/env.ps1; ./scripts/check.ps1`. CI (`.github/workflows/rust.yml`) runs the same on
+Windows, Linux and macOS plus `cargo deny`. Android comes after 0.9.0.
 
 ## 4. Architecture rules
 
-- Every network technology is an `IEngine` adapter registered in `EngineRegistry`. Adding a protocol = new parser + builder/adapter + registry entry + tests + compatibility-matrix row.
-- Profiles hold non-secret options only. Secrets (UUIDs, passwords, private keys, raw WG/OVPN configs) live in `ISecretStore`.
-- Never log secrets. All engine output passes through `LogRedactor`.
-- Privileged operations (TUN, tunnel services, WinDivert, system proxy, DNS, routes) go through `IPrivilegedOperations` /
-  `ISystemProxyService` and are guarded by `NetworkSafetyGuard`. They are **disabled by default** and never activated during development.
-- Downloaded engines must match the SHA-256 in `engines/engines.lock.json` (`IntegrityVerifier`).
-- Do not claim support for a feature on a platform where it is not implemented. Unimplemented paths return
-  `EngineAvailability.NotImplemented` and the UI must say so. Keep `docs/COMPATIBILITY.md` truthful.
-- Prefer stable upstream implementations (Flowseal Zapret, Flowseal tg-ws-proxy, sing-box, Xray, WireGuard, AmneziaWG, OpenVPN) over rewrites.
+- Follow the ADRs in `docs/adr/`. Scope is fixed by ADR-0006; anything else needs an issue answering its five questions.
+- Engines are upstream programs managed through one engine trait (lifecycle, state and log streams), never rewrites
+  (ADR-0003). No engine is mandatory. Components are verified against SHA-256 from the components lock file.
+- Profiles hold non-secret options only. Secrets live in the encrypted secret store; secret values are wrapped in
+  `Secret<T>` without `Debug`/`Display` (ADR-0005).
+- Never log secrets. All engine output and errors pass through the log redactor.
+- No background network requests without a user action or an explicit setting. Every external request goes through
+  the single network client and its local request journal (ADR-0005).
+- Privileged operations (TUN, system proxy, DNS, routes, drivers) run only in the helper behind a whitelist IPC with a
+  rollback journal (ADR-0004), and are guarded by the safety policy. They are never activated during development.
+- `thiserror` in libraries, `anyhow` only in binaries; no `unwrap()`/`expect()` outside tests; `unsafe` is denied
+  workspace-wide and needs a justified, local `allow`. A new dependency needs a reason in the PR and must pass `cargo deny`.
+- Do not claim support for a feature on a platform where it is not implemented. The UI says so, and
+  `docs/COMPATIBILITY.md` stays truthful.
 - Credit upstream projects in `THIRD_PARTY_NOTICES.md` and in the app (Settings → About). Respect their licenses.
 
 ## 5. UI rules
 
-- Beauty and simplicity first: big connect button on Home, advanced options hidden under *Advanced*.
-- Themes: base switch Light, Black (`Oled`), System (default for fresh installs; Light or Black by OS). Purple is not built in:
-  it ships as the gallery theme `themes/purple.json`; saved `Purple` migrates to System. Colors live only in `src/Bydlo.App/Themes/*.axaml`.
-- All user-visible strings go through localization (`Assets/Strings/en.json`, `ru.json`). Add both languages.
-- Desktop: sidebar navigation; narrow windows (and the future Android head): bottom navigation. Same visual language everywhere.
+- Beauty and simplicity first: three tabs — VPN, Инструменты (Tools), Настройки (Settings); a big connect button on
+  the VPN tab; advanced options hidden under *Advanced*. The UI framework is decided by the prototype (ADR-0002).
+- Themes are local only (light / dark / system, accent, palette); no remote theme catalog.
+- All user-visible strings go through localization, Russian and English. Add both languages.
 
 ## 5a. Documentation language
 
 - User-facing documentation is written in **Russian**: `README.md`, `THIRD_PARTY_NOTICES.md`, everything in `docs/`,
   and README files inside the repository. Keep names of tools, protocols, commands and code identifiers as they are.
 - This file (`CLAUDE.md`) and `.claude/` stay in English (agent configuration). Code comments and commit messages stay in English.
-- Screenshots in `docs/images` are rendered with the Russian UI: `dotnet run --project tools/Bydlo.Screenshots -- <dir> ru`.
+- Screenshots in `docs/` show the Russian UI in Mock Mode.
 
 ## 6. Git
 
@@ -139,10 +143,12 @@ The model is defined in `docs/adr/0007-git-and-review.md`.
   Create/publish PRs only when the maintainer asks. Merge only with explicit permission.
   Check conflicts with `main` before publishing.
 - `main` protection (one ruleset): changes only through PRs, required Rust checks from `rust.yml` (`fmt`, `clippy`,
-  `test` on Windows, Linux and macOS, plus `cargo deny`), no force push, no deletion, no required approvals. Collaborators with write access merge;
+  `test` on Windows, Linux and macOS, plus `cargo deny`), no force push, no deletion, no required approvals.
+  Collaborators with write access merge;
   the maintainer's own PRs go through the self-review checklist in `.github/pull_request_template.md`.
   Normal merge and GitHub auto-merge both work; no bot enables auto-merge.
-- `legacy/0.4` (once created) receives only critical fixes for the C# 0.4.x line until 0.9.0 ships.
+- `legacy/0.4` receives only critical fixes for the C# 0.4.x line until 0.9.0 ships: branch from it and open the
+  PR into it; its `ci.yml` checks those PRs. Fixes that also matter for 0.9 get a separate issue for `main`.
 - Releases are tags on `main`: public `v0.9.0-beta.N`, then stable `v0.9.0` after about a week of testing
   without critical issues. No alpha releases, no extra milestones — keep the process as small as the product.
 - Before deleting any branch, check it for unmerged commits; preserve them as an `archive/*` tag.

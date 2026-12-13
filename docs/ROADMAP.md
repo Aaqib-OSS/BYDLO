@@ -29,8 +29,8 @@
 1. **Модель с одной `main`** (ADR-0007). ✅ Правила обновлены (#534), `developer` влит в `main` (#535)
    и удалён, защита `main` упрощена до одного набора правил, включены автоудаление веток после слияния
    и auto-merge.
-2. **Каркас Rust workspace** (ADR-0001): крейты, `rust-toolchain.toml`, CI на трёх ОС (`fmt`, `clippy`, `test`,
-   `deny`), `BYDLO_SAFE_DEV`. C#-код уходит в `legacy/0.4`; `CLAUDE.md` разделы 1–5 под новую структуру.
+2. **Каркас Rust workspace** (ADR-0001, #539). ✅ Крейты и `rust-toolchain.toml` (#540), CI на трёх ОС
+   с `fmt`, `clippy`, `test`, `deny` (#541); C#-код перенесён в `legacy/0.4`, правила и документация — под Rust (#542).
 3. **Прототип UI на Slint** (ADR-0002). Итог — решение Slint или Tauri 2 в ADR-0002.
 4. **Импорт и генераторы конфигураций**: ссылки, подписки, Clash YAML, `.conf` WG/AWG, `.ovpn`, свои JSON, QR;
    конфигурации sing-box и Xray с пресетами маршрутизации. Property-тесты, fuzzing, снимки.
@@ -51,10 +51,10 @@
 
 ## После 0.9.0
 
-Возвращаются только через issue с ответами на пять вопросов из ADR-0006. Кандидаты: резервные копии,
-CLI ([#455](https://github.com/endercodezz/BYDLO/issues/455)), Android
-([#86](https://github.com/endercodezz/BYDLO/issues/86), [#21](https://github.com/endercodezz/BYDLO/issues/21)),
-автоподбор стратегии Zapret, регистрация схем ссылок.
+Возвращаются только через новый issue с ответами на пять вопросов из ADR-0006. Кандидаты: резервные копии,
+CLI, Android, автоподбор стратегии Zapret, регистрация схем ссылок. Прежние обсуждения — в закрытых
+[#455](https://github.com/endercodezz/BYDLO/issues/455), [#86](https://github.com/endercodezz/BYDLO/issues/86)
+и [#21](https://github.com/endercodezz/BYDLO/issues/21).
 
 ## История
 
