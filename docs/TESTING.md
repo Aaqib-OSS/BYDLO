@@ -7,9 +7,7 @@
 CI закрепляет внешние GitHub Actions полными SHA коммитов. Комментарий возле SHA
 указывает исходный тег; при обновлении нужно проверить коммит в upstream-репозитории.
 Dependabot еженедельно проверяет NuGet во всех каталогах проектов, GitHub Actions
-и Go-модули `tools/amneziawg`, направляя PR в `developer`. Для запуска Dependabot
-файл `.github/dependabot.yml` должен также попасть в основную ветку `main`
-через обычный отдельный PR из `developer`.
+и Go-модули `tools/amneziawg`, направляя PR в `main`.
 
 После сборки CI выполняет `dotnet list BYDLO.slnx package --vulnerable --include-transitive`.
 Эта команда выводит отчёт, но сама по себе не останавливает CI при обнаружении уязвимостей.

@@ -6,6 +6,12 @@ BYDLO — **B**ypass **Y**our **D**igital **L**imitations **O**nline.
 This file is the **single** instruction file for coding agents working on this repository.
 Never create `AGENTS.md` or any other parallel instruction file.
 
+**BYDLO 0.9 is a rewrite in Rust** with a deliberately smaller feature set. Before changing anything, read
+`docs/adr/` (accepted decisions) and `docs/ROADMAP.md` (tasks). Sections 1–5 below still describe the
+C# 0.4 code base that remains in the repository until the Rust workspace replaces it; the safety rules in
+section 0 apply to both. When a task conflicts with an ADR, the ADR wins; propose a new ADR instead of
+silently diverging. Do not add features outside `docs/adr/0006-scope-0.9.md`.
+
 ---
 
 ## 0. Network safety (highest priority)
@@ -123,14 +129,21 @@ Android is not part of v0.1 (planned; see docs/ROADMAP.md).
 
 ## 6. Git
 
-- Default branch: `main` for this repository; for future automation never hardcode the branch name or remote URL — detect them.
-- Integration branch: `developer`. Every PR targets `developer`; branch from `developer`, not `main`.
-  After fixes, the maintainer merges `developer` into `main` with a separate PR. Never open a feature PR into `main`.
-  Both branches share the same protection ruleset (PR required, required CI checks, no force push, no deletion).
-- The initial version was committed directly as `Initial commit` (no issue, no PR — one-time exception).
-- **After the Initial commit**, every independent task follows: issue → dedicated branch → implement → checks →
-  PR into `developer` with `Closes #<issue>`. Create/publish PRs only when the maintainer asks. Never open a PR without an issue.
-  Merge only with explicit permission. Check conflicts with `developer` before publishing.
+The model is defined in `docs/adr/0007-git-and-review.md`.
+
+- `main` is the only long-lived branch and the default branch. There is no integration branch
+  (`developer` was retired). For automation never hardcode the branch name or remote URL — detect them.
+- Every independent task follows: issue → dedicated branch from `main` → implement → checks →
+  PR into `main` with `Closes #<issue>`. Never open a PR without an issue.
+  Create/publish PRs only when the maintainer asks. Merge only with explicit permission.
+  Check conflicts with `main` before publishing.
+- `main` protection: changes only through PRs, required CI checks, no force push, no deletion.
+  External PRs need the maintainer's approval; the maintainer's own PRs go through the self-review
+  checklist in `.github/pull_request_template.md`. No bot enables auto-merge.
+- `legacy/0.4` (once created) receives only critical fixes for the C# 0.4.x line until 0.9.0 ships.
+- Releases are tags on `main`: `v0.9.0-alpha.N`, `v0.9.0-beta.N`, `v0.9.0`.
+- Before deleting any branch, check it for unmerged commits; preserve them as an `archive/*` tag.
+  Deleting branches, closing issues in bulk and other destructive operations need explicit permission.
 - Detect the hosting: GitHub → `gh`, Gitea → `tea`.
 - Branch names describe the task; never use `codex` (any case) in branch names.
 - Never push without permission.
