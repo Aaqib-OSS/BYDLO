@@ -25,5 +25,8 @@ tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "time", "
 tokio-tungstenite = { version = "0.28", features = ["rustls-tls-native-roots"] }
 zeroize = "1"
 
+[dev-dependencies]
+open = "5"
+
 [lints]
 workspace = true
