@@ -34,7 +34,7 @@ and isolated tests that do not touch system networking.
 
 ### Agent workflow (not the user launch instructions)
 
-Before any .NET / NuGet / Python command, load `scripts/env.ps1` or `scripts/env.sh`.
+Before any .NET / NuGet / Python / Cargo command, load `scripts/env.ps1` or `scripts/env.sh`.
 Keep `BYDLO_SAFE_DEV=1` throughout agent work. For every UI / flow run, explicitly pass `--mock`
 (or set `BYDLO_MOCK=1`); do not rely on a saved preference. Build and run isolated tests only.
 Never execute the user commands that clear the safety flags as part of agent verification.

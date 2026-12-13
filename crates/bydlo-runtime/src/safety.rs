@@ -1,0 +1,265 @@
+//! Development safety policy: the last line of defence against starting real network engines or
+//! changing system networking on a developer machine or in CI.
+//!
+//! * `BYDLO_SAFE_DEV=1` refuses every real engine start and every privileged operation.
+//! * Mock Mode (`--mock` or `BYDLO_MOCK=1`, or the saved preference) replaces every engine with
+//!   the mock engine; a real start attempted in Mock Mode is a bug and is refused as well.
+//!
+//! Every code path that starts an engine or asks the helper for a privileged operation calls
+//! [`SafetyPolicy::ensure_allowed`] first. Nothing in the program can switch the lock off once it
+//! comes from the environment.
+
+use std::ffi::{OsStr, OsString};
+use std::fmt;
+
+/// Environment variable of the development safety lock.
+pub const SAFE_DEV_VAR: &str = "BYDLO_SAFE_DEV";
+/// Environment variable that forces Mock Mode for the session.
+pub const MOCK_VAR: &str = "BYDLO_MOCK";
+/// Command-line flag that forces Mock Mode for the session.
+pub const MOCK_FLAG: &str = "--mock";
+
+/// Which engine implementation the session uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EngineMode {
+    /// Real engine adapters.
+    Real,
+    /// The mock engine: no processes, no network.
+    Mock,
+}
+
+/// An action the policy guards.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuardedAction {
+    /// Start a real network engine process or library.
+    StartEngine,
+    /// TUN, system proxy, DNS, routes, firewall or drivers (through the helper).
+    PrivilegedOperation,
+}
+
+impl fmt::Display for GuardedAction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::StartEngine => "start a real network engine",
+            Self::PrivilegedOperation => "perform a privileged network operation",
+        })
+    }
+}
+
+/// Why an action was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefusalReason {
+    /// `BYDLO_SAFE_DEV` is set.
+    SafeDevLock,
+    /// The session runs in Mock Mode.
+    MockMode,
+}
+
+/// A guarded action was refused by the safety policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SafetyError {
+    /// The refused action.
+    pub action: GuardedAction,
+    /// Why it was refused.
+    pub reason: RefusalReason,
+}
+
+impl fmt::Display for SafetyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.reason {
+            RefusalReason::SafeDevLock => write!(
+                f,
+                "refused to {}: {SAFE_DEV_VAR} is set (development safety lock); use Mock Mode for testing",
+                self.action
+            ),
+            RefusalReason::MockMode => {
+                write!(
+                    f,
+                    "refused to {}: the session runs in Mock Mode",
+                    self.action
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for SafetyError {}
+
+/// Safety settings of the running session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SafetyPolicy {
+    safe_dev: bool,
+    mock: bool,
+}
+
+impl SafetyPolicy {
+    /// Reads the policy from this process's environment and command line.
+    #[must_use]
+    pub fn from_process() -> Self {
+        Self::from_sources(|name| std::env::var_os(name), std::env::args_os().skip(1))
+    }
+
+    /// Builds the policy from an environment lookup and command-line arguments (without the
+    /// program name). Tests use this instead of changing the real process environment.
+    pub fn from_sources<E, I>(env: E, args: I) -> Self
+    where
+        E: Fn(&str) -> Option<OsString>,
+        I: IntoIterator,
+        I::Item: AsRef<OsStr>,
+    {
+        let safe_dev = is_truthy(env(SAFE_DEV_VAR).as_deref());
+        let mock = is_truthy(env(MOCK_VAR).as_deref())
+            || args.into_iter().any(|arg| arg.as_ref() == MOCK_FLAG);
+        Self { safe_dev, mock }
+    }
+
+    /// Applies the saved Mock Mode preference. It can turn Mock Mode on, never off: a session
+    /// forced into Mock Mode by the flag or the environment stays there.
+    #[must_use]
+    pub fn with_saved_mock(self, saved_mock: bool) -> Self {
+        Self {
+            mock: self.mock || saved_mock,
+            ..self
+        }
+    }
+
+    /// True when the development safety lock is active.
+    #[must_use]
+    pub fn is_safe_dev(&self) -> bool {
+        self.safe_dev
+    }
+
+    /// Engine implementation for this session.
+    #[must_use]
+    pub fn engine_mode(&self) -> EngineMode {
+        if self.mock {
+            EngineMode::Mock
+        } else {
+            EngineMode::Real
+        }
+    }
+
+    /// Returns an error if `action` must not run in this session.
+    ///
+    /// # Errors
+    ///
+    /// [`SafetyError`] when the safety lock is set or the session runs in Mock Mode.
+    pub fn ensure_allowed(&self, action: GuardedAction) -> Result<(), SafetyError> {
+        let reason = if self.safe_dev {
+            RefusalReason::SafeDevLock
+        } else if self.mock {
+            RefusalReason::MockMode
+        } else {
+            return Ok(());
+        };
+        Err(SafetyError { action, reason })
+    }
+}
+
+fn is_truthy(value: Option<&OsStr>) -> bool {
+    value.and_then(OsStr::to_str).is_some_and(|v| {
+        let v = v.trim();
+        v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ACTIONS: [GuardedAction; 2] = [
+        GuardedAction::StartEngine,
+        GuardedAction::PrivilegedOperation,
+    ];
+
+    fn policy(env: &[(&str, &str)], args: &[&str]) -> SafetyPolicy {
+        let env: Vec<(String, OsString)> = env
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), OsString::from(v)))
+            .collect();
+        SafetyPolicy::from_sources(
+            |name| env.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()),
+            args,
+        )
+    }
+
+    #[test]
+    fn clean_environment_allows_real_engines() {
+        let p = policy(&[], &[]);
+        assert!(!p.is_safe_dev());
+        assert_eq!(p.engine_mode(), EngineMode::Real);
+        for action in ACTIONS {
+            assert_eq!(p.ensure_allowed(action), Ok(()));
+        }
+    }
+
+    #[test]
+    fn safe_dev_refuses_every_guarded_action() {
+        for value in ["1", "true", "TRUE", "yes", " 1 "] {
+            let p = policy(&[(SAFE_DEV_VAR, value)], &[]);
+            assert!(p.is_safe_dev(), "{value:?}");
+            for action in ACTIONS {
+                let err = p.ensure_allowed(action).unwrap_err();
+                assert_eq!(err.reason, RefusalReason::SafeDevLock);
+                assert!(err.to_string().contains(SAFE_DEV_VAR));
+            }
+        }
+    }
+
+    #[test]
+    fn falsy_values_do_not_lock() {
+        for value in ["", "0", "false", "no", "on"] {
+            assert!(!policy(&[(SAFE_DEV_VAR, value), (MOCK_VAR, value)], &[]).is_safe_dev());
+            assert_eq!(
+                policy(&[(MOCK_VAR, value)], &[]).engine_mode(),
+                EngineMode::Real,
+                "{value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn mock_flag_or_variable_selects_mock_engine() {
+        for p in [policy(&[], &[MOCK_FLAG]), policy(&[(MOCK_VAR, "1")], &[])] {
+            assert_eq!(p.engine_mode(), EngineMode::Mock);
+            for action in ACTIONS {
+                assert_eq!(
+                    p.ensure_allowed(action).unwrap_err().reason,
+                    RefusalReason::MockMode
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn mock_flag_must_match_exactly() {
+        assert_eq!(
+            policy(&[], &["--mocked", "mock", "--MOCK"]).engine_mode(),
+            EngineMode::Real
+        );
+    }
+
+    #[test]
+    fn saved_preference_cannot_disable_forced_mock() {
+        let forced = policy(&[], &[MOCK_FLAG]);
+        assert_eq!(
+            forced.with_saved_mock(false).engine_mode(),
+            EngineMode::Mock
+        );
+        assert_eq!(
+            policy(&[], &[]).with_saved_mock(true).engine_mode(),
+            EngineMode::Mock
+        );
+    }
+
+    #[test]
+    fn safe_dev_lock_wins_over_mock_reason() {
+        let p = policy(&[(SAFE_DEV_VAR, "1")], &[MOCK_FLAG]).with_saved_mock(false);
+        assert_eq!(
+            p.ensure_allowed(GuardedAction::StartEngine)
+                .unwrap_err()
+                .reason,
+            RefusalReason::SafeDevLock
+        );
+    }
+}

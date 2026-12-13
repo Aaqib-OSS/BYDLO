@@ -1,0 +1,15 @@
+[package]
+name = "bydlo-ipc"
+description = "Versioned messages between the BYDLO app and the privileged helper. No logic."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+bydlo-core.workspace = true
+
+[lints]
+workspace = true

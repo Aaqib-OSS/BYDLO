@@ -1,0 +1,15 @@
+[package]
+name = "bydlo-platform"
+description = "OS-specific BYDLO services behind cfg: paths, keyring, system proxy, autostart."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+bydlo-core.workspace = true
+
+[lints]
+workspace = true
