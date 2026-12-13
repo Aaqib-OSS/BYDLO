@@ -43,10 +43,12 @@ pub fn diagnostic_report(output: &str, active: &[Secret<String>]) -> String {
 
 /// A subscription host may itself contain a credential, e.g. a UUID subdomain.
 pub fn journal_host(host: &str) -> String {
-    if host
-        .split('.')
-        .any(|label| uuid::Uuid::try_parse(label).is_ok())
-    {
+    // Providers can add a prefix or suffix to a compact or hyphenated UUID.
+    if [32, 36].into_iter().any(|len| {
+        host.as_bytes()
+            .windows(len)
+            .any(|part| uuid::Uuid::try_parse_ascii(part).is_ok())
+    }) {
         "[redacted]".to_owned()
     } else {
         host.to_owned()

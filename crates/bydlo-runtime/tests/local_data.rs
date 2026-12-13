@@ -282,6 +282,24 @@ fn encrypted_profiles_are_bound_to_their_original_destination() {
 }
 
 #[test]
+fn journal_redacts_embedded_subscription_ids() {
+    let mut client = Client::new(bydlo_runtime::network::MockTransport);
+    for id in [
+        "12345678-1234-4123-8123-123456789abc",
+        "12345678123441238123123456789abc",
+    ] {
+        client
+            .request(
+                Trigger::User(Purpose::Subscription),
+                &Default::default(),
+                &format!("https://sub-{id}-eu.example.org/"),
+            )
+            .unwrap();
+        assert_eq!(client.journal().back().unwrap().host, "[redacted]");
+    }
+}
+
+#[test]
 fn journal_redacts_uuid_hosts_and_bounds_history() {
     let mut client = Client::new(bydlo_runtime::network::MockTransport);
     let settings = Default::default();
