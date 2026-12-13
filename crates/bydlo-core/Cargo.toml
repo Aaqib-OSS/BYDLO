@@ -12,6 +12,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+image = { version = "0.25", default-features = false, features = ["png","jpeg"] }
+quircs = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde-saphyr = "3.1"
 base64 = "0.22"
@@ -23,3 +25,4 @@ uuid = "1"
 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }
+qrcode = { version = "0.14", default-features = false }

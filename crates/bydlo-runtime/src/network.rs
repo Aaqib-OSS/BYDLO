@@ -43,7 +43,7 @@ pub trait Transport {
     fn get(&mut self, url: &Url) -> Result<Vec<u8>, RequestError>;
 }
 
-#[derive(Debug)]
+#[allow(missing_debug_implementations)] // A transport may retain authenticated URLs.
 pub struct Client<T> {
     transport: T,
     journal: VecDeque<Request>,
@@ -77,7 +77,8 @@ impl<T: Transport> Client<T> {
             return Err(RequestError::InvalidUrl);
         }
         url.set_fragment(None);
-        let host = url.host_str().ok_or(RequestError::InvalidUrl)?.to_owned();
+        let host =
+            bydlo_core::redaction::journal_host(url.host_str().ok_or(RequestError::InvalidUrl)?);
         if self.journal.len() >= 256 {
             self.journal.pop_front();
         }
