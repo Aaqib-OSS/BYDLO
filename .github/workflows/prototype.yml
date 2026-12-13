@@ -39,7 +39,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Linux build dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev libxkbcommon-dev
+        # Both packages come from Ubuntu. Ignore unrelated runner feeds for this step only.
+        run: |
+          ubuntu_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${ubuntu_sources[@]}" update
+          sudo apt-get "${ubuntu_sources[@]}" install -y --no-install-recommends libfontconfig1-dev libxkbcommon-dev
       - name: Install the pinned toolchain (rust-toolchain.toml)
         working-directory: .
         run: rustup toolchain install && rustc --version
