@@ -64,11 +64,13 @@ pub fn clash(input: &str) -> Result<Clash, ConfigError> {
 fn proxy(p: &Value) -> Option<(ImportedProfile, bool)> {
     let mut fields = p.as_object()?.clone();
     let mut text = |key: &str| {
-        fields
-            .remove(key)?
-            .as_str()
-            .filter(|s| !s.trim().is_empty())
-            .map(str::to_owned)
+        // Leave malformed optional fields for the per-profile options warning.
+        let value = fields.get(key)?.as_str()?.to_owned();
+        if value.trim().is_empty() {
+            return None;
+        }
+        fields.remove(key);
+        Some(value)
     };
     let ty = text("type")?;
     let host = host(&text("server")?).ok()?;

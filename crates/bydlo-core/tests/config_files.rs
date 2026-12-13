@@ -34,6 +34,34 @@ proxies:
     assert!(clash("proxies: [{type: ss, password: hidden}]").is_err());
 }
 #[test]
+fn malformed_optional_fields_warn_without_dropping_clash_profiles() {
+    let result = clash(
+        r#"
+proxies:
+  - {type: trojan, server: a.example.org, port: 443, password: sample, network: 42}
+  - {type: trojan, server: b.example.org, port: 443, password: sample, servername: " ", sni: edge.example.org}
+  - {type: trojan, server: c.example.org, port: 443, password: sample, sni: false, name: []}
+  - {type: trojan, server: d.example.org, port: 443, password: sample, network: tcp}
+"#,
+    )
+    .unwrap();
+    assert_eq!(result.profiles.len(), 4);
+    assert_eq!(
+        result.warnings,
+        [
+            Warning::Options(1),
+            Warning::Options(2),
+            Warning::Options(3)
+        ]
+    );
+    assert_eq!(
+        result.profiles[1].profile.server_name.as_deref(),
+        Some("edge.example.org")
+    );
+    assert_eq!(result.profiles[3].profile.transport.as_deref(), Some("tcp"));
+}
+
+#[test]
 fn opaque_json_is_unchanged() {
     for (engine, other, s) in [
         (
