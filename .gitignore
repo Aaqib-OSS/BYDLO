@@ -4,6 +4,8 @@ artifacts/
 
 # Rust build output
 /target/
+prototypes/*/target/
+prototypes/*/screenshots/
 
 # Editors
 .vs/

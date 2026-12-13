@@ -1,0 +1,37 @@
+[package]
+name = "bydlo-slint-prototype"
+description = "Throwaway Slint UI prototype for ADR-0002. Never moved into the product."
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.98"
+license = "GPL-3.0-or-later"
+publish = false
+
+# Standalone on purpose: the prototype has its own lock file and is not part of the product workspace.
+[workspace]
+
+[dependencies]
+slint = { version = "1.19.1", default-features = false, features = [
+    "std",
+    "compat-1-2",
+    "backend-winit",
+    "renderer-femtovg",
+    "renderer-software",
+    "accessibility",
+] }
+png = "0.18.1"
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+tray-icon = "0.28.0"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3.9", default-features = false, features = ["blocking"] }
+
+[build-dependencies]
+slint-build = "1.19.1"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = true
+opt-level = "s"

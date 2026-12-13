@@ -1,0 +1,65 @@
+name: Slint prototype
+
+# Builds the throwaway ADR-0002 prototype on three platforms, reports binary size and renders headless
+# screenshots with the software renderer. Not a required check; the prototype never touches the network.
+on:
+  pull_request:
+    paths:
+      - "prototypes/slint-ui/**"
+      - ".github/workflows/prototype.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: prototypes/slint-ui
+
+concurrency:
+  group: prototype-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  BYDLO_SAFE_DEV: "1"
+  BYDLO_MOCK: "1"
+
+jobs:
+  build:
+    name: Prototype (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev libxkbcommon-dev
+      - name: Install the pinned toolchain (rust-toolchain.toml)
+        working-directory: .
+        run: rustup toolchain install && rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: prototypes/slint-ui
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --locked
+      - name: Release build and size
+        run: |
+          cargo build --release --locked
+          bin=target/release/bydlo-slint-prototype
+          [ -f "$bin.exe" ] && bin="$bin.exe"
+          size=$(wc -c < "$bin")
+          echo "### ${{ matrix.os }}: $(( size / 1024 )) KiB ($(basename "$bin"), release, stripped)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Headless screenshots (software renderer, no window)
+        run: target/release/bydlo-slint-prototype --screenshot screenshots
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshots-${{ matrix.os }}
+          path: prototypes/slint-ui/screenshots/
