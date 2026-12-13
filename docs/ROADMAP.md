@@ -26,9 +26,9 @@
 
 Одна задача — один issue и один или несколько небольших PR. Порядок примерный.
 
-1. **Модель с одной `main`** (ADR-0007). Правила, шаблон PR и Dependabot обновлены, workflow для `developer`
-   удалены (PR #534). Осталось: влить `developer` в `main`, удалить `developer`; в настройках GitHub — набор
-   правил с ревью и обходом только через PR, **Automatically delete head branches**.
+1. **Модель с одной `main`** (ADR-0007). ✅ Правила обновлены (#534), `developer` влит в `main` (#535)
+   и удалён, защита `main` упрощена до одного набора правил. Осталось включить в настройках репозитория
+   **Automatically delete head branches**.
 2. **Каркас Rust workspace** (ADR-0001): крейты, `rust-toolchain.toml`, CI на трёх ОС (`fmt`, `clippy`, `test`,
    `deny`), `BYDLO_SAFE_DEV`. C#-код уходит в `legacy/0.4`; `CLAUDE.md` разделы 1–5 под новую структуру.
 3. **Прототип UI на Slint** (ADR-0002). Итог — решение Slint или Tauri 2 в ADR-0002.
