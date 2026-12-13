@@ -1,0 +1,32 @@
+[package]
+name = "bydlo-core-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+
+[dependencies]
+bydlo-core = { path = ".." }
+
+[workspace]
+
+[[bin]]
+name = "link"
+path = "fuzz_targets/link.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "subscription"
+path = "fuzz_targets/subscription.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "qr_text"
+path = "fuzz_targets/qr_text.rs"
+test = false
+doc = false
+bench = false
