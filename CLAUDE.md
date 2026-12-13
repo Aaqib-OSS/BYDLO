@@ -131,8 +131,9 @@ Android is not part of v0.1 (planned; see docs/ROADMAP.md).
 
 The model is defined in `docs/adr/0007-git-and-review.md`.
 
-- `main` is the only long-lived branch and the default branch. There is no integration branch
-  (`developer` was retired). For automation never hardcode the branch name or remote URL — detect them.
+- `main` is the only long-lived branch and the default branch. The old integration branch `developer`
+  is being retired: it is deleted once its content is merged into `main`; never target it.
+  For automation never hardcode the branch name or remote URL — detect them.
 - Every independent task follows: issue → dedicated branch from `main` → implement → checks →
   PR into `main` with `Closes #<issue>`. Never open a PR without an issue.
   Create/publish PRs only when the maintainer asks. Merge only with explicit permission.
@@ -141,7 +142,8 @@ The model is defined in `docs/adr/0007-git-and-review.md`.
   External PRs need the maintainer's approval; the maintainer's own PRs go through the self-review
   checklist in `.github/pull_request_template.md`. No bot enables auto-merge.
 - `legacy/0.4` (once created) receives only critical fixes for the C# 0.4.x line until 0.9.0 ships.
-- Releases are tags on `main`: `v0.9.0-alpha.N`, `v0.9.0-beta.N`, `v0.9.0`.
+- Releases are tags on `main`: public `v0.9.0-beta.N`, then stable `v0.9.0` after about a week of testing
+  without critical issues. No alpha releases, no extra milestones — keep the process as small as the product.
 - Before deleting any branch, check it for unmerged commits; preserve them as an `archive/*` tag.
   Deleting branches, closing issues in bulk and other destructive operations need explicit permission.
 - Detect the hosting: GitHub → `gh`, Gitea → `tea`.
