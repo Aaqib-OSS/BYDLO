@@ -2,7 +2,8 @@
 use std::num::NonZeroU16;
 use uuid::Uuid;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Profile {
     pub name: Option<String>,
     pub host: String,
@@ -13,7 +14,8 @@ pub struct Profile {
     pub server_name: Option<String>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum Protocol {
     Vless,
     Vmess {

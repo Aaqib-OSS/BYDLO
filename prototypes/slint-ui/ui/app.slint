@@ -33,7 +33,7 @@ export global Mock {
     in-out property <string> tg-port: "1443";
     in-out property <bool> awg-installed: false;
     in-out property <int> language: 0;
-    in-out property <int> request-count: 0;
+    in-out property <[string]> request-log;
 
     callback toggle-connection();
     callback select-server(int);
@@ -495,8 +495,12 @@ component SettingsPage {
                     Section {
                         title: @tr("Privacy");
                         Row {
-                            title: @tr("External requests: {}", Mock.request-count);
+                            title: @tr("External requests: {}", Mock.request-log.length);
                             note: @tr("BYDLO does not go online without your action. Every request is listed here with its purpose.");
+                        }
+                        for entry in Mock.request-log: Row {
+                            title: @tr("Component (mock)");
+                            note: entry;
                         }
                     }
                 }

@@ -30,3 +30,17 @@ path = "fuzz_targets/qr_text.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "wireguard"
+path = "fuzz_targets/wireguard.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "openvpn"
+path = "fuzz_targets/openvpn.rs"
+test = false
+doc = false
+bench = false
