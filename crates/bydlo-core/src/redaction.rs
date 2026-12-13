@@ -1,0 +1,42 @@
+//! Render only recognized engine events. Free text can contain arbitrary config fragments,
+//! credentials split across chunks or previously unknown token formats.
+use crate::profile::Secret;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Event {
+    Started,
+    Stopped,
+    Connected,
+    Disconnected,
+    Warning,
+    Error,
+    Redacted,
+}
+
+pub fn engine_event(line: &str, active: &[Secret<String>]) -> Event {
+    let line = line.trim();
+    if active
+        .iter()
+        .any(|s| !s.expose().is_empty() && line.contains(s.expose()))
+    {
+        return Event::Redacted;
+    }
+    let level = line.split_ascii_whitespace().next().unwrap_or_default();
+    match line {
+        "started" => Event::Started,
+        "stopped" => Event::Stopped,
+        "connected" => Event::Connected,
+        "disconnected" => Event::Disconnected,
+        _ if matches!(level, "[ERROR]" | "ERROR" | "FATAL") => Event::Error,
+        _ if matches!(level, "[WARN]" | "WARN" | "WARNING") => Event::Warning,
+        _ => Event::Redacted,
+    }
+}
+
+/// Diagnostics contain only structured events, never the corresponding raw lines.
+pub fn diagnostic_report(output: &str, active: &[Secret<String>]) -> String {
+    output
+        .lines()
+        .map(|line| format!("{:?}\n", engine_event(line, active)))
+        .collect()
+}

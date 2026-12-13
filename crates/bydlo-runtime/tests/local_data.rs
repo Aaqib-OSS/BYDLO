@@ -1,0 +1,233 @@
+use bydlo_core::{
+    import::parse_link,
+    profile::Secret,
+    redaction::{Event, diagnostic_report, engine_event},
+};
+use bydlo_platform::{KeyStore, KeyringUnavailable};
+use bydlo_runtime::{
+    network::{Client, Purpose, RequestError, Transport, Trigger},
+    storage::{Loaded, SavedProfile, State, Store, StoreError},
+    vault::{Vault, VaultError},
+};
+use std::{
+    cell::{Cell, RefCell},
+    fs,
+};
+use url::Url;
+
+#[test]
+fn migrate_and_recover_without_overwriting_original() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().into());
+    let path = dir.path().join("state.json");
+    fs::write(
+        &path,
+        r#"{"version":1,"state":{"language":"ru","profiles":[]}}"#,
+    )
+    .unwrap();
+    let Loaded::Current(mut state) = store.load().unwrap() else {
+        panic!()
+    };
+    assert_eq!(state.settings.language.as_deref(), Some("ru"));
+    assert!(!state.settings.auto_update_subscriptions);
+    state.settings.language = Some("en".into());
+    store.save(&state).unwrap();
+    assert!(matches!(store.load(),Ok(Loaded::Current(s)) if s==state));
+    fs::write(&path, "broken").unwrap();
+    assert!(
+        matches!(store.load(),Ok(Loaded::Recovered(s)) if s.settings.language.as_deref()==Some("ru"))
+    );
+    assert!(matches!(store.save(&state), Err(StoreError::Damaged)));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "broken");
+    store.restore_backup().unwrap();
+    assert!(matches!(store.load(), Ok(Loaded::Current(_))));
+    assert!(
+        fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .any(|e| fs::read(e.path()).unwrap() == b"broken")
+    );
+}
+#[test]
+fn failed_backup_keeps_original_and_newer_schemas_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().into());
+    let path = dir.path().join("state.json");
+    let original = r#"{"version":99,"state":{}}"#;
+    fs::write(&path, original).unwrap();
+    assert!(matches!(
+        store.save(&State::default()),
+        Err(StoreError::Version(99))
+    ));
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    fs::write(&path, r#"{"version":1,"state":{"profiles":[]}}"#).unwrap();
+    fs::create_dir(dir.path().join("state.bak")).unwrap();
+    assert!(store.save(&State::default()).is_err());
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        r#"{"version":1,"state":{"profiles":[]}}"#
+    );
+}
+#[test]
+fn credentials_stay_out_of_public_state_and_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().into());
+    let imported = parse_link("trojan://not-for-logs@example.org:443?token=hidden-value").unwrap();
+    let state = State {
+        profiles: vec![SavedProfile {
+            id: "one".into(),
+            profile: imported.profile,
+        }],
+        ..State::default()
+    };
+    store.save(&state).unwrap();
+    let active = [Secret::new("not-for-logs".to_owned())];
+    let log = "connected\nERROR not-for-logs\nhttps://example.org?token=hidden-value\n12345678-1234-4123-8123-123456789abc\nPrivateKey = somesecret";
+    let report = diagnostic_report(log, &active);
+    assert_eq!(engine_event("connected", &active), Event::Connected);
+    assert_eq!(engine_event("WARN sensitive data", &active), Event::Warning);
+    for output in [
+        report,
+        format!("{state:?}"),
+        fs::read_to_string(dir.path().join("state.json")).unwrap(),
+    ] {
+        for s in ["not-for-logs", "hidden-value", "12345678", "somesecret"] {
+            assert!(!output.contains(s))
+        }
+    }
+    assert!(matches!(store.load(),Ok(Loaded::Current(s)) if s==state));
+}
+
+#[derive(Default)]
+struct Keys {
+    key: RefCell<Option<Vec<u8>>>,
+    locked: Cell<bool>,
+}
+impl KeyStore for &Keys {
+    fn load(&self) -> Result<Option<Vec<u8>>, KeyringUnavailable> {
+        if self.locked.get() {
+            Err(KeyringUnavailable)
+        } else {
+            Ok(self.key.borrow().clone())
+        }
+    }
+    fn save(&self, key: &[u8]) -> Result<(), KeyringUnavailable> {
+        self.key.replace(Some(key.to_vec()));
+        Ok(())
+    }
+}
+#[test]
+fn authenticated_vault_refuses_tampering_and_missing_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().into());
+    let keys = Keys::default();
+    let vault = Vault::new(&store, &keys);
+    let path = dir.path().join("secrets.bin");
+    let secret = Secret::new(b"private credential".to_vec());
+    keys.locked.set(true);
+    assert_eq!(vault.write(&secret), Err(VaultError::Keyring));
+    assert!(!path.exists());
+    keys.locked.set(false);
+    vault.write(&secret).unwrap();
+    let first = fs::read(&path).unwrap();
+    assert!(
+        !first
+            .windows(secret.expose().len())
+            .any(|s| s == secret.expose())
+    );
+    vault.write(&secret).unwrap();
+    let mut bytes = fs::read(&path).unwrap();
+    assert_ne!(bytes, first);
+    assert_eq!(vault.read().unwrap().expose().as_slice(), secret.expose());
+    let old = keys.key.take();
+    assert_eq!(vault.write(&secret), Err(VaultError::MissingKey));
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    keys.key.replace(old);
+    *bytes.last_mut().unwrap() ^= 1;
+    fs::write(&path, &bytes).unwrap();
+    assert!(matches!(vault.read(), Err(VaultError::Invalid)));
+    assert_eq!(vault.write(&secret), Err(VaultError::Invalid));
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+}
+
+struct Fake<'a>(&'a Cell<usize>);
+impl Transport for Fake<'_> {
+    fn get(&mut self, url: &Url) -> Result<Vec<u8>, RequestError> {
+        assert_eq!(url.fragment(), None);
+        self.0.set(self.0.get() + 1);
+        Err(RequestError::Failed)
+    }
+}
+#[test]
+fn journal_records_attempts_only_after_consent_and_excludes_url_secrets() {
+    let count = Cell::new(0);
+    let mut client = Client::new(Fake(&count));
+    let mut settings = Default::default();
+    let url = "https://updates.example.org/secret?token=private#fragment";
+    assert!(client.journal().is_empty());
+    assert!(matches!(
+        client.request(Trigger::ScheduledSubscription, &settings, url),
+        Err(RequestError::Disabled)
+    ));
+    for invalid in [
+        "http://example.org",
+        "file:///tmp/x",
+        "https://user:pass@example.org",
+    ] {
+        assert!(matches!(
+            client.request(Trigger::User(Purpose::Component), &settings, invalid),
+            Err(RequestError::InvalidUrl)
+        ));
+    }
+    assert_eq!(count.get(), 0);
+    assert!(client.journal().is_empty());
+    settings.auto_update_subscriptions = true;
+    for trigger in [
+        Trigger::ScheduledSubscription,
+        Trigger::User(Purpose::Component),
+        Trigger::User(Purpose::UpdateCheck),
+    ] {
+        assert!(matches!(
+            client.request(trigger, &settings, url),
+            Err(RequestError::Failed)
+        ));
+    }
+    assert_eq!(count.get(), 3);
+    assert_eq!(client.journal()[0].purpose, Purpose::Subscription);
+    assert_eq!(client.journal()[2].purpose, Purpose::UpdateCheck);
+    assert!(
+        client
+            .journal()
+            .iter()
+            .all(|e| e.host == "updates.example.org")
+    );
+    let log = format!("{:?}", client.journal());
+    assert!(!log.contains("secret") && !log.contains("private"));
+}
+
+#[test]
+fn competing_writer_cannot_replace_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().into());
+    let lock = fs::File::create(dir.path().join("writer.lock")).unwrap();
+    lock.try_lock().unwrap();
+    assert!(matches!(
+        store.save(&State::default()),
+        Err(StoreError::Io(_))
+    ));
+    assert!(!dir.path().join("state.json").exists());
+    drop(lock);
+    store.save(&State::default()).unwrap();
+}
+
+#[test]
+fn mock_start_has_no_requests_or_real_transport() {
+    use bydlo_runtime::{network::MockTransport, safety::SafetyPolicy};
+    let policy = SafetyPolicy::default().with_saved_mock(true);
+    assert!(matches!(
+        Client::online(policy),
+        Err(RequestError::Disabled)
+    ));
+    let mock = Client::new(MockTransport);
+    assert!(mock.journal().is_empty());
+}

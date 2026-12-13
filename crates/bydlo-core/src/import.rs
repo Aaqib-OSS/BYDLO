@@ -77,7 +77,7 @@ fn password(s: &str) -> Result<Secret<String>> {
     }
     Ok(Secret::new(s.to_owned()))
 }
-fn host(s: &str) -> Result<String> {
+pub(crate) fn host(s: &str) -> Result<String> {
     if s.is_empty() || s.contains(['@', '/', '?', '#', '\\']) || s.chars().any(char::is_whitespace)
     {
         return Err(E::Endpoint);
