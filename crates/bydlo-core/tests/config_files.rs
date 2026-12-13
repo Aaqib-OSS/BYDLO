@@ -1,0 +1,98 @@
+use bydlo_core::{
+    config_import::{Engine, Warning, clash, custom_json},
+    profile::Credentials,
+    tunnel_import::{openvpn, wireguard},
+};
+
+#[test]
+fn mixed_mihomo_list() {
+    let result=clash(r#"
+mixed-port: 7890
+proxies:
+  - {name: "Frankfurt", type: ss, server: edge.example.org, port: 8388, cipher: aes-256-gcm, password: sample, udp: true}
+  - type: vless
+    server: edge.example.net
+    port: 443
+    uuid: 12345678-1234-4123-8123-123456789abc
+    tls: true
+    servername: www.example.net
+  - {type: unknown, password: hidden}
+"#).unwrap();
+    assert_eq!(result.profiles.len(), 2);
+    assert!(
+        matches!(&result.profiles[0].credentials,Credentials::Password(s) if s.expose()=="sample")
+    );
+    assert_eq!(result.profiles[1].profile.security.as_deref(), Some("tls"));
+    assert_eq!(
+        result.warnings,
+        [
+            Warning::ExtraSections,
+            Warning::Options(1),
+            Warning::Skipped(3)
+        ]
+    );
+    assert!(clash("proxies: [{type: ss, password: hidden}]").is_err());
+}
+#[test]
+fn opaque_json_is_unchanged() {
+    for (engine, other, s) in [
+        (
+            Engine::SingBox,
+            Engine::Xray,
+            r#"  {"outbounds":[{"type":"direct","tag":"direct"}]} "#,
+        ),
+        (
+            Engine::Xray,
+            Engine::SingBox,
+            r#"{"outbounds":[{"protocol":"freedom","settings":{}}]}"#,
+        ),
+    ] {
+        assert_eq!(custom_json(engine, s).unwrap().expose(), s);
+        assert!(custom_json(other, s).is_err());
+    }
+    for s in ["null", "{}", "not json", r#"{"outbounds":[]}"#] {
+        assert!(custom_json(Engine::Xray, s).is_err())
+    }
+}
+#[test]
+fn parses_wg_and_awg() {
+    let key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    let base =
+        format!("[Interface]\nPrivateKey = {key}\nAddress=10.0.0.2/32,fd00::1/128\nDNS=1.1.1.1\n");
+    let peer = format!(
+        "[Peer]\nPublicKey={key}\nPresharedKey={key}\nAllowedIPs=0.0.0.0/0, ::/0\nEndpoint=[2001:db8::1]:51820\nPersistentKeepalive=25\n"
+    );
+    let config = wireguard(&format!("{base}{peer}{peer}")).unwrap();
+    assert_eq!(config.peers.len(), 2);
+    assert_eq!(config.peers[0].endpoint.1.get(), 51820);
+    let extra = "Jc=4\nJmin=10\nJmax=40\nS1=24\nS2=33\nH1=12\nH2=13\nH3=14\nH4=4294967295\n";
+    let config = wireguard(&format!("{base}{extra}{peer}")).unwrap();
+    assert_eq!(config.awg["H4"], u32::MAX);
+    for bad in ["PostUp=x", "PrivateKey=x", "Jc=-1", "Jmin=20\nJmax=10"] {
+        assert!(wireguard(&format!("{base}{bad}\n{peer}")).is_err());
+    }
+    assert!(wireguard(&format!("{base}{peer}").replace("/32", "/33")).is_err());
+}
+#[test]
+fn ovpn_never_accepts_arbitrary_options() {
+    let base = "client\ndev tun\nremote vpn.example.org 443 tcp\nremote-cert-tls server\n<ca>\nYWJj\n</ca>\n";
+    assert!(openvpn(base).is_ok());
+    for line in [
+        "script-security 2",
+        "up foo",
+        "down foo",
+        "plugin foo",
+        "config x",
+        "--plugin x",
+        "ca path",
+        "auth-user-pass file",
+        "management localhost 1234",
+        "remote x 80 udp extra",
+        "<key>\nup cmd\n</key>",
+        "<ca>",
+        "<ca>\n</ca> plugin x",
+        "verb 3\0up",
+    ] {
+        assert!(openvpn(&format!("{base}{line}")).is_err(), "{line}");
+    }
+}

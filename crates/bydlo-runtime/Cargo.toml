@@ -9,6 +9,14 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tempfile = "3"
+chacha20poly1305 = "0.10"
+zeroize = "1"
+url = "2"
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
 bydlo-core.workspace = true
 bydlo-ipc.workspace = true
 bydlo-platform.workspace = true
@@ -20,10 +28,8 @@ hmac = "0.12"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "http2"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 sha2 = "0.10"
-thiserror = "2"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "time", "sync"] }
 tokio-tungstenite = { version = "0.28", features = ["rustls-tls-native-roots"] }
-zeroize = "1"
 
 [dev-dependencies]
 open = "5"

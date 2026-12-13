@@ -162,3 +162,6 @@ msgstr "Загрузка"
 
 msgid "Upload"
 msgstr "Отдача"
+
+msgid "Component (mock)"
+msgstr "Компонент (имитация)"

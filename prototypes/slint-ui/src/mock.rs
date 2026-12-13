@@ -107,9 +107,44 @@ pub fn install(window: &AppWindow, lang: &str) {
     });
 
     let weak = window.as_weak();
+    let network = bydlo_runtime::network::Client::new(bydlo_runtime::network::MockTransport);
     let install_timer = Rc::new(Timer::default());
+    let network = std::cell::RefCell::new(network);
     mock.on_install_tg(move || {
+        use bydlo_runtime::network::{Purpose, Trigger};
         let Some(w) = weak.upgrade() else { return };
+        let mut client = network.borrow_mut();
+        if client
+            .request(
+                Trigger::User(Purpose::Component),
+                &Default::default(),
+                "https://components.example.org/tg",
+            )
+            .is_err()
+        {
+            return;
+        }
+        let rows = client
+            .journal()
+            .iter()
+            .rev()
+            .map(|request| {
+                let time = request
+                    .time
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs();
+                SharedString::from(format!(
+                    "{:02}:{:02}:{:02} UTC · {}",
+                    time / 3600 % 24,
+                    time / 60 % 60,
+                    time % 60,
+                    request.host
+                ))
+            })
+            .collect::<Vec<_>>();
+        w.global::<Mock>()
+            .set_request_log(ModelRc::new(VecModel::from(rows)));
         w.global::<Mock>().set_tg_installing(true);
         let weak = weak.clone();
         install_timer.start(
