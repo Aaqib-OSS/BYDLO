@@ -2648,10 +2648,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5a8d7f1e0780c380123b30566c46f273a42612eb54b607724ed99a6f7dedb332"
 dependencies = [
  "arc-swap",
+ "async-executor",
+ "async-io",
+ "async-lock",
  "crossbeam-queue",
+ "futures-channel",
+ "futures-lite",
  "futures-util",
  "pastey",
  "serde",
+ "task-local",
  "zbus",
 ]
 
@@ -4655,6 +4661,15 @@ name = "target-lexicon"
 version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca"
+
+[[package]]
+name = "task-local"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2972044a9e5e448a506a7ff6f0d03b566d8ef4cd6918a58fc59835a0f8666626"
+dependencies = [
+ "pin-project-lite",
+]
 
 [[package]]
 name = "tempfile"
