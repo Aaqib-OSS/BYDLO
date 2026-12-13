@@ -138,8 +138,8 @@ The model is defined in `docs/adr/0007-git-and-review.md`.
   PR into `main` with `Closes #<issue>`. Never open a PR without an issue.
   Create/publish PRs only when the maintainer asks. Merge only with explicit permission.
   Check conflicts with `main` before publishing.
-- `main` protection (one ruleset): changes only through PRs, required checks `Build & test` on Ubuntu and
-  Windows, no force push, no deletion, no required approvals. Collaborators with write access merge;
+- `main` protection (one ruleset): changes only through PRs, required Rust checks from `rust.yml` (`fmt`, `clippy`,
+  `test` on Windows, Linux and macOS, plus `cargo deny`), no force push, no deletion, no required approvals. Collaborators with write access merge;
   the maintainer's own PRs go through the self-review checklist in `.github/pull_request_template.md`.
   Normal merge and GitHub auto-merge both work; no bot enables auto-merge.
 - `legacy/0.4` (once created) receives only critical fixes for the C# 0.4.x line until 0.9.0 ships.
