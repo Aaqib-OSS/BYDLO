@@ -1,4 +1,5 @@
 //! Pure engine configuration. No engine execution or system routing here.
+mod amneziawg;
 mod device;
 use crate::{
     config_import::Engine,
@@ -6,6 +7,7 @@ use crate::{
     tunnel_import::WireGuard,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+pub use amneziawg::{Device as AmneziaWg, Prefix, amneziawg, amneziawg_conf};
 pub use device::windows_tun;
 use serde_json::{Value, json};
 use std::num::NonZeroU16;
