@@ -386,3 +386,84 @@ async fn partial_proxy_activation_is_reverted_before_returning() {
     assert!(!network.0);
     assert_eq!(runner.stops.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test]
+async fn each_reconnect_waits_for_guardian_cleanup_and_aborts_on_rollback_error() {
+    #[derive(Clone, Default)]
+    struct ProxyState {
+        enabled: Arc<AtomicUsize>,
+        restores: Arc<AtomicUsize>,
+        stops: Arc<AtomicUsize>,
+        fail: bool,
+    }
+    impl guardian::Network for ProxyState {
+        fn enable(&mut self, _: NonZeroU16) -> Result<(), Error> {
+            assert_eq!(self.enabled.swap(1, Ordering::SeqCst), 0);
+            Ok(())
+        }
+        fn rollback(&mut self) -> Result<(), Error> {
+            self.restores.fetch_add(1, Ordering::SeqCst);
+            if self.fail {
+                return Err(Error::Proxy);
+            }
+            assert_eq!(self.enabled.swap(0, Ordering::SeqCst), 1);
+            Ok(())
+        }
+    }
+    struct Host(Option<Plan>, ProxyState);
+    impl Process for Host {
+        async fn wait(&mut self) -> Result<(), Error> {
+            let mut runner = Fake {
+                crash: true,
+                stops: self.1.stops.clone(),
+                ..Fake::default()
+            };
+            let (_owner, exit) = oneshot::channel();
+            let (confirm, rx) = oneshot::channel();
+            confirm.send(()).unwrap();
+            guardian::supervise(
+                &mut runner,
+                self.0.take().unwrap(),
+                exit,
+                Vec::new(),
+                Some((&mut self.1, rx)),
+            )
+            .await
+        }
+        async fn stop_tree(&mut self) -> Result<(), Error> {
+            panic!("shutdown was not requested")
+        }
+    }
+    impl Runner for ProxyState {
+        type Child = Host;
+        async fn launch(&mut self, plan: Plan, _: broadcast::Sender<Event>) -> Result<Host, Error> {
+            assert_eq!(self.enabled.load(Ordering::SeqCst), 0);
+            assert_eq!(
+                self.stops.load(Ordering::SeqCst),
+                self.restores.load(Ordering::SeqCst)
+            );
+            Ok(Host(Some(plan), self.clone()))
+        }
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let p = profile();
+    for fail in [false, true] {
+        let proxy = ProxyState {
+            fail,
+            ..Default::default()
+        };
+        let engine = Supervisor::new(SafetyPolicy::default(), proxy.clone());
+        let (_tx, rx) = oneshot::channel();
+        let result = timeout(
+            Duration::from_secs(2),
+            run_connection(engine, &local(&p, &tmp), 3, Duration::ZERO, rx),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, Err(if fail { Error::Proxy } else { Error::Exited }));
+        let expected = if fail { 1 } else { 4 };
+        assert_eq!(proxy.restores.load(Ordering::SeqCst), expected);
+        assert_eq!(proxy.stops.load(Ordering::SeqCst), expected);
+        assert_eq!(proxy.enabled.load(Ordering::SeqCst), usize::from(fail));
+    }
+}

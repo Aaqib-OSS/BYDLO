@@ -204,7 +204,7 @@ fn owner_exit(confirm: Option<oneshot::Sender<()>>) -> oneshot::Receiver<()> {
     rx
 }
 
-pub(super) trait Network {
+pub(super) trait Network: Send {
     fn enable(&mut self, port: NonZeroU16) -> Result<(), Error>;
     fn rollback(&mut self) -> Result<(), Error>;
 }
