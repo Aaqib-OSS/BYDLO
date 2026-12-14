@@ -10,7 +10,7 @@
 //! development or Mock session. System operations arrive with #559; until then every
 //! change request is refused.
 
-mod dispatch;
+use bydlo_helper::dispatch;
 mod install;
 mod owner;
 mod server;

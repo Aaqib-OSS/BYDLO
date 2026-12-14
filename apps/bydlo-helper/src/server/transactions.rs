@@ -1,0 +1,180 @@
+use super::*;
+use crate::dispatch::Services;
+use bydlo_helper::network::{Network, Platform};
+use bydlo_ipc::{Activity, Config, PROTOCOL_VERSION, TunEngine};
+use bydlo_runtime::recovery::{
+    Backend, Lease,
+    Resource::{self, *},
+};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+type Snapshot = (Resource, u8);
+
+#[derive(Clone, Default)]
+struct Fake {
+    values: Arc<Mutex<[u8; 4]>>,
+    fail_restore: Arc<AtomicBool>,
+    partial: bool,
+}
+impl Backend for Fake {
+    type Snapshot = Snapshot;
+    fn resource(value: &Snapshot) -> Resource {
+        value.0
+    }
+    fn capture(&self, target: &Snapshot) -> io::Result<Snapshot> {
+        Ok((target.0, self.values.lock().unwrap()[target.0 as usize]))
+    }
+    fn replace(&mut self, expected: &Snapshot, desired: &Snapshot) -> io::Result<bool> {
+        let mut values = self.values.lock().unwrap();
+        let value = &mut values[desired.0 as usize];
+        if *value != expected.1 {
+            return Ok(false);
+        }
+        if *desired == (Route, 0) && self.fail_restore.load(Ordering::SeqCst) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        *value = desired.1;
+        if self.partial && *desired == (Dns, 1) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        Ok(true)
+    }
+}
+impl Platform for Fake {
+    fn plan(_: TunEngine, _: &str, _: &Config) -> Result<Vec<Snapshot>, Refusal> {
+        Ok(vec![(Tun, 1), (Route, 1), (Dns, 1), (Proxy, 1)])
+    }
+}
+const HELLO: Request = Request::Hello {
+    protocol: PROTOCOL_VERSION,
+};
+fn start() -> Request {
+    Request::StartTun {
+        engine: TunEngine::SingBox,
+        version: "test".into(),
+        config: Config("fake-secret".into()),
+    }
+}
+fn policy() -> SafetyPolicy {
+    SafetyPolicy::default()
+}
+
+#[test]
+fn startup_recovers_owned_changes_and_blocks_starts_until_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let os = Fake::default();
+    {
+        let mut lease = Lease::open(dir.path(), os.clone()).unwrap();
+        lease.apply(vec![(Tun, 1), (Route, 1), (Dns, 1)]).unwrap();
+    }
+    os.values.lock().unwrap()[Dns as usize] = 9;
+    os.fail_restore.store(true, Ordering::SeqCst);
+    let mut network = Network::open(dir.path(), os.clone(), policy()).unwrap();
+    assert_eq!(network.activity(), Activity::Recovering);
+    assert_eq!(
+        network.start_tun(TunEngine::SingBox, "test", &Config(String::new())),
+        Err(Refusal::Busy)
+    );
+    assert_eq!(network.restore_network(), Err(Refusal::Failed));
+    os.fail_restore.store(false, Ordering::SeqCst);
+    network.restore_network().unwrap();
+    network.restore_network().unwrap();
+    assert_eq!(*os.values.lock().unwrap(), [0, 9, 0, 0]);
+    assert_eq!(network.activity(), Activity::Idle);
+}
+
+#[test]
+fn partial_start_never_leaves_a_session_or_secret_in_the_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let os = Fake {
+        partial: true,
+        ..Default::default()
+    };
+    let mut net = Network::open(dir.path(), os.clone(), policy()).unwrap();
+    let mut c = Connection::default();
+    c.handle(&policy(), &mut net, &HELLO);
+    assert_eq!(
+        c.handle(&policy(), &mut net, &start()).0,
+        Response::Refused {
+            reason: Refusal::Failed
+        }
+    );
+    assert_eq!(net.activity(), Activity::Idle);
+    assert_eq!(*os.values.lock().unwrap(), [0; 4]);
+    assert!(
+        !std::fs::read_to_string(dir.path().join("rollback.json"))
+            .unwrap()
+            .contains("fake-secret")
+    );
+}
+
+#[test]
+fn stale_connection_cannot_stop_a_new_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let os = Fake::default();
+    let mut net = Network::open(dir.path(), os.clone(), policy()).unwrap();
+    let mut a = Connection::default();
+    let mut b = Connection::default();
+    for c in [&mut a, &mut b] {
+        c.handle(&policy(), &mut net, &HELLO);
+    }
+    let stop = Request::StopTun {};
+    assert_eq!(a.handle(&policy(), &mut net, &start()).0, Response::Done);
+    assert_eq!(a.handle(&policy(), &mut net, &stop).0, Response::Done);
+    assert_eq!(b.handle(&policy(), &mut net, &start()).0, Response::Done);
+    assert_eq!(
+        a.handle(&policy(), &mut net, &stop).0,
+        Response::Refused {
+            reason: Refusal::NotRunning
+        }
+    );
+    a.disconnect(&mut net);
+    assert_eq!(net.restore_network(), Err(Refusal::Busy));
+    assert_eq!(*os.values.lock().unwrap(), [1; 4]);
+    b.disconnect(&mut net);
+    assert_eq!(*os.values.lock().unwrap(), [0; 4]);
+}
+
+#[tokio::test]
+async fn channel_loss_or_cancel_rolls_back_even_without_stop() {
+    for cancel in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let os = Fake::default();
+        let net = Arc::new(Mutex::new(
+            Network::open(dir.path(), os.clone(), policy()).unwrap(),
+        ));
+        let (mut client, server) = tokio::io::duplex(4096);
+        let task = tokio::spawn(run(server, policy(), net.clone()));
+        for req in [HELLO, start()] {
+            client.write_all(&encode(&req).unwrap()).await.unwrap();
+            let len = client.read_u32_le().await.unwrap();
+            let mut reply = vec![0; len as usize];
+            client.read_exact(&mut reply).await.unwrap();
+            assert!(matches!(
+                decode::<Response>(&reply).unwrap(),
+                Response::Hello { .. } | Response::Done
+            ));
+        }
+        assert_eq!(*os.values.lock().unwrap(), [1; 4]);
+        if cancel {
+            task.abort();
+            assert!(task.await.unwrap_err().is_cancelled());
+        } else {
+            drop(client);
+            task.await.unwrap().unwrap();
+        }
+        assert_eq!(net.lock().unwrap().activity(), Activity::Idle);
+        assert_eq!(*os.values.lock().unwrap(), [0; 4]);
+    }
+}
+
+#[test]
+fn mock_policy_refuses_before_creating_service_storage() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("system");
+    assert!(matches!(
+        Network::open(&path, Fake::default(), policy().with_saved_mock(true)),
+        Err(Refusal::Safety)
+    ));
+    assert!(!path.exists());
+}
