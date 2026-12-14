@@ -22,7 +22,7 @@ pub enum Error {
     Cleanup,
 }
 
-/// Snapshot taken under the helper session lock before spawning winws.
+/// Snapshot taken under the helper session lock before spawning winws2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Driver {
     Absent,
