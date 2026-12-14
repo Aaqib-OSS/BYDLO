@@ -5,11 +5,19 @@ pub mod autostart;
 pub mod legacy04;
 
 pub fn data_directory() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("BYDLO_DATA_DIR").filter(|s| !s.is_empty()) {
+    resolve_data(std::env::var_os("BYDLO_DATA_DIR"), || {
+        directories::ProjectDirs::from("org", "BYDLO", "BYDLO")
+            .map(|dirs| dirs.data_local_dir().to_owned())
+    })
+}
+fn resolve_data(
+    dir: Option<std::ffi::OsString>,
+    default: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    if let Some(dir) = dir.filter(|s| !s.is_empty()) {
         return Some(dir.into());
     }
-    directories::ProjectDirs::from("org", "BYDLO", "BYDLO")
-        .map(|dirs| dirs.data_local_dir().to_owned())
+    default()
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -28,15 +36,24 @@ fn entry() -> Result<keyring::Entry, KeyringUnavailable> {
 }
 impl KeyStore for OsKeyring {
     fn load(&self) -> Result<Option<Vec<u8>>, KeyringUnavailable> {
-        match entry()?.get_secret() {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(_) => Err(KeyringUnavailable),
-        }
+        read_key(&entry()?)
     }
     fn save(&self, key: &[u8]) -> Result<(), KeyringUnavailable> {
-        entry()?.set_secret(key).map_err(|_| KeyringUnavailable)
+        write_key(&entry()?, key)
     }
+}
+fn read_key(entry: &keyring::Entry) -> Result<Option<Vec<u8>>, KeyringUnavailable> {
+    match entry.get_secret() {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(_) => Err(KeyringUnavailable),
+    }
+}
+fn write_key(entry: &keyring::Entry, key: &[u8]) -> Result<(), KeyringUnavailable> {
+    if key.len() != 32 {
+        return Err(KeyringUnavailable);
+    }
+    entry.set_secret(key).map_err(|_| KeyringUnavailable)
 }
 
 #[cfg(unix)]
@@ -46,3 +63,35 @@ pub use key_file::OwnerKeyFile;
 
 #[cfg(windows)]
 pub mod user_proxy;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn data_override_is_lossless_and_empty_uses_local_default() {
+        let path = PathBuf::from(r"D:\Данные пользователя\BYDLO");
+        assert_eq!(
+            resolve_data(Some(path.clone().into_os_string()), || panic!()),
+            Some(path.clone())
+        );
+        assert_eq!(
+            resolve_data(Some(Default::default()), || Some(path.clone())),
+            Some(path)
+        );
+        assert_eq!(resolve_data(None, || None), None);
+    }
+    #[test]
+    fn credential_round_trip_never_replaces_key_with_invalid_bytes() {
+        let mock = keyring::mock::default_credential_builder()
+            .build(None, "test", "test")
+            .unwrap();
+        let entry = keyring::Entry::new_with_credential(mock);
+        assert!(read_key(&entry).unwrap().is_none());
+        let key = [0xff; 32];
+        write_key(&entry, &key).unwrap();
+        assert!(write_key(&entry, &[0; 31]).is_err());
+        assert_eq!(read_key(&entry).unwrap().unwrap(), key);
+        entry.delete_credential().unwrap();
+        assert!(read_key(&entry).unwrap().is_none());
+    }
+}

@@ -2,7 +2,9 @@
 //! Running means local readiness, never an assertion of Internet reachability.
 mod desktop;
 mod guardian;
+mod reconnect;
 pub use guardian::run_guardian;
+pub use reconnect::run_connection;
 #[cfg(test)]
 mod tests;
 

@@ -264,6 +264,11 @@ pub fn generate(
             }
             fingerprint.get_or_insert("chrome");
         }
+        if !sing && !reality {
+            // Xray verifies against its bundled roots unless told otherwise; use
+            // the system store like sing-box, so user-installed CAs are trusted.
+            tls["useSystemCA"] = json!(true)
+        }
         if let Some(fp) = fingerprint {
             if sing {
                 tls["utls"] = json!({"enabled":true,"fingerprint":fp})

@@ -40,7 +40,13 @@ windows-service = "0.8"
 windows-sys = { version = "0.61.2", features = ["Win32_System_Pipes"] }
 
 [dev-dependencies]
+base64 = "0.22"
 open = "5"
+
+# Own main: the engine supervisor re-executes the test binary as the proxy guardian.
+[[test]]
+name = "e2e"
+harness = false
 
 [lints]
 workspace = true

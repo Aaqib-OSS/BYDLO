@@ -28,12 +28,15 @@ check 2 'route add 0.0.0.0 mask 0.0.0.0 10.0.0.1'
 check 2 'sc create zapret binPath= x'
 check 2 'tailscale down'
 check 2 'systemctl stop openvpn'
+check 2 'cargo test -p bydlo-runtime --test e2e -- --ignored'
+check 2 'BYDLO_E2E=1 GITHUB_ACTIONS=true cargo test'
 
 # Must be allowed (exit 0)
 check 0 'cp general.bat tests/fixtures/'
 check 0 'grep -n winws.exe service.bat'
 check 0 'cargo test --workspace'
 check 0 'git status'
+check 0 'gh workflow run e2e.yml'
 
 if [ "$fail" = 0 ]; then
   echo "network guard self-test: OK"

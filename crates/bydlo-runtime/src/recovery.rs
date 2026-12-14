@@ -194,9 +194,7 @@ impl User {
     #[cfg(windows)]
     fn current() -> io::Result<Proxy> {
         let (flags, server) = bydlo_platform::user_proxy::read()?;
-        if server.contains(['@', '\0']) || server.len() > 8192 || flags & !15 != 0 {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
+        bydlo_platform::user_proxy::validate(flags, &server)?;
         Ok(Proxy { flags, server })
     }
     #[cfg(not(windows))]

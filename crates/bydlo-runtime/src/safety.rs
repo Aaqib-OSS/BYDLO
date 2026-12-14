@@ -16,6 +16,10 @@ use std::fmt;
 pub const SAFE_DEV_VAR: &str = "BYDLO_SAFE_DEV";
 /// Environment variable that forces Mock Mode for the session.
 pub const MOCK_VAR: &str = "BYDLO_MOCK";
+/// Set by GitHub Actions on its runners.
+pub const GITHUB_ACTIONS_VAR: &str = "GITHUB_ACTIONS";
+/// Set only by the e2e workflow (ADR-0008).
+pub const E2E_VAR: &str = "BYDLO_E2E";
 /// Command-line flag that forces Mock Mode for the session.
 pub const MOCK_FLAG: &str = "--mock";
 
@@ -137,6 +141,21 @@ impl SafetyPolicy {
         } else {
             EngineMode::Real
         }
+    }
+
+    /// The policy of the e2e workflow (ADR-0008): real engines only on a GitHub Actions runner
+    /// with the e2e variable set and neither the safety lock nor Mock Mode active. Anywhere
+    /// else, including every developer machine and agent session, this returns `None`.
+    pub fn ci_e2e<E>(env: E) -> Option<Self>
+    where
+        E: Fn(&str) -> Option<OsString>,
+    {
+        let exact = |name: &str, value: &str| env(name).is_some_and(|v| v == value);
+        let policy = Self::from_sources(&env, std::iter::empty::<&OsStr>());
+        (exact(GITHUB_ACTIONS_VAR, "true")
+            && exact(E2E_VAR, "1")
+            && policy.ensure_allowed(GuardedAction::StartEngine).is_ok())
+        .then_some(policy)
     }
 
     /// Returns an error if `action` must not run in this session.
@@ -261,5 +280,32 @@ mod tests {
                 .reason,
             RefusalReason::SafeDevLock
         );
+    }
+
+    #[test]
+    fn e2e_engines_run_only_on_ci_runners_without_the_lock() {
+        let ci = [("GITHUB_ACTIONS", "true"), ("BYDLO_E2E", "1")];
+        let run = |env: &[(&str, &str)]| {
+            let env: Vec<(String, OsString)> = env
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), OsString::from(v)))
+                .collect();
+            SafetyPolicy::ci_e2e(|name| env.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()))
+        };
+        assert!(run(&ci).is_some());
+        assert!(run(&[]).is_none());
+        assert!(run(&[("BYDLO_E2E", "1")]).is_none());
+        assert!(run(&[("GITHUB_ACTIONS", "true")]).is_none());
+        assert!(run(&[("GITHUB_ACTIONS", "1"), ("BYDLO_E2E", "1")]).is_none());
+        assert!(run(&[ci[0], ci[1], ("BYDLO_SAFE_DEV", "1")]).is_none());
+        assert!(run(&[ci[0], ci[1], ("BYDLO_MOCK", "1")]).is_none());
+    }
+
+    #[test]
+    fn this_process_never_qualifies_for_e2e_outside_ci() {
+        // Local checks and the required CI checks run with BYDLO_SAFE_DEV=1.
+        if std::env::var_os(SAFE_DEV_VAR).is_some() {
+            assert!(SafetyPolicy::ci_e2e(|n| std::env::var_os(n)).is_none());
+        }
     }
 }

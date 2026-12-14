@@ -43,8 +43,12 @@ cargo test --workspace --locked
 
 `.github/workflows/rust.yml` на каждый PR и push в `main`:
 
-- `Rust (ubuntu-latest)`, `Rust (windows-latest)`, `Rust (macos-latest)` — самопроверка хуков, `fmt`, `clippy`, тесты;
+- `Rust (ubuntu-latest)`, `Rust (windows-latest)` — самопроверка хуков, `fmt`, `clippy`, тесты;
   кэш сборки — `Swatinem/rust-cache`;
+- `Rust (macOS cross-check)` — `clippy` для `aarch64-apple-darwin` на Linux, без запуска тестов. macOS-раннеры
+  GitHub часто стоят в очереди, поэтому PR их не ждёт. `ring` собирается clang в собственном режиме без
+  системных заголовков; вместо SDK Apple подставляется одна заглушка `TargetConditionals.h`;
+- `Rust (macos-latest)` с тестами — на push в `main`, ночью и вручную, не блокирует PR;
 - `cargo deny` — уязвимости (RustSec), лицензии, запрещённые крейты и источники по [`deny.toml`](../deny.toml).
 
 Фильтров по путям нет, поэтому проверки отчитываются и в PR только с документацией. Сторонние действия закреплены
@@ -55,7 +59,7 @@ cargo test --workspace --locked
 
 PR сливают вручную или через GitHub auto-merge (см. [GIT-WORKFLOW.md](GIT-WORKFLOW.md)).
 В ruleset `main` правило **Require status checks to pass** с источником GitHub Actions требует проверки
-`Rust (ubuntu-latest)`, `Rust (windows-latest)`, `Rust (macos-latest)` и `cargo deny`. Если переименовать задачи
+`Rust (ubuntu-latest)`, `Rust (windows-latest)`, `Rust (macOS cross-check)` и `cargo deny`. Если переименовать задачи
 в `rust.yml`, обновите и этот список. Настройка репозитория **Automatically delete head branches** удаляет
 рабочие ветки после merge.
 
