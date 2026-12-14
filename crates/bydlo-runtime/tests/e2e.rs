@@ -307,7 +307,7 @@ async fn run_case(
 
     let result = through_proxy(proxy, target).await;
     if result.is_err() && case.tls && matches!(case.client, Kind::Xray) {
-        tls_ping(xray, server_port);
+        xray_debug(xray, data, &profile, target).await;
     }
     // Control: without the server the same request must fail, so success above
     // really went through the tunnel.
@@ -322,21 +322,47 @@ async fn run_case(
     }
 }
 
-/// Diagnostics for a failed TLS case: Xray's own handshake check against the
-/// test server, which prints why certificate verification failed.
-fn tls_ping(xray: &Path, port: u16) {
-    let output = Command::new(xray)
-        .args(["tls", "ping", "-ip", "127.0.0.1"])
-        .arg(format!("{SERVER_NAME}:{port}"))
+/// Diagnostics for a failed Xray case: run the same client config with debug
+/// logging and print what Xray says about the failed request.
+async fn xray_debug(
+    xray: &Path,
+    dir: &Path,
+    profile: &bydlo_core::profile::ImportedProfile,
+    target: u16,
+) {
+    let Ok(port) = free_port() else { return };
+    let Some(port) = NonZeroU16::new(port) else {
+        return;
+    };
+    let config = match generate::generate(Kind::Xray, profile, Mode::Proxy(port), Routing::All) {
+        Ok(config) => config,
+        Err(error) => return println!("xray debug: generate: {error}"),
+    };
+    let Ok(mut doc) = serde_json::from_str::<Value>(config.expose()) else {
+        return;
+    };
+    doc["log"] = json!({"loglevel": "debug"});
+    let path = dir.join("xray-debug.json");
+    if std::fs::write(&path, doc.to_string()).is_err() {
+        return;
+    }
+    let child = Command::new(xray)
+        .args([OsString::from("run"), OsString::from("-c"), path.into()])
         .stdin(Stdio::null())
-        .output();
-    match output {
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let Ok(mut child) = child else { return };
+    sleep(Duration::from_secs(1)).await;
+    let result = through_proxy(port.get(), target).await;
+    let _ = child.kill();
+    match child.wait_with_output() {
         Ok(out) => println!(
-            "xray tls ping:\n{}{}",
+            "xray debug ({result:?}):\n{}{}",
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         ),
-        Err(error) => println!("xray tls ping: {error}"),
+        Err(error) => println!("xray debug: {error}"),
     }
 }
 
