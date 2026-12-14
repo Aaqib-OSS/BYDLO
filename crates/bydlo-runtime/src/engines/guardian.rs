@@ -123,8 +123,14 @@ impl Process for Remote {
         self.child
             .wait()
             .await
-            .map(|_| ())
             .map_err(|_| Error::Process)
+            .and_then(|status| {
+                if status.success() {
+                    Ok(())
+                } else {
+                    Err(Error::Process)
+                }
+            })
     }
     async fn stop_tree(&mut self) -> Result<(), Error> {
         self.owner.take();
@@ -263,6 +269,7 @@ pub(super) async fn supervise<R: Runner>(
             return child.stop_tree().await;
         }
         if lease.enable(port).is_err() {
+            let _ = lease.rollback();
             let _ = output.write_all(&[PROXY_ERROR]);
             let _ = output.flush();
             let _ = child.stop_tree().await;
