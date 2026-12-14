@@ -63,6 +63,8 @@ jobs:
       # ring is the only C dependency on macOS; clang builds it for the Apple target
       # without an SDK. Clippy never links, so no Apple linker is needed.
       CC_aarch64_apple_darwin: clang
+      # ring's own no-libc mode (used upstream for wasm and musl cross builds).
+      CFLAGS_aarch64_apple_darwin: -DRING_CORE_NOSTDLIBINC=1
       SDKROOT: /tmp/no-apple-sdk
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
