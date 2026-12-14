@@ -106,23 +106,21 @@ fn password_protocols_and_special_characters_survive() {
             method: "chacha20-ietf-poly1305".into()
         }
     );
-    let imported = profile("Tuic", r#""congestion_control":"bbr""#)
+    let imported = profile("Tuic", r#""alpn":"h3""#)
         .convert(&secrets(&[("uuid", ID), ("password", password)]))
         .unwrap();
     assert!(matches!(imported.credentials, Credentials::Tuic { .. }));
 }
 
 #[test]
-fn hysteria2_obfs_password_stays_a_secret_option() {
-    let imported = profile("Hysteria2", r#""obfs":"salamander""#)
-        .convert(&secrets(&[("password", "x"), ("obfs-password", "hidden")]))
-        .unwrap();
-    assert!(
-        imported
-            .options
-            .expose()
-            .contains(&("obfs-password".into(), "hidden".into()))
-    );
+fn options_no_engine_can_run_are_reported() {
+    // 0.9 generators do not support Hysteria 2 obfuscation or TUIC congestion control yet.
+    let obfs = profile("Hysteria2", r#""obfs":"salamander""#)
+        .convert(&secrets(&[("password", "x"), ("obfs-password", "hidden")]));
+    assert_eq!(obfs.err(), Some(SkipReason::Options));
+    let tuic = profile("Tuic", r#""congestion_control":"bbr""#)
+        .convert(&secrets(&[("uuid", ID), ("password", "x")]));
+    assert_eq!(tuic.err(), Some(SkipReason::Options));
 }
 
 #[test]

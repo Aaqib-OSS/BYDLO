@@ -4,7 +4,12 @@
 //! Each 0.4 profile is turned back into a standard share link and parsed by
 //! [`crate::import::parse_link`], so migrated profiles pass exactly the validation of a
 //! fresh import. Anything 0.9 does not support is reported, never silently dropped.
-use crate::{import::parse_link, profile::ImportedProfile, profile::Secret};
+use crate::{
+    config_import::Engine,
+    generate::{self, Mode, Routing},
+    import::parse_link,
+    profile::{ImportedProfile, Secret},
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
@@ -30,6 +35,8 @@ pub enum SkipReason {
     Protocol(String),
     #[error("XHTTP headers are not supported in 0.9")]
     XhttpHeaders,
+    #[error("connection options are not supported in 0.9")]
+    Options,
     #[error("credentials are missing or unreadable")]
     Secrets,
     #[error("profile data is invalid")]
@@ -299,7 +306,17 @@ impl LegacyProfile {
         secrets: &BTreeMap<String, String>,
     ) -> Result<ImportedProfile, SkipReason> {
         let link = self.link(secrets)?;
-        parse_link(link.expose()).map_err(|_| SkipReason::Invalid)
+        let imported = parse_link(link.expose()).map_err(|_| SkipReason::Invalid)?;
+        // A profile that no engine can run would only fail later, on connect.
+        let port = std::num::NonZeroU16::MIN;
+        let runnable = [Engine::SingBox, Engine::Xray].into_iter().any(|engine| {
+            generate::generate(engine, &imported, Mode::Proxy(port), Routing::All).is_ok()
+        });
+        if runnable {
+            Ok(imported)
+        } else {
+            Err(SkipReason::Options)
+        }
     }
 }
 
