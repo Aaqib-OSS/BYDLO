@@ -74,5 +74,41 @@
         "sha256": "233f0c66681cd0726f81a6b2b6ed6a5710869e312047b522e46ed53035bebd26"
       }
     }
+  },
+  "zapret2": {
+    "version": "1.0.7",
+    "source": "https://github.com/bol-van/zapret2/releases/download/v1.0.7/zapret2-v1.0.7.zip",
+    "source_sha256": "35e14e4e1f345b870c3b87269fa45353efd597241a25304d38375c46b9fd2967",
+    "license": "MIT",
+    "assets": {
+      "windows-x86_64": {
+        "url": "https://github.com/bol-van/zapret2/releases/download/v1.0.7/zapret2-v1.0.7.zip",
+        "size": 9977459,
+        "sha256": "35e14e4e1f345b870c3b87269fa45353efd597241a25304d38375c46b9fd2967"
+      },
+      "linux-x86_64": {
+        "url": "https://github.com/bol-van/zapret2/releases/download/v1.0.7/zapret2-v1.0.7.zip",
+        "size": 9977459,
+        "sha256": "35e14e4e1f345b870c3b87269fa45353efd597241a25304d38375c46b9fd2967"
+      },
+      "linux-aarch64": {
+        "url": "https://github.com/bol-van/zapret2/releases/download/v1.0.7/zapret2-v1.0.7.zip",
+        "size": 9977459,
+        "sha256": "35e14e4e1f345b870c3b87269fa45353efd597241a25304d38375c46b9fd2967"
+      }
+    }
+  },
+  "flowseal-zapret": {
+    "version": "2.0.0",
+    "source": "https://github.com/Flowseal/zapret-discord-youtube/releases/download/2.0.0/zapret-discord-youtube-2.0.0.zip",
+    "source_sha256": "d684dd566ff286a4c4fc5615e06455058859f01e98142e2853468a9509ac3d70",
+    "license": "MIT",
+    "assets": {
+      "windows-x86_64": {
+        "url": "https://github.com/Flowseal/zapret-discord-youtube/releases/download/2.0.0/zapret-discord-youtube-2.0.0.zip",
+        "size": 1795254,
+        "sha256": "d684dd566ff286a4c4fc5615e06455058859f01e98142e2853468a9509ac3d70"
+      }
+    }
   }
 }

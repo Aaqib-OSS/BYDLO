@@ -165,3 +165,109 @@ fn desktop_catalog_is_complete() {
         }
     }
 }
+
+fn package(id: Id, platform: &str, bytes: &[u8]) -> Package {
+    let mut p = Package::for_target(id, platform.into()).unwrap();
+    p.asset.sha256 = format!("{:x}", Sha256::digest(bytes));
+    p.asset.size = bytes.len() as u64;
+    p
+}
+
+#[test]
+fn zapret2_installs_only_the_host_binaries_and_lua() {
+    let bytes = zip(&[
+        ("zapret2-v1.0.7/binaries/linux-x86_64/nfqws2", "x64"),
+        ("zapret2-v1.0.7/binaries/linux-arm64/nfqws2", "arm"),
+        ("zapret2-v1.0.7/binaries/linux-x86_64/mdig", "tool"),
+        ("zapret2-v1.0.7/docs/LICENSE.txt", "MIT"),
+        ("zapret2-v1.0.7/lua/zapret-lib.lua", "lib"),
+        ("zapret2-v1.0.7/lua/.hidden.lua", "bad"),
+        ("zapret2-v1.0.7/lua/nested/evil.lua", "bad"),
+        ("zapret2-v1.0.7/lua/../escape.lua", "bad"),
+        ("zapret2-v1.0.7/lua/notes.txt", "bad"),
+        ("zapret2-v1.0.7/install_easy.sh", "bad"),
+    ]);
+    let p = package(Id::Zapret2, "linux-x86_64", &bytes);
+    let dir = tempfile::tempdir().unwrap();
+    let binary = p.install(dir.path(), &bytes).unwrap();
+    assert!(binary.path().ends_with("nfqws2"));
+    assert_eq!(fs::read(binary.path()).unwrap(), b"x64");
+    let root = p.root(dir.path()).unwrap();
+    let mut found: Vec<_> = walk(&root);
+    found.sort();
+    assert_eq!(found, ["LICENSE", "lua/zapret-lib.lua", "nfqws2"]);
+}
+
+#[test]
+fn flowseal_installs_strategy_data_without_programs() {
+    let bytes = zip(&[
+        ("zapret-discord-youtube-2.0.0/bin/winws2.exe", "bad"),
+        ("zapret-discord-youtube-2.0.0/bin/WinDivert64.sys", "bad"),
+        ("zapret-discord-youtube-2.0.0/bin/stun.bin", "blob"),
+        (
+            "zapret-discord-youtube-2.0.0/lists/list-general.txt",
+            "hosts",
+        ),
+        (
+            "zapret-discord-youtube-2.0.0/lists/ipset-all.txt.backup",
+            "bad",
+        ),
+        ("zapret-discord-youtube-2.0.0/lua/blobs.lua", "lua"),
+        ("zapret-discord-youtube-2.0.0/utils/test zapret.ps1", "bad"),
+        ("zapret-discord-youtube-2.0.0/service.bat", "bad"),
+    ]);
+    let p = package(Id::FlowsealZapret, "windows-x86_64", &bytes);
+    let dir = tempfile::tempdir().unwrap();
+    p.install(dir.path(), &bytes).unwrap();
+    let mut found = walk(&p.root(dir.path()).unwrap());
+    found.sort();
+    assert_eq!(
+        found,
+        ["bin/stun.bin", "lists/list-general.txt", "lua/blobs.lua"]
+    );
+}
+
+#[test]
+fn tool_catalog_matches_supported_platforms() {
+    for (id, platforms) in [
+        (
+            Id::Zapret2,
+            &["windows-x86_64", "linux-x86_64", "linux-aarch64"][..],
+        ),
+        (Id::FlowsealZapret, &["windows-x86_64"][..]),
+    ] {
+        for os in ["linux", "windows", "macos"] {
+            for arch in ["x86_64", "aarch64"] {
+                let platform = format!("{os}-{arch}");
+                let p = Package::for_target(id, platform.clone());
+                assert_eq!(p.is_ok(), platforms.contains(&platform.as_str()));
+                if let Ok(p) = p {
+                    assert!(p.url().starts_with("https://github.com/"));
+                    assert!(p.url().contains(p.version()));
+                    assert_eq!(p.license(), "MIT");
+                }
+            }
+        }
+    }
+    for id in [Id::AmneziaWg, Id::OpenVpn] {
+        assert!(Package::current(id).is_err());
+    }
+}
+
+fn walk(root: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for entry in fs::read_dir(root).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if entry.file_type().unwrap().is_dir() {
+            out.extend(
+                walk(&entry.path())
+                    .into_iter()
+                    .map(|n| format!("{name}/{n}")),
+            );
+        } else {
+            out.push(name);
+        }
+    }
+    out
+}

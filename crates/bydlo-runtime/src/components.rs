@@ -37,6 +37,9 @@ pub enum Error {
 #[derive(Debug, Deserialize)]
 struct Release {
     license: String,
+    /// Upstream release of a tool. Proxy engines use the generator schema instead.
+    #[serde(default)]
+    version: Option<String>,
     assets: BTreeMap<String, Asset>,
 }
 #[derive(Debug, Deserialize)]
@@ -46,13 +49,78 @@ struct Asset {
     sha256: String,
 }
 
+/// Every archive BYDLO can install. Variants without a catalog entry or layout are unsupported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Id {
+    SingBox,
+    Xray,
+    /// bol-van/zapret2: `winws2`/`nfqws2`, WinDivert and the upstream Lua library.
+    Zapret2,
+    /// Flowseal strategy data for zapret2: blobs, host lists and Flowseal Lua scripts.
+    FlowsealZapret,
+    AmneziaWg,
+    OpenVpn,
+}
+impl From<Engine> for Id {
+    fn from(engine: Engine) -> Self {
+        match engine {
+            Engine::SingBox => Self::SingBox,
+            Engine::Xray => Self::Xray,
+        }
+    }
+}
+impl Id {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::SingBox => "sing-box",
+            Self::Xray => "xray",
+            Self::Zapret2 => "zapret2",
+            Self::FlowsealZapret => "flowseal-zapret",
+            Self::AmneziaWg => "amneziawg",
+            Self::OpenVpn => "openvpn",
+        }
+    }
+}
+
+/// Where accepted archive members land. Anything not listed here is ignored.
+#[derive(Debug, Default)]
+struct Layout {
+    /// Directory every accepted member lives under, with a trailing slash or empty.
+    prefix: String,
+    /// Relative path of the program to start, also required after extraction.
+    executable: String,
+    /// Optional single files: archive path below the prefix, destination path.
+    files: Vec<(String, String)>,
+    /// Flat directories: archive directory, destination directory, required extension.
+    dirs: Vec<(&'static str, &'static str, &'static str)>,
+}
+
+/// One verified archive of the embedded catalog.
 #[derive(Debug)]
-pub struct Component {
-    engine: Engine,
+pub struct Package {
+    id: Id,
     version: String,
     license: String,
     asset: Asset,
     platform: String,
+}
+
+/// A proxy engine package. Dereferences to its [`Package`].
+#[derive(Debug)]
+pub struct Component {
+    engine: Engine,
+    package: Package,
+}
+impl std::ops::Deref for Component {
+    type Target = Package;
+    fn deref(&self) -> &Package {
+        &self.package
+    }
+}
+impl std::ops::DerefMut for Component {
+    fn deref_mut(&mut self) -> &mut Package {
+        &mut self.package
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,28 +137,52 @@ impl Binary {
     }
 }
 
+fn host() -> String {
+    format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+}
+
 impl Component {
     pub fn current(engine: Engine) -> Result<Self, Error> {
-        Self::for_target(
-            engine,
-            format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
-        )
+        Self::for_target(engine, host())
     }
     fn for_target(engine: Engine, platform: String) -> Result<Self, Error> {
-        let mut catalog: BTreeMap<String, Release> =
-            serde_json::from_str(LOCK).map_err(|_| Error::Unsupported)?;
-        let mut release = catalog.remove(id(engine)).ok_or(Error::Unsupported)?;
-        let asset = release.assets.remove(&platform).ok_or(Error::Unsupported)?;
         Ok(Self {
             engine,
-            version: generate::schema(engine).map_err(|_| Error::Unsupported)?,
-            license: release.license,
-            asset,
-            platform,
+            package: Package::for_target(engine.into(), platform)?,
         })
     }
     pub fn engine(&self) -> Engine {
         self.engine
+    }
+}
+
+impl Package {
+    pub fn current(id: Id) -> Result<Self, Error> {
+        Self::for_target(id, host())
+    }
+    fn for_target(id: Id, platform: String) -> Result<Self, Error> {
+        let mut catalog: BTreeMap<String, Release> =
+            serde_json::from_str(LOCK).map_err(|_| Error::Unsupported)?;
+        let mut release = catalog.remove(id.as_str()).ok_or(Error::Unsupported)?;
+        let asset = release.assets.remove(&platform).ok_or(Error::Unsupported)?;
+        let version = match id {
+            Id::SingBox => generate::schema(Engine::SingBox).ok(),
+            Id::Xray => generate::schema(Engine::Xray).ok(),
+            _ => release.version,
+        }
+        .ok_or(Error::Unsupported)?;
+        let package = Self {
+            id,
+            version,
+            license: release.license,
+            asset,
+            platform,
+        };
+        package.layout()?;
+        Ok(package)
+    }
+    pub fn id(&self) -> Id {
+        self.id
     }
     pub fn version(&self) -> &str {
         &self.version
@@ -110,29 +202,103 @@ impl Component {
     pub fn filename(&self) -> &str {
         self.url().rsplit('/').next().unwrap_or_default()
     }
-    fn executable(&self) -> String {
-        let suffix = if self.platform.starts_with("windows-") {
-            ".exe"
-        } else {
-            ""
+    fn layout(&self) -> Result<Layout, Error> {
+        let windows = self.platform.starts_with("windows-");
+        let exe = if windows { ".exe" } else { "" };
+        let same = |names: &[&str]| -> Vec<(String, String)> {
+            names
+                .iter()
+                .map(|name| (name.to_string(), name.to_string()))
+                .collect()
         };
-        format!("{}{suffix}", id(self.engine))
+        Ok(match self.id {
+            Id::SingBox | Id::Xray => {
+                let executable = format!("{}{exe}", self.id.as_str());
+                let mut files = same(&[
+                    "LICENSE",
+                    "libcronet.dll",
+                    "libcronet.so",
+                    "geoip.dat",
+                    "geosite.dat",
+                    "wintun.dll",
+                    "LICENSE-Wintun",
+                ]);
+                files.push((executable.clone(), executable.clone()));
+                Layout {
+                    prefix: match self.id {
+                        Id::SingBox => format!(
+                            "{}/",
+                            self.filename()
+                                .trim_end_matches(".tar.gz")
+                                .trim_end_matches(".zip")
+                        ),
+                        _ => String::new(),
+                    },
+                    executable,
+                    files,
+                    dirs: Vec::new(),
+                }
+            }
+            Id::Zapret2 => {
+                let (dir, executable, extra): (&str, &str, &[&str]) = match self.platform.as_str() {
+                    "windows-x86_64" => (
+                        "windows-x86_64",
+                        "winws2.exe",
+                        &["cygwin1.dll", "WinDivert.dll", "WinDivert64.sys"],
+                    ),
+                    "linux-x86_64" => ("linux-x86_64", "nfqws2", &[]),
+                    "linux-aarch64" => ("linux-arm64", "nfqws2", &[]),
+                    _ => return Err(Error::Unsupported),
+                };
+                let mut files: Vec<_> = [executable]
+                    .iter()
+                    .chain(extra)
+                    .map(|name| (format!("binaries/{dir}/{name}"), name.to_string()))
+                    .collect();
+                files.push(("docs/LICENSE.txt".into(), "LICENSE".into()));
+                Layout {
+                    prefix: format!("zapret2-v{}/", self.version),
+                    executable: executable.into(),
+                    files,
+                    dirs: vec![("lua", "lua", ".lua")],
+                }
+            }
+            Id::FlowsealZapret => Layout {
+                prefix: format!("zapret-discord-youtube-{}/", self.version),
+                // Data only: no program from this archive is ever started.
+                executable: "lua/blobs.lua".into(),
+                files: Vec::new(),
+                dirs: vec![
+                    ("bin", "bin", ".bin"),
+                    ("lists", "lists", ".txt"),
+                    ("lua", "lua", ".lua"),
+                ],
+            },
+            Id::AmneziaWg | Id::OpenVpn => return Err(Error::Unsupported),
+        })
     }
     fn directory(&self, data: &Path) -> Result<PathBuf, Error> {
         let mut path = data.to_owned();
-        for segment in ["components", id(self.engine), self.sha256()] {
+        for segment in ["components", self.id.as_str(), self.sha256()] {
             path.push(segment);
             reject_link(&path)?;
         }
         Ok(path)
+    }
+    /// Directory of the installed release, for packages whose data is read in place.
+    pub fn root(&self, data: &Path) -> Result<PathBuf, Error> {
+        let dir = self.directory(data)?;
+        if !dir.is_dir() {
+            return Err(Error::Missing);
+        }
+        Ok(dir.canonicalize()?)
     }
     pub fn resolve(&self, data: &Path, custom: Option<&Path>) -> Result<Binary, Error> {
         let managed;
         let path = if let Some(path) = custom {
             path
         } else {
-            managed = self.directory(data)?.join(self.executable());
-            reject_link(&managed)?;
+            managed = under(&self.directory(data)?, &self.layout()?.executable)?;
             &managed
         };
         if !path.is_file() {
@@ -186,7 +352,7 @@ impl Component {
     /// Remove only BYDLO-managed releases of this engine. Custom paths are never used.
     pub fn remove(&self, data: &Path) -> Result<(), Error> {
         let _lock = crate::storage::writer_lock(data)?;
-        let root = data.join("components").join(id(self.engine));
+        let root = data.join("components").join(self.id.as_str());
         reject_link(&data.join("components"))?;
         reject_link(&root)?;
         if !root.try_exists()? {
@@ -207,47 +373,31 @@ impl Component {
         Ok(())
     }
     fn extract(&self, dir: &Path, bytes: &[u8]) -> Result<(), Error> {
-        let executable = self.executable();
-        let prefix = match self.engine {
-            Engine::SingBox => format!(
-                "{}/",
-                self.filename()
-                    .trim_end_matches(".tar.gz")
-                    .trim_end_matches(".zip")
-            ),
-            Engine::Xray => String::new(),
-        };
+        let layout = self.layout()?;
         let mut budget = MAX_EXPANDED;
         // Never join an archive-supplied path. Ignore scripts and all unrecognized entries.
         let mut copy = |name: &[u8], regular: bool, reader: &mut dyn Read| -> Result<(), Error> {
-            let Some(relative) = name.strip_prefix(prefix.as_bytes()) else {
+            let Some(relative) = name.strip_prefix(layout.prefix.as_bytes()) else {
                 return Ok(());
             };
-            let Some(file) = [
-                executable.as_str(),
-                "LICENSE",
-                "libcronet.dll",
-                "libcronet.so",
-                "geoip.dat",
-                "geosite.dat",
-                "wintun.dll",
-                "LICENSE-Wintun",
-            ]
-            .into_iter()
-            .find(|f| f.as_bytes() == relative) else {
+            let Some(file) = destination(&layout, relative) else {
                 return Ok(());
             };
             if !regular {
                 return Err(Error::Archive);
             }
-            let mut out = File::create_new(dir.join(file))?;
+            let path = under(dir, &file)?;
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let mut out = File::create_new(path)?;
             let count = io::copy(&mut reader.take(budget + 1), &mut out)?;
             budget = budget.checked_sub(count).ok_or(Error::Archive)?;
             if count == 0 {
                 return Err(Error::Archive);
             }
             #[cfg(unix)]
-            if file == executable {
+            if file == layout.executable {
                 use std::os::unix::fs::PermissionsExt;
                 out.set_permissions(fs::Permissions::from_mode(0o700))?;
             }
@@ -268,11 +418,41 @@ impl Component {
                 copy(&name, entry.header().entry_type().is_file(), &mut entry)?;
             }
         }
-        if !dir.join(executable).is_file() {
+        if !under(dir, &layout.executable)?.is_file() {
             return Err(Error::Archive);
         }
         Ok(())
     }
+}
+
+/// Destination of an archive member below the layout prefix, if it is accepted.
+fn destination(layout: &Layout, relative: &[u8]) -> Option<String> {
+    let relative = std::str::from_utf8(relative).ok()?;
+    if let Some((_, to)) = layout.files.iter().find(|(from, _)| from == relative) {
+        return Some(to.clone());
+    }
+    layout.dirs.iter().find_map(|(from, to, ext)| {
+        let name = relative.strip_prefix(from)?.strip_prefix('/')?;
+        let plain = !name.is_empty()
+            && !name.starts_with('.')
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+        (plain && name.ends_with(ext)).then(|| format!("{to}/{name}"))
+    })
+}
+
+/// Join a catalog-defined relative path segment by segment, rejecting links on the way.
+fn under(dir: &Path, relative: &str) -> Result<PathBuf, Error> {
+    let mut path = dir.to_owned();
+    for segment in relative.split('/') {
+        if segment.is_empty() || segment == "." || segment == ".." {
+            return Err(Error::Archive);
+        }
+        path.push(segment);
+        reject_link(&path)?;
+    }
+    Ok(path)
 }
 fn reject_link(path: &Path) -> Result<(), Error> {
     let metadata = match path.symlink_metadata() {
@@ -291,12 +471,6 @@ fn reject_link(path: &Path) -> Result<(), Error> {
         return Err(Error::Archive);
     }
     Ok(())
-}
-fn id(engine: Engine) -> &'static str {
-    match engine {
-        Engine::SingBox => "sing-box",
-        Engine::Xray => "xray",
-    }
 }
 
 #[cfg(test)]
