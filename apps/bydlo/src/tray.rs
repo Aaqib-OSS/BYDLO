@@ -120,7 +120,7 @@ mod linux {
     pub(crate) fn create(mut state: MenuState) -> Option<impl FnMut(MenuState) -> Option<Action>> {
         let (tx, rx) = mpsc::channel();
         let mut pixels = rgba()?;
-        for pixel in pixels.chunks_exact_mut(4) {
+        for pixel in pixels.as_chunks_mut::<4>().0 {
             pixel.rotate_right(1);
         }
         let handle = Tray { state, tx, pixels }.spawn().ok()?;
