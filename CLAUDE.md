@@ -101,7 +101,8 @@ source scripts/env.sh
 ```
 
 PowerShell: `. ./scripts/env.ps1; ./scripts/check.ps1`. CI (`.github/workflows/rust.yml`) runs the same on
-Windows, Linux and macOS plus `cargo deny`. Android comes after 0.9.0.
+Windows and Linux plus `cargo deny`; pull requests check macOS code with a Linux cross-clippy, and the full
+macOS run happens on `main`, nightly and on demand. Android comes after 0.9.0.
 
 ## 4. Architecture rules
 
@@ -147,7 +148,7 @@ The model is defined in `docs/adr/0007-git-and-review.md`.
   Create/publish PRs only when the maintainer asks. Merge only with explicit permission.
   Check conflicts with `main` before publishing.
 - `main` protection (one ruleset): changes only through PRs, required Rust checks from `rust.yml` (`fmt`, `clippy`,
-  `test` on Windows, Linux and macOS, plus `cargo deny`), no force push, no deletion, no required approvals.
+  `test` on Windows and Linux, the macOS cross-check, plus `cargo deny`), no force push, no deletion, no required approvals.
   Collaborators with write access merge;
   the maintainer's own PRs go through the self-review checklist in `.github/pull_request_template.md`.
   Normal merge and GitHub auto-merge both work; no bot enables auto-merge.
