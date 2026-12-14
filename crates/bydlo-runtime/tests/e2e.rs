@@ -1,0 +1,392 @@
+//! Connection e2e checks (ADR-0008, #581). Level 1: BYDLO's own client config in Proxy mode
+//! reaches a pinned upstream server on 127.0.0.1, which forwards to an echo target.
+//!
+//! Real engines start only when `SafetyPolicy::ci_e2e` allows it: on a GitHub Actions runner
+//! inside the e2e workflow. Everywhere else this binary starts nothing; it only checks that
+//! every case produces a valid BYDLO configuration.
+//!
+//! The binary has its own `main` (`harness = false`) because the engine supervisor
+//! re-executes the current executable as the proxy guardian.
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use bydlo_core::{
+    config_import::Engine as Kind,
+    generate::{self, Mode, Routing},
+    import::parse_link,
+};
+use bydlo_runtime::{
+    components::Component,
+    engines::{self, Connection, Engine as _},
+    safety::SafetyPolicy,
+};
+use serde_json::{Value, json};
+use std::{
+    ffi::OsString,
+    net::{Ipv4Addr, Ipv6Addr},
+    num::NonZeroU16,
+    path::{Path, PathBuf},
+    process::{Child, Command, ExitCode, Stdio},
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    time::{sleep, timeout},
+};
+
+const UUID: &str = "6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11";
+const PASSWORD: &str = "e2e-password-not-a-secret";
+const SERVER_NAME: &str = "e2e.test";
+const PAYLOAD: &[u8] = b"bydlo e2e payload";
+
+struct Case {
+    name: &'static str,
+    client: Kind,
+    tls: bool,
+    /// sing-box server inbound without listen fields.
+    inbound: Value,
+    link: fn(u16) -> String,
+}
+
+fn tls_server(alpn: Option<&str>) -> Value {
+    let mut tls = json!({
+        "enabled": true,
+        "server_name": SERVER_NAME,
+        "certificate_path": std::env::var("BYDLO_E2E_CERT").unwrap_or_default(),
+        "key_path": std::env::var("BYDLO_E2E_KEY").unwrap_or_default(),
+    });
+    if let Some(alpn) = alpn {
+        tls["alpn"] = json!([alpn]);
+    }
+    tls
+}
+
+fn vmess_link(port: u16) -> String {
+    let json = json!({"v":"2","ps":"e2e","add":"127.0.0.1","port":port,"id":UUID,"aid":0,"net":"tcp","scy":"auto"});
+    format!("vmess://{}", STANDARD.encode(json.to_string()))
+}
+
+fn ss_link(port: u16) -> String {
+    format!(
+        "ss://{}@127.0.0.1:{port}#e2e",
+        STANDARD.encode(format!("aes-256-gcm:{PASSWORD}"))
+    )
+}
+
+fn cases() -> Vec<Case> {
+    let mut cases = Vec::new();
+    for client in [Kind::SingBox, Kind::Xray] {
+        cases.push(Case {
+            name: "vless",
+            client,
+            tls: false,
+            inbound: json!({"type":"vless","users":[{"uuid":UUID}]}),
+            link: |p| format!("vless://{UUID}@127.0.0.1:{p}?type=tcp&security=none#e2e"),
+        });
+        cases.push(Case {
+            name: "vmess",
+            client,
+            tls: false,
+            inbound: json!({"type":"vmess","users":[{"uuid":UUID,"alterId":0}]}),
+            link: vmess_link,
+        });
+        cases.push(Case {
+            name: "shadowsocks",
+            client,
+            tls: false,
+            inbound: json!({"type":"shadowsocks","method":"aes-256-gcm","password":PASSWORD}),
+            link: ss_link,
+        });
+        cases.push(Case {
+            name: "trojan",
+            client,
+            tls: true,
+            inbound: json!({"type":"trojan","users":[{"password":PASSWORD}],"tls":tls_server(None)}),
+            link: |p| format!("trojan://{PASSWORD}@127.0.0.1:{p}?security=tls&sni={SERVER_NAME}#e2e"),
+        });
+        cases.push(Case {
+            name: "vless-tls",
+            client,
+            tls: true,
+            inbound: json!({"type":"vless","users":[{"uuid":UUID}],"tls":tls_server(None)}),
+            link: |p| {
+                format!("vless://{UUID}@127.0.0.1:{p}?type=tcp&security=tls&sni={SERVER_NAME}#e2e")
+            },
+        });
+    }
+    cases.push(Case {
+        name: "hysteria2",
+        client: Kind::SingBox,
+        tls: true,
+        inbound: json!({"type":"hysteria2","users":[{"password":PASSWORD}],"tls":tls_server(Some("h3"))}),
+        link: |p| format!("hysteria2://{PASSWORD}@127.0.0.1:{p}?sni={SERVER_NAME}#e2e"),
+    });
+    cases.push(Case {
+        name: "tuic",
+        client: Kind::SingBox,
+        tls: true,
+        inbound: json!({"type":"tuic","users":[{"uuid":UUID,"password":PASSWORD}],"congestion_control":"bbr","tls":tls_server(Some("h3"))}),
+        link: |p| {
+            format!(
+                "tuic://{UUID}:{PASSWORD}@127.0.0.1:{p}?sni={SERVER_NAME}&alpn=h3#e2e"
+            )
+        },
+    });
+    cases
+}
+
+fn engine_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::SingBox => "sing-box",
+        Kind::Xray => "xray",
+    }
+}
+
+fn free_port() -> std::io::Result<u16> {
+    Ok(std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?
+        .local_addr()?
+        .port())
+}
+
+/// Offline check of every case: the link imports and BYDLO generates a config.
+fn generate_all() -> Result<(), String> {
+    for case in cases() {
+        let link = (case.link)(443);
+        let profile = parse_link(&link).map_err(|e| format!("{}: import: {e}", case.name))?;
+        let port = NonZeroU16::new(1080).ok_or("port")?;
+        generate::generate(case.client, &profile, Mode::Proxy(port), Routing::All).map_err(
+            |e| {
+                format!(
+                    "{} ({}): generate: {e}",
+                    case.name,
+                    engine_name(case.client)
+                )
+            },
+        )?;
+    }
+    Ok(())
+}
+
+/// Echo every connection on 127.0.0.1 and, when free, ::1 with the same port.
+async fn echo_target() -> std::io::Result<u16> {
+    let v4 = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    let port = v4.local_addr()?.port();
+    let v6 = TcpListener::bind((Ipv6Addr::LOCALHOST, port)).await.ok();
+    for listener in std::iter::once(v4).chain(v6) {
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = [0; 256];
+                    while let Ok(n) = stream.read(&mut buf).await {
+                        if n == 0 || stream.write_all(&buf[..n]).await.is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+    }
+    Ok(port)
+}
+
+/// SOCKS5 CONNECT to `localhost:target` through the client's local proxy. The name is
+/// resolved by the server, so BYDLO's direct route for local IPs is not taken.
+async fn through_proxy(proxy: u16, target: u16) -> Result<(), String> {
+    let exchange = async {
+        let mut s = TcpStream::connect((Ipv4Addr::LOCALHOST, proxy))
+            .await
+            .map_err(|e| format!("proxy connect: {e}"))?;
+        let io = |e: std::io::Error| e.to_string();
+        s.write_all(&[5, 1, 0]).await.map_err(io)?;
+        let mut hello = [0; 2];
+        s.read_exact(&mut hello).await.map_err(io)?;
+        if hello != [5, 0] {
+            return Err(format!("socks hello {hello:?}"));
+        }
+        let host = b"localhost";
+        let mut request = vec![5, 1, 0, 3, host.len() as u8];
+        request.extend_from_slice(host);
+        request.extend_from_slice(&target.to_be_bytes());
+        s.write_all(&request).await.map_err(io)?;
+        let mut head = [0; 4];
+        s.read_exact(&mut head).await.map_err(io)?;
+        if head[1] != 0 {
+            return Err(format!("socks reply {}", head[1]));
+        }
+        let skip = match head[3] {
+            1 => 4,
+            4 => 16,
+            3 => {
+                let mut len = [0; 1];
+                s.read_exact(&mut len).await.map_err(io)?;
+                usize::from(len[0])
+            }
+            other => return Err(format!("socks address type {other}")),
+        };
+        let mut rest = vec![0; skip + 2];
+        s.read_exact(&mut rest).await.map_err(io)?;
+        s.write_all(PAYLOAD).await.map_err(io)?;
+        let mut back = vec![0; PAYLOAD.len()];
+        s.read_exact(&mut back).await.map_err(io)?;
+        if back != PAYLOAD {
+            return Err("echo mismatch".into());
+        }
+        Ok(())
+    };
+    timeout(Duration::from_secs(15), exchange)
+        .await
+        .map_err(|_| "timeout".to_string())?
+}
+
+struct Server(Child);
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn start_server(singbox: &Path, dir: &Path, case: &Case, port: u16) -> Result<Server, String> {
+    let mut inbound = case.inbound.clone();
+    inbound["listen"] = json!("127.0.0.1");
+    inbound["listen_port"] = json!(port);
+    let config = json!({
+        "log": {"level": "warn"},
+        "inbounds": [inbound],
+        "outbounds": [{"type": "direct"}],
+    });
+    let path = dir.join(format!("server-{port}.json"));
+    std::fs::write(&path, config.to_string()).map_err(|e| e.to_string())?;
+    Command::new(singbox)
+        .args([OsString::from("run"), OsString::from("-c"), path.into()])
+        .stdin(Stdio::null())
+        .spawn()
+        .map(Server)
+        .map_err(|e| format!("server spawn: {e}"))
+}
+
+async fn wait_listening(port: u16, udp: bool) {
+    if udp {
+        sleep(Duration::from_secs(2)).await;
+        return;
+    }
+    for _ in 0..50 {
+        if TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+            .await
+            .is_ok()
+        {
+            return;
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
+}
+
+async fn run_case(
+    policy: SafetyPolicy,
+    data: &Path,
+    singbox: &Path,
+    case: &Case,
+    target: u16,
+) -> Result<(), String> {
+    let server_port = free_port().map_err(|e| e.to_string())?;
+    let server = start_server(singbox, data, case, server_port)?;
+    wait_listening(server_port, matches!(case.name, "hysteria2" | "tuic")).await;
+
+    let profile = parse_link(&(case.link)(server_port)).map_err(|e| e.to_string())?;
+    let proxy = free_port().map_err(|e| e.to_string())?;
+    let mut engine = engines::session(policy);
+    engine
+        .start(&Connection {
+            data,
+            profile: &profile,
+            mode: Mode::Proxy(NonZeroU16::new(proxy).ok_or("port")?),
+            routing: Routing::All,
+            selection: Some((case.client, None)),
+        })
+        .await
+        .map_err(|e| format!("client start: {e}"))?;
+
+    let result = through_proxy(proxy, target).await;
+    // Control: without the server the same request must fail, so success above
+    // really went through the tunnel.
+    drop(server);
+    sleep(Duration::from_millis(500)).await;
+    let control = through_proxy(proxy, target).await;
+    let _ = engine.stop().await;
+    result?;
+    match control {
+        Ok(()) => Err("request succeeded without the server".into()),
+        Err(_) => Ok(()),
+    }
+}
+
+fn install(data: &Path, inputs: &Path, kind: Kind) -> Result<PathBuf, String> {
+    let component = Component::current(kind).map_err(|e| e.to_string())?;
+    component
+        .install_file(data, &inputs.join(component.filename()))
+        .map(|binary| binary.path().to_owned())
+        .map_err(|e| format!("install {}: {e}", engine_name(kind)))
+}
+
+async fn run(policy: SafetyPolicy) -> Result<(), String> {
+    let data = bydlo_platform::data_directory().ok_or("BYDLO_DATA_DIR")?;
+    let inputs = PathBuf::from(std::env::var_os("BYDLO_E2E_INPUTS").ok_or("BYDLO_E2E_INPUTS")?);
+    std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
+    let singbox = install(&data, &inputs, Kind::SingBox)?;
+    install(&data, &inputs, Kind::Xray)?;
+    let tls = std::env::var("BYDLO_E2E_TLS").is_ok_and(|v| v == "1");
+    let target = echo_target().await.map_err(|e| e.to_string())?;
+    let mut failed = 0;
+    for case in cases() {
+        let label = format!("{} via {}", case.name, engine_name(case.client));
+        if case.tls && !tls {
+            println!("skip  {label}: no trusted test certificate on this runner");
+            continue;
+        }
+        match run_case(policy, &data, &singbox, &case, target).await {
+            Ok(()) => println!("ok    {label}"),
+            Err(error) => {
+                failed += 1;
+                println!("FAIL  {label}: {error}");
+            }
+        }
+    }
+    if failed == 0 {
+        Ok(())
+    } else {
+        Err(format!("{failed} case(s) failed"))
+    }
+}
+
+fn main() -> ExitCode {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some("--proxy-guardian".as_ref()) {
+        return engines::run_guardian(args.collect());
+    }
+    if let Err(error) = generate_all() {
+        eprintln!("e2e config check failed: {error}");
+        return ExitCode::FAILURE;
+    }
+    let Some(policy) = SafetyPolicy::ci_e2e(|name| std::env::var_os(name)) else {
+        println!(
+            "e2e: configs ok; engines are not started outside the GitHub Actions e2e workflow"
+        );
+        return ExitCode::SUCCESS;
+    };
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("e2e: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(run(policy)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("e2e: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
