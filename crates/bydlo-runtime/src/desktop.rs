@@ -3,7 +3,8 @@ use crate::{
     components::Engine as Kind,
     engines::{self, Connection, Engine},
     safety::SafetyPolicy,
-    storage::{Store, atomic},
+    storage::{Loaded, Store, StoreError, atomic, writer_lock},
+    vault::{Vault, VaultError},
 };
 pub use bydlo_core::import::{Subscription, parse_qr_image, parse_subscription};
 use bydlo_core::{
@@ -47,10 +48,62 @@ impl Preferences {
         )
     }
 }
+pub const MAX_PROFILES: usize = 2048;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ProfileError {
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(transparent)]
+    Vault(#[from] VaultError),
+    #[error("profile limit reached")]
+    Limit,
+    #[error("profile recovery required")]
+    Recovery,
+}
+
 #[derive(Default)]
 #[allow(missing_debug_implementations)]
 pub struct Profiles(Vec<Arc<ImportedProfile>>);
 impl Profiles {
+    pub fn load(store: &Store) -> Result<Self, ProfileError> {
+        Self::read_or_append(store, bydlo_platform::OsKeyring, None).map(|(profiles, _)| profiles)
+    }
+
+    pub fn import(store: &Store, data: Subscription) -> Result<(Self, usize), ProfileError> {
+        Self::read_or_append(store, bydlo_platform::OsKeyring, Some(data))
+    }
+
+    fn read_or_append(
+        store: &Store,
+        keys: impl bydlo_platform::KeyStore,
+        data: Option<Subscription>,
+    ) -> Result<(Self, usize), ProfileError> {
+        let _guard = writer_lock(store.directory()).map_err(StoreError::Io)?;
+        let Loaded::Current(mut state) = store.load()? else {
+            return Err(ProfileError::Recovery);
+        };
+        let index = state.profiles.len();
+        if index > MAX_PROFILES
+            || data.as_ref().is_some_and(|batch| {
+                batch.profiles.is_empty() || batch.profiles.len() > MAX_PROFILES - index
+            })
+        {
+            return Err(ProfileError::Limit);
+        }
+        let vault = Vault::new(store, keys);
+        // Validate the current bindings before publishing any additional record.
+        let mut items = vault.unlock_all(&state.profiles)?;
+        if let Some(data) = data {
+            // A crash between the writes can leave unreferenced encrypted records,
+            // never public profiles with missing secrets. Preserve backup bindings.
+            state.profiles.extend(vault.append_locked(&data.profiles)?);
+            store.save_locked(&state)?;
+            items.extend(data.profiles);
+        }
+        Ok((Self(items.into_iter().map(Arc::new).collect()), index))
+    }
+
     /// Keep credentials and free-form transport settings out of UI labels.
     pub fn labels(&self) -> impl Iterator<Item = (String, &'static str)> + '_ {
         self.0.iter().map(|entry| {
@@ -88,7 +141,7 @@ impl Profiles {
     }
     pub fn append(&mut self, data: Subscription) -> Option<usize> {
         let index = self.0.len();
-        if data.profiles.is_empty() || index + data.profiles.len() > 2048 {
+        if data.profiles.is_empty() || index + data.profiles.len() > MAX_PROFILES {
             return None;
         }
         self.0.extend(data.profiles.into_iter().map(Arc::new));
@@ -105,7 +158,7 @@ impl Profiles {
         let data = store.directory().to_owned();
         let proxy = cfg!(windows) && prefs.system_proxy;
         let (stop, shutdown) = oneshot::channel();
-        let engine = engines::session_with_options(policy, proxy);
+        let (engine, meter) = engines::session_with_options(policy, proxy);
         let state = engine.state();
         let task = tokio::spawn(async move {
             let connection = Connection {
@@ -129,6 +182,7 @@ impl Profiles {
             .await
         });
         Some(Session {
+            meter,
             stop: Some(stop),
             state,
             task,
@@ -137,11 +191,29 @@ impl Profiles {
 }
 #[derive(Debug)]
 pub struct Session {
+    meter: watch::Receiver<crate::network::counters::Meter>,
     stop: Option<oneshot::Sender<()>>,
     state: watch::Receiver<engines::State>,
     pub task: tokio::task::JoinHandle<Result<(), engines::Error>>,
 }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SessionStats {
+    pub seconds: u64,
+    pub bytes: Option<(u64, u64)>,
+}
+
 impl Session {
+    /// Current continuous connection. A reconnect starts a new engine and resets both totals.
+    pub fn stats(&self) -> SessionStats {
+        let meter = *self.meter.borrow();
+        SessionStats {
+            seconds: meter.started.map_or(0, |start| start.elapsed().as_secs()),
+            bytes: meter
+                .traffic
+                .map(|traffic| (traffic.received, traffic.sent)),
+        }
+    }
+
     pub fn stop(&mut self) {
         self.stop.take();
     }
@@ -159,6 +231,63 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bydlo_platform::{KeyStore, KeyringUnavailable};
+    use std::cell::RefCell;
+
+    #[derive(Default)]
+    struct Keys(RefCell<Option<Vec<u8>>>);
+    impl KeyStore for &Keys {
+        fn load(&self) -> Result<Option<Vec<u8>>, KeyringUnavailable> {
+            Ok(self.0.borrow().clone())
+        }
+        fn save(&self, key: &[u8]) -> Result<(), KeyringUnavailable> {
+            self.0.replace(Some(key.to_vec()));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn batch_import_roundtrips_and_refuses_missing_keys_or_damaged_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().into());
+        let keys = Keys::default();
+        let batch = || {
+            parse_subscription("socks://alice:private-password@example.org:1080#Home\nsocks://example.net:8080#Work").unwrap()
+        };
+        let add = || Profiles::read_or_append(&store, &keys, Some(batch()));
+        assert_eq!(add().unwrap().1, 0);
+        assert_eq!(add().unwrap().1, 2);
+        let (reopened, _) = Profiles::read_or_append(&store, &keys, None).unwrap();
+        assert_eq!(reopened.labels().count(), 4);
+        assert!(
+            matches!(&reopened.0[0].credentials, bydlo_core::profile::Credentials::Login { password, .. } if password.expose()=="private-password")
+        );
+        for file in ["state.json", "state.bak"] {
+            let public = std::fs::read_to_string(dir.path().join(file)).unwrap();
+            assert!(!public.contains("private-password") && !public.contains("alice"));
+        }
+        let encrypted = || std::fs::read(dir.path().join("secrets.bin")).unwrap();
+        let before = encrypted();
+        let key = keys.0.take();
+        assert!(matches!(
+            add(),
+            Err(ProfileError::Vault(VaultError::MissingKey))
+        ));
+        keys.0.replace(key);
+        std::fs::write(dir.path().join("state.json"), b"bad").unwrap();
+        assert!(matches!(add(), Err(ProfileError::Recovery)));
+        assert_eq!(before, encrypted());
+        store.restore_backup().unwrap();
+        assert_eq!(
+            Profiles::read_or_append(&store, &keys, None)
+                .unwrap()
+                .0
+                .labels()
+                .count(),
+            2
+        );
+    }
+
     #[test]
     fn preferences_roundtrip_and_future_schema() {
         let dir = tempfile::tempdir().unwrap();
@@ -197,6 +326,7 @@ mod tests {
             .wait_for(|s| *s == engines::State::Running)
             .await
             .unwrap();
+        assert_eq!(session.stats().bytes, None);
         session.stop();
         session.task.await.unwrap().unwrap();
     }

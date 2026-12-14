@@ -118,6 +118,24 @@ component Dial inherits Command {
     }
 }
 
+component SessionSummary inherits HorizontalLayout {
+    in property <bool> en;
+    in property <string> elapsed;
+    in property <string> received;
+    in property <string> sent;
+    in property <color> ink;
+    in property <color> muted;
+    height: 54px;
+    for title[i] in (root.en ? ["Duration", "Received", "Sent"] : ["Время", "Получено", "Отправлено"]) : VerticalLayout {
+        alignment: center; spacing: 5px;
+        Text { text: title; color: root.muted; font-size: 12px; horizontal-alignment: center; }
+        Text {
+            text: [root.elapsed, root.received, root.sent][i];
+            color: root.ink; font-size: 14px; font-weight: 500; horizontal-alignment: center;
+        }
+    }
+}
+
 component SectionLabel inherits Text {
     font-size: 13px; font-weight: 500;
     height: 32px; vertical-alignment: center;
@@ -128,8 +146,8 @@ export component Desktop inherits Window {
     icon: @image-url("../../ui/assets/bydlo-256.png");
     min-width: 380px;
     min-height: 580px;
-    preferred-width: 880px;
-    preferred-height: 600px;
+    preferred-width: 820px;
+    preferred-height: 580px;
     default-font-size: 14px;
     in-out property <bool> en;
     in-out property <int> theme;
@@ -156,6 +174,15 @@ export component Desktop inherits Window {
     in-out property <int> page;
     private property <bool> zap;
     in property <int> phase;
+    in property <bool> loading;
+    in property <bool> tool-busy;
+    in property <string> elapsed;
+    in property <string> received;
+    in property <string> sent;
+    private property <bool> waiting: phase == 1 || phase == 3 || loading || downloading;
+    private property <bool> failed: phase == 0 && (failure == 5 || failure == 6 || failure == 7 || failure == 12);
+    private property <color> danger: dark ? #ff9189 : #aa322a;
+    private property <color> pending: dark ? #e5bc77 : #925908;
     in-out property <int> failure;
     in property <bool> tg;
     in property <bool> installed-sb;
@@ -179,21 +206,21 @@ export component Desktop inherits Window {
     private property <color> line: dark ? #2a2a31 : #dedee4;
     private property <color> accent-color: accent == 1 ? #08725f : accent == 2 ? #954523 : #6d50cf;
     private property <color> highlight: !dark ? accent-color : accent == 1 ? #71cfb7 : accent == 2 ? #eab293 : #b29bff;
-    private property <color> ring: phase == 2 ? highlight : dark ? #d5d2df : #65636f;
+    private property <color> ring: failed ? danger : waiting ? pending : phase == 2 ? highlight : dark ? #d5d2df : #65636f;
     private property <[string]> pages: en ? ["VPN","Tools","Settings"] : ["VPN","Инструменты","Настройки"];
     private property <[image]> symbols: [@image-url("../../ui/icons/vpn.svg"), @image-url("../../ui/icons/tools.svg"), @image-url("../../ui/icons/settings.svg")];
     private property <string> status: (en ? ["Disconnected","Connecting…","Connected","Stopping…"] : ["Отключено","Подключение…","Подключено","Отключение…"])[phase];
-    out property <bool> can-toggle: phase != 3 && (phase != 0 || (!downloading && selected >= 0 && selected < profiles.length));
+    out property <bool> can-toggle: phase != 3 && (phase != 0 || (!loading && !downloading && selected >= 0 && selected < profiles.length));
     background: canvas;
     animate background { duration: 160ms; }
     private property <[string]> errors: en ?
-        ["", "Check the link or subscription.", "Cannot read file or clipboard.", "Choose a PNG or JPEG with one QR code.", "Some lines were skipped.", "Install sing-box or Xray in Settings.", "Disabled by development safety lock.", "Connection failed. Check profile and local port.", "Download or checksum verification failed.", "Could not save preferences.", "Telegram proxy unavailable.", "Link copied.", "Proxy recovery required. Run bydlo settings restore-network.", "Profile limit reached."] :
-        ["", "Проверьте ссылку или подписку.", "Файл или буфер обмена недоступен.", "Выберите PNG или JPEG с одним QR-кодом.", "Часть строк пропущена.", "Установите sing-box или Xray в настройках.", "Отключено защитой режима разработки.", "Проверьте профиль и локальный порт.", "Ошибка загрузки или проверки архива.", "Не удалось сохранить настройки.", "Прокси Telegram недоступен.", "Ссылка скопирована.", "Выполните bydlo settings restore-network для восстановления прокси.", "Достигнут лимит профилей."];
+        ["", "Check the link or subscription.", "Cannot read file or clipboard.", "Choose a PNG or JPEG with one QR code.", "Some lines were skipped.", "Install sing-box or Xray in Settings.", "Disabled by development safety lock.", "Connection failed. Check profile and local port.", "Download or checksum verification failed.", "Could not save preferences.", "Telegram proxy unavailable.", "Link copied.", "Proxy recovery required. Run bydlo settings restore-network.", "Profile limit reached.", "Cannot unlock profiles. Check the system keyring.", "Profile recovery required. The original files are unchanged.", "Cannot read or save profiles. Check the data directory."] :
+        ["", "Проверьте ссылку или подписку.", "Файл или буфер обмена недоступен.", "Выберите PNG или JPEG с одним QR-кодом.", "Часть строк пропущена.", "Установите sing-box или Xray в настройках.", "Отключено защитой режима разработки.", "Проверьте профиль и локальный порт.", "Ошибка загрузки или проверки архива.", "Не удалось сохранить настройки.", "Прокси Telegram недоступен.", "Ссылка скопирована.", "Выполните bydlo settings restore-network для восстановления прокси.", "Достигнут лимит профилей.", "Не удалось открыть профили. Проверьте системное хранилище ключей.", "Нужно восстановить профили. Исходные файлы сохранены.", "Не удалось прочитать или записать профили. Проверьте каталог данных."];
     VerticalLayout {
         x: 0px; y: 0px; width: root.width; height: root.height;
         HorizontalLayout {
             padding-left: root.margin; padding-right: root.margin;
-            height: root.wide ? 64px : 46px; spacing: 9px;
+            height: root.wide ? 58px : 46px; spacing: 9px;
             Image { source: root.icon; width: 26px; height: 26px; y: (parent.height - self.height) / 2; }
             Text {
                 text: "BYDLO"; color: root.ink; font-size: 16px; font-weight: 600;
@@ -230,22 +257,24 @@ export component Desktop inherits Window {
             opacity: root.switching ? 0.78 : 1;
             animate opacity { duration: root.switching ? 0ms : 140ms; easing: ease-out; }
             vertical-stretch: 1;
-            width: min(parent.width, 1100px); x: (root.width - self.width) / 2;
+            width: min(parent.width, 940px); x: (root.width - self.width) / 2;
             if root.page == 0 : Rectangle {
                 connection := Rectangle {
                     x: 0px; y: 0px;
-                    width: root.wide ? parent.width * 0.50 : parent.width;
-                    height: root.wide ? parent.height : min(330px, parent.height * 0.51);
+                    width: root.wide ? parent.width * 0.48 : parent.width;
+                    height: root.wide ? parent.height : min(322px, parent.height * 0.50);
                     dial := Dial {
                         width: root.wide ? min(220px, parent.width * 0.54, parent.height * 0.52) : min(184px, parent.height - 74px);
                         height: self.width;
                         x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height - 42px) / 2;
-                        foreground: root.ink; ink: root.ring; canvas: root.canvas; glow: root.highlight;
-                        busy: root.phase == 1 || root.phase == 3;
+                        y: (parent.height - self.height - (root.wide && root.phase == 2 ? 108px : 42px)) / 2;
+                        foreground: root.ink; ink: root.ring; canvas: root.canvas; glow: root.waiting || root.failed ? root.ring : root.highlight;
+                        busy: root.waiting;
                         empty: root.profiles.length == 0;
-                        enabled: root.can-toggle || (self.empty && root.phase == 0);
-                        label: root.phase == 3 ? root.status : root.phase == 1 ? (root.en ? "Cancel" : "Отменить") :
+                        enabled: root.can-toggle || (self.empty && !root.waiting && root.phase == 0);
+                        label: root.loading ? (root.en ? "Profiles…" : "Профили…") :
+                            root.failed ? (root.en ? "Retry" : "Повторить") :
+                            root.phase == 3 ? root.status : root.phase == 1 ? (root.en ? "Cancel" : "Отменить") :
                             root.phase == 2 ? (root.en ? "Disconnect" : "Отключить") :
                             self.empty ? (root.en ? "Paste link" : "Вставить") : (root.en ? "Connect" : "Подключить");
                         activate => { if self.empty { root.import-source(0); } else { root.toggle(); } }
@@ -255,15 +284,23 @@ export component Desktop inherits Window {
                         alignment: center; spacing: 8px;
                         Rectangle {
                             width: 6px; height: 6px; border-radius: 3px; y: 7px;
-                            background: root.phase == 0 ? root.muted : root.highlight;
+                            background: root.phase == 0 && !root.failed && !root.waiting ? root.muted : root.ring;
                             animate background { duration: 180ms; }
                         }
                         Text {
-                            text: root.downloading ? (root.en ? "Downloading component…" : "Загрузка компонента…") :
+                            text: root.loading ? (root.en ? "Updating profiles…" : "Обновление профилей…") :
+                                root.failed ? (root.en ? "Connection error" : "Ошибка подключения") :
+                                root.downloading ? (root.en ? "Downloading component…" : "Загрузка компонента…") :
                                 root.phase == 3 ? (root.en ? "Please wait" : "Подождите") : root.status;
-                            color: root.phase == 2 ? root.highlight : root.muted;
+                            color: root.phase == 0 && !root.failed && !root.waiting ? root.muted : root.ring;
                             font-size: 13px; vertical-alignment: center;
                         }
+                    }
+                    if root.wide && root.phase == 2 : SessionSummary {
+                        y: parent.height - 96px;
+                        x: 12px; width: parent.width - 24px;
+                        en: root.en; elapsed: root.elapsed; received: root.received; sent: root.sent;
+                        ink: root.ink; muted: root.muted;
                     }
                 }
                 Rectangle {
@@ -291,10 +328,11 @@ export component Desktop inherits Window {
                                 vertical-alignment: center; horizontal-alignment: right;
                             }
                         }
-                        if root.profiles.length == 0 : Text {
+                        if root.profiles.length == 0 && !root.loading : Text {
                             text: root.en ? "Paste a link or import a file or QR image." : "Вставьте ссылку или импортируйте файл или QR-код.";
                             color: root.muted; wrap: word-wrap; vertical-stretch: 1; vertical-alignment: center;
                         }
+                        if root.loading && root.profiles.length == 0 : Rectangle { vertical-stretch: 1; }
                         if root.profiles.length > 0 : ListView {
                             private property <int> current: root.selected;
                             init => { self.ensure-row-visible(self.current, ScrollBehavior.instant); }
@@ -303,20 +341,22 @@ export component Desktop inherits Window {
                             for profile[i] in root.profiles : Command {
                                 height: root.wide ? 64px : 48px;
                                 ink: root.highlight;
-                                enabled: root.phase == 0;
+                                enabled: root.phase == 0 && !root.loading;
+                                background: root.selected == i ? root.highlight.with-alpha(root.dark ? 0.11 : 0.08) :
+                                    self.hovered ? root.ink.with-alpha(0.05) : transparent;
                                 label: profile.name + ", " + profile.protocol;
                                 accessible-item-selectable: root.phase == 0;
                                 accessible-item-selected: root.selected == i;
                                 activate => { root.selected = i; }
                                 HorizontalLayout {
-                                    padding-left: 3px; padding-right: 6px; spacing: 12px;
+                                    padding-left: 12px; padding-right: 12px; spacing: 12px;
                                     VerticalLayout {
                                         alignment: center; spacing: 2px;
                                         Text {
-                                            text: profile.name; font-size: 15px; overflow: elide;
+                                            text: profile.name; font-size: 15px; overflow: elide; font-weight: root.selected == i ? 600 : 400;
                                             color: root.selected == i ? root.ink : root.muted;
                                         }
-                                        Text { text: profile.protocol; color: root.muted; font-size: 12px; }
+                                        Text { text: profile.protocol; color: root.selected == i ? root.highlight : root.muted; font-size: 12px; }
                                     }
                                     Rectangle {
                                         width: 15px; height: 15px; y: (parent.height - self.height) / 2;
@@ -330,19 +370,41 @@ export component Desktop inherits Window {
                             }
                         }
                         Rectangle { height: 1px; background: root.line; }
+                        if root.wide && root.profiles.length > 0 : VerticalLayout {
+                            spacing: 8px; padding-top: 4px; padding-bottom: 8px;
+                            HorizontalLayout {
+                                Text { text: root.en ? "Routing" : "Маршрутизация"; color: root.muted; font-size: 13px; }
+                                Text {
+                                    text: root.except-ru ? (root.en ? "Except .ru, .su, .рф" : "Кроме .ru, .su, .рф") : (root.en ? "All domains" : "Все домены");
+                                    color: root.ink; font-size: 13px; horizontal-alignment: right;
+                                }
+                            }
+                            HorizontalLayout {
+                                Text { text: root.en ? "Reconnect" : "Автопереподключение"; color: root.muted; font-size: 13px; }
+                                Text {
+                                    text: root.retry ? (root.en ? "On" : "Вкл.") : (root.en ? "Off" : "Выкл.");
+                                    color: root.ink; font-size: 13px; horizontal-alignment: right;
+                                }
+                            }
+                        }
                         if root.phase == 0 : Text {
-                            text: root.en ? "Import for this session" : "Импорт на время сеанса";
+                            text: root.mock || root.safe ? (root.en ? "Import for this session" : "Импорт на время сеанса") :
+                                (root.en ? "Import and save" : "Импорт с сохранением");
                             color: root.muted; font-size: 12px; height: 20px; vertical-alignment: center;
                         }
                         if root.phase == 0 : HorizontalLayout {
                             height: 36px; spacing: 4px;
                             for source[i] in (root.en ? ["Clipboard", "File", "QR image"] : ["Буфер", "Файл", "QR-код"]) : Action {
-                                label: source; ink: root.ink; show-icon: true; outlined: true; horizontal-stretch: 1;
+                                label: source; enabled: !root.loading; ink: root.ink; show-icon: true; outlined: true; horizontal-stretch: 1;
                                 icon: [@image-url("../../ui/icons/clipboard.svg"), @image-url("../../ui/icons/file.svg"), @image-url("../../ui/icons/qr.svg")][i];
                                 activate => { root.import-source(i); }
                             }
                         }
-                        if root.phase != 0 : Text {
+                        if !root.wide && root.phase == 2 : SessionSummary {
+                            en: root.en; elapsed: root.elapsed; received: root.received; sent: root.sent;
+                            ink: root.ink; muted: root.muted;
+                        }
+                        if root.phase != 0 && (root.wide || root.phase != 2) : Text {
                             text: root.mock ? (root.en ? "Simulation · No traffic" : "Имитация · Без трафика") : "SOCKS · 127.0.0.1:10808";
                             color: root.muted; font-size: 13px; height: 28px; vertical-alignment: center;
                         }
@@ -352,7 +414,7 @@ export component Desktop inherits Window {
             if root.page == 1 : ScrollView {
                 VerticalLayout {
                     padding: root.margin; spacing: 14px; alignment: start;
-                    Text { text: root.pages[1]; color: root.ink; font-size: 21px; font-weight: 500; }
+                    Text { text: root.pages[1]; color: root.ink; font-size: 18px; font-weight: 500; }
                     Text {
                         text: root.en ? "These tools work independently of the VPN." : "Инструменты работают независимо от VPN.";
                         color: root.muted; wrap: word-wrap;
@@ -369,12 +431,12 @@ export component Desktop inherits Window {
                             }
                         }
                         Action {
-                            width: 116px; ink: root.tg ? root.ink : root.highlight; outlined: true;
-                            label: root.tg ? (root.en ? "Stop" : "Остановить") : (root.en ? "Start" : "Запустить");
+                            width: 116px; enabled: !root.tool-busy; ink: root.tg ? root.ink : root.highlight; outlined: true;
+                            label: root.tool-busy ? (root.en ? "Please wait" : "Подождите") : root.tg ? (root.en ? "Stop" : "Остановить") : (root.en ? "Start" : "Запустить");
                             activate => { root.telegram(); }
                         }
                     }
-                    if root.tg && !root.mock : Action {
+                    if root.tg && !root.tool-busy && !root.mock : Action {
                         label: root.en ? "Copy Telegram link" : "Скопировать ссылку Telegram";
                         ink: root.highlight;
                         activate => { root.copy-link(); }
@@ -397,6 +459,7 @@ export component Desktop inherits Window {
             if root.page == 2 : ScrollView {
                 VerticalLayout {
                     padding: root.margin; spacing: 5px; alignment: start;
+                    Text { text: root.pages[2]; color: root.ink; font-size: 18px; font-weight: 500; }
                     SectionLabel { text: root.en ? "Appearance" : "Оформление"; color: root.muted; }
                     HorizontalLayout {
                         height: 40px;
@@ -488,7 +551,7 @@ export component Desktop inherits Window {
         }
         if root.failure != 0 : HorizontalLayout {
             padding-left: root.margin; padding-right: root.margin; spacing: 8px;
-            Text { text: root.errors[root.failure]; wrap: word-wrap; color: root.ink; vertical-alignment: center; horizontal-stretch: 1; font-size: 13px; }
+            Text { text: root.errors[root.failure]; wrap: word-wrap; color: root.failure == 11 || root.failure == 4 ? root.ink : root.danger; vertical-alignment: center; horizontal-stretch: 1; font-size: 13px; }
             Action { label: root.en ? "Dismiss" : "Закрыть"; ink: root.highlight; width: 72px; activate => { root.failure = 0; } }
         }
         if !root.wide : Rectangle {

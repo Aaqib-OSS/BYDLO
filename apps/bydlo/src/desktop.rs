@@ -1,7 +1,7 @@
 use crate::tray::{self, Action, MenuState};
 use bydlo_runtime::{
     components::{Component, Engine},
-    desktop::{self, Preferences, Profiles, Session},
+    desktop::{self, Preferences, ProfileError, Profiles, Session, SessionStats},
     engines::{Error, State},
     network::Client,
     safety::{EngineMode, SafetyPolicy},
@@ -67,6 +67,11 @@ impl Desktop {
             self.set_failure(13);
             return;
         };
+        self.show_profiles(profiles, index);
+        self.set_failure(if skipped { 4 } else { 0 });
+    }
+
+    fn show_profiles(&self, profiles: &Profiles, index: usize) {
         let rows = profiles
             .labels()
             .map(|(name, protocol)| ProfileRow {
@@ -76,42 +81,119 @@ impl Desktop {
             .collect::<Vec<_>>();
         self.set_profiles(Rc::new(slint::VecModel::from(rows)).into());
         self.set_selected(index as i32);
-        self.set_failure(if skipped { 4 } else { 0 });
     }
 }
 const LIMIT: usize = 8 * 1024 * 1024;
-fn import(source: i32) -> Result<Option<desktop::Subscription>, i32> {
-    if source == 0 {
-        let text = arboard::Clipboard::new()
-            .and_then(|mut c| c.get_text())
-            .map_err(|_| 2)?;
-        if text.len() > LIMIT {
-            return Err(1);
+enum Import {
+    Clipboard(String),
+    File(std::path::PathBuf, bool),
+}
+
+impl Import {
+    fn select(source: i32) -> Result<Option<Self>, i32> {
+        if source == 0 {
+            let text = arboard::Clipboard::new()
+                .and_then(|mut c| c.get_text())
+                .map_err(|_| 2)?;
+            if text.len() > LIMIT {
+                return Err(1);
+            }
+            return Ok(Some(Self::Clipboard(text)));
         }
-        return desktop::parse_subscription(&text).map(Some).map_err(|_| 1);
+        let picker = rfd::FileDialog::new();
+        let picker = if source == 2 {
+            picker.add_filter("QR", &["png", "jpg", "jpeg"])
+        } else {
+            picker
+        };
+        Ok(picker.pick_file().map(|path| Self::File(path, source == 2)))
     }
-    let file = rfd::FileDialog::new();
-    let file = if source == 2 {
-        file.add_filter("QR", &["png", "jpg", "jpeg"])
-    } else {
-        file
-    };
-    let Some(path) = file.pick_file() else {
-        return Ok(None);
-    };
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .and_then(|f| f.take(LIMIT as u64 + 1).read_to_end(&mut bytes))
-        .map_err(|_| 2)?;
-    if bytes.len() > LIMIT {
-        return Err(2);
+
+    fn parse(self) -> Result<desktop::Subscription, i32> {
+        match self {
+            Self::Clipboard(text) => desktop::parse_subscription(&text).map_err(|_| 1),
+            Self::File(path, qr) => {
+                let mut bytes = Vec::new();
+                std::fs::File::open(path)
+                    .and_then(|f| f.take(LIMIT as u64 + 1).read_to_end(&mut bytes))
+                    .map_err(|_| 2)?;
+                if bytes.len() > LIMIT {
+                    return Err(2);
+                }
+                if qr {
+                    desktop::parse_qr_image(&bytes).map_err(|_| 3)
+                } else {
+                    desktop::parse_subscription(std::str::from_utf8(&bytes).map_err(|_| 1)?)
+                        .map_err(|_| 1)
+                }
+            }
+        }
     }
-    if source == 2 {
-        desktop::parse_qr_image(&bytes).map(Some).map_err(|_| 3)
-    } else {
-        desktop::parse_subscription(std::str::from_utf8(&bytes).map_err(|_| 1)?)
-            .map(Some)
-            .map_err(|_| 1)
+}
+
+enum ProfileUpdate {
+    Saved(Profiles, usize, bool),
+    Temporary(desktop::Subscription),
+}
+
+fn profile_error(error: ProfileError) -> i32 {
+    match error {
+        ProfileError::Limit => 13,
+        ProfileError::Vault(_) => 14,
+        ProfileError::Recovery => 15,
+        ProfileError::Store(_) => 16,
+    }
+}
+
+fn update_profiles(
+    ui: &Desktop,
+    state: Rc<RefCell<Vpn>>,
+    store: Arc<Store>,
+    import: Option<Import>,
+) {
+    if ui.get_loading() || ui.get_phase() != 0 {
+        return;
+    }
+    let temporary = ui.get_mock() || ui.get_safe();
+    ui.set_loading(true);
+    let weak = ui.as_weak();
+    let work = tokio::task::spawn_blocking(move || -> Result<ProfileUpdate, i32> {
+        let Some(source) = import else {
+            return Profiles::load(&store)
+                .map(|p| ProfileUpdate::Saved(p, 0, false))
+                .map_err(profile_error);
+        };
+        let data = source.parse()?;
+        if temporary {
+            return Ok(ProfileUpdate::Temporary(data));
+        }
+        let skipped = !data.skipped.is_empty();
+        Profiles::import(&store, data)
+            .map(|(p, i)| ProfileUpdate::Saved(p, i, skipped))
+            .map_err(profile_error)
+    });
+    if slint::spawn_local(async move {
+        let result = work.await.unwrap_or(Err(16));
+        let Some(ui) = weak.upgrade() else { return };
+        ui.set_loading(false);
+        match result {
+            Ok(ProfileUpdate::Temporary(data)) => ui.add(&mut state.borrow_mut().profiles, data),
+            Ok(ProfileUpdate::Saved(profiles, index, skipped)) => {
+                ui.show_profiles(&profiles, index);
+                state.borrow_mut().profiles = profiles;
+                if skipped {
+                    ui.set_failure(4);
+                } else if ui.get_failure() != 9 {
+                    ui.set_failure(0);
+                }
+            }
+            Err(code) => ui.set_failure(code),
+        }
+    })
+    .is_err()
+    {
+        ui.set_loading(false);
+        ui.set_failure(16);
     }
 }
 
@@ -225,43 +307,67 @@ fn tools(ui: &Desktop, policy: SafetyPolicy, journal: Journal) -> Rc<RefCell<Opt
             ui.set_tg(!ui.get_tg());
             return;
         }
-        if let Some(t) = state.borrow_mut().take() {
-            let _ = t.stop.send(());
-            let _ = tokio::runtime::Handle::current().block_on(t.task);
-            ui.set_tg(false);
+        if ui.get_tool_busy() {
             return;
         }
-        let Ok((proxy, link)) = tokio::runtime::Handle::current().block_on(async {
-            let proxy = TgWsProxy::bind(&policy, 0, TgWsProxy::generate_secret()?).await?;
-            let link = proxy.link()?;
-            Ok::<_, bydlo_runtime::tg_ws::Error>((proxy, link))
-        }) else {
-            ui.set_failure(10);
-            return;
-        };
-        let (stop, rx) = oneshot::channel();
+        ui.set_tool_busy(true);
+        let state = state.clone();
+        let weak = weak.clone();
         let journal = journal.clone();
-        let task = tokio::spawn(async move {
-            let _ = proxy
-                .serve(
-                    async {
-                        let _ = rx.await;
-                    },
-                    move |host| journal.push(host),
-                    |_| {},
-                )
-                .await;
-        });
-        *state.borrow_mut() = Some(Telegram {
-            stop,
-            task,
-            copy: Box::new(move || {
-                arboard::Clipboard::new()
-                    .and_then(|mut c| c.set_text(link.expose().to_string()))
-                    .is_ok()
-            }),
-        });
-        ui.set_tg(true);
+        if slint::spawn_local(async move {
+            let current = state.borrow_mut().take();
+            if let Some(t) = current {
+                let _ = t.stop.send(());
+                let result = t.task.await;
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_tg(false);
+                    ui.set_tool_busy(false);
+                    if result.is_err() {
+                        ui.set_failure(10);
+                    }
+                }
+                return;
+            }
+            let result = tokio::spawn(async move {
+                let proxy = TgWsProxy::bind(&policy, 0, TgWsProxy::generate_secret()?).await?;
+                let link = proxy.link()?;
+                Ok::<_, bydlo_runtime::tg_ws::Error>((proxy, link))
+            })
+            .await;
+            let Some(ui) = weak.upgrade() else { return };
+            ui.set_tool_busy(false);
+            let Ok(Ok((proxy, link))) = result else {
+                ui.set_failure(10);
+                return;
+            };
+            let (stop, rx) = oneshot::channel();
+            let task = tokio::spawn(async move {
+                let _ = proxy
+                    .serve(
+                        async {
+                            let _ = rx.await;
+                        },
+                        move |host| journal.push(host),
+                        |_| {},
+                    )
+                    .await;
+            });
+            *state.borrow_mut() = Some(Telegram {
+                stop,
+                task,
+                copy: Box::new(move || {
+                    arboard::Clipboard::new()
+                        .and_then(|mut c| c.set_text(link.expose().to_string()))
+                        .is_ok()
+                }),
+            });
+            ui.set_tg(true);
+        })
+        .is_err()
+        {
+            ui.set_tool_busy(false);
+            ui.set_failure(10);
+        }
     });
     tool
 }
@@ -270,6 +376,7 @@ fn tools(ui: &Desktop, policy: SafetyPolicy, journal: Journal) -> Rc<RefCell<Opt
 struct Vpn {
     profiles: Profiles,
     session: Option<Session>,
+    previous: Option<SessionStats>,
 }
 impl Vpn {
     fn toggle(&mut self, ui: &Desktop, policy: SafetyPolicy, store: &Store) {
@@ -300,27 +407,69 @@ impl Vpn {
         if session.task.is_finished() {
             let result = tokio::runtime::Handle::current().block_on(&mut session.task);
             self.session = None;
+            self.previous = None;
             ui.set_phase(0);
-            ui.set_failure(match result {
-                Ok(Ok(())) => 0,
+            let error = match result {
+                Ok(Ok(())) => return,
                 Ok(Err(Error::Missing(_))) => 5,
                 Ok(Err(Error::Safety(_))) => 6,
                 Ok(Err(Error::Proxy)) => 12,
                 _ => 7,
-            });
+            };
+            ui.set_failure(error);
         } else {
-            ui.set_phase(match session.state() {
+            let phase = match session.state() {
                 State::Running => 2,
                 State::Stopping => 3,
                 _ => 1,
-            });
+            };
+            if phase != ui.get_phase() {
+                ui.set_phase(phase);
+            }
+            if phase != 2 {
+                self.previous = None;
+                return;
+            }
+            let stats = session.stats();
+            if self
+                .previous
+                .is_none_or(|prev| prev.seconds != stats.seconds)
+            {
+                let t = stats.seconds;
+                ui.set_elapsed(format!("{:02}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60).into());
+            }
+            if self.previous.is_none_or(|prev| prev.bytes != stats.bytes) {
+                ui.set_received(format_bytes(stats.bytes.map(|v| v.0)).into());
+                ui.set_sent(format_bytes(stats.bytes.map(|v| v.1)).into());
+            }
+            self.previous = Some(stats);
         }
     }
 }
+fn format_bytes(value: Option<u64>) -> String {
+    let Some(bytes) = value else {
+        return "—".into();
+    };
+    let mut size = bytes as f64;
+    let mut unit = "B";
+    for next in ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB"] {
+        if size < 1024.0 {
+            break;
+        }
+        unit = next;
+        size /= 1024.0;
+    }
+    if unit == "B" {
+        format!("{bytes} B")
+    } else {
+        format!("{size:.1} {unit}")
+    }
+}
+
 pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>> {
     let runtime = Runtime::new()?;
     let _guard = runtime.enter();
-    let store = Rc::new(Store::local()?);
+    let store = Arc::new(Store::local()?);
     let ui = Desktop::new()?;
     ui.set_mock(policy.engine_mode() == EngineMode::Mock);
     ui.set_safe(policy.is_safe_dev());
@@ -340,18 +489,24 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
             )?,
         );
     }
+    if !ui.get_mock() && !ui.get_safe() {
+        update_profiles(&ui, vpn.clone(), store.clone(), None);
+    }
     let journal = Journal::default();
     components(&ui, policy, &store, journal.clone());
     let tg = tools(&ui, policy, journal.clone());
     let weak = ui.as_weak();
     let state = vpn.clone();
+    let profiles_store = store.clone();
     ui.on_import_source(move |source| {
         let Some(ui) = weak.upgrade() else { return };
-        if ui.get_phase() != 0 {
+        if ui.get_phase() != 0 || ui.get_loading() {
             return;
         }
-        match import(source) {
-            Ok(Some(data)) => ui.add(&mut state.borrow_mut().profiles, data),
+        match Import::select(source) {
+            Ok(Some(input)) => {
+                update_profiles(&ui, state.clone(), profiles_store.clone(), Some(input))
+            }
             Ok(None) => (),
             Err(code) => ui.set_failure(code),
         }
@@ -385,9 +540,13 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
     let telegram = tg.clone();
     let timer = slint::Timer::default();
     let writable = prefs.is_some();
+    let writes = Rc::new(RefCell::new(
+        None::<tokio::task::JoinHandle<std::io::Result<()>>>,
+    ));
+    let pending = writes.clone();
     timer.start(
         slint::TimerMode::Repeated,
-        Duration::from_millis(100),
+        Duration::from_millis(200),
         move || {
             let Some(ui) = weak.upgrade() else { return };
             state.borrow_mut().poll(&ui);
@@ -411,11 +570,16 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
                 }
             }
             let current = ui.prefs();
-            if writable && prefs.as_ref() != Some(&current) {
-                if current.save(&data).is_err() {
-                    ui.set_failure(9);
-                }
-                prefs = Some(current);
+            let mut saving = pending.borrow_mut();
+            if let Some(task) = saving.take_if(|task| task.is_finished())
+                && !matches!(tokio::runtime::Handle::current().block_on(task), Ok(Ok(())))
+            {
+                ui.set_failure(9);
+            }
+            if writable && saving.is_none() && prefs.as_ref() != Some(&current) {
+                prefs = Some(current.clone());
+                let store = data.clone();
+                *saving = Some(tokio::task::spawn_blocking(move || current.save(&store)));
             }
             if let Some(text) = journal.take_update() {
                 ui.set_journal(text.into());
@@ -432,6 +596,9 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
         let _ = t.stop.send(());
         let _ = runtime.block_on(t.task);
     }
+    if let Some(task) = writes.borrow_mut().take() {
+        let _ = runtime.block_on(task);
+    }
     if writable {
         ui.prefs().save(&store)?;
     }
@@ -441,6 +608,14 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unavailable_traffic_is_distinct_from_zero() {
+        assert_eq!(format_bytes(None), "—");
+        assert_eq!(format_bytes(Some(0)), "0 B");
+        assert_eq!(format_bytes(Some(1536)), "1.5 KiB");
+        assert_eq!(format_bytes(Some(1048576)), "1.0 MiB");
+    }
+
     #[test]
     fn journal_only_refreshes_when_changed() {
         let journal = Journal::default();
@@ -519,8 +694,14 @@ mod tests {
         vpn.toggle(&ui, policy, &store);
         assert!(vpn.session.is_none());
         ui.set_downloading(false);
+        ui.set_loading(true);
+        assert!(!ui.menu().enabled);
+        ui.set_loading(false);
+        ui.set_theme(2);
         assert!(ui.menu().enabled);
         vpn.toggle(&ui, policy, &store);
+        assert_eq!(ui.get_phase(), 1);
+        snapshot(&ui, 14, 820., 580.);
         for _ in 0..100 {
             vpn.poll(&ui);
             if ui.get_phase() == 2 {
@@ -529,16 +710,20 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(ui.get_phase(), 2);
+        assert_eq!(ui.get_received(), "—");
+        assert_eq!(ui.get_sent(), "—");
+        assert!(ui.menu().active);
         let tg = tools(&ui, policy, Journal::default());
         ui.invoke_telegram();
         assert!(ui.get_tg() && tg.borrow().is_none());
-        for shot in 0..9 {
+        for shot in (0..9).chain(16..19) {
             let (width, height) = match shot {
                 0..=2 => (1000., 660.),
+                16..=18 => (820., 580.),
                 3..=5 => (380., 580.),
                 _ => (420., 640.),
             };
-            let page = shot % 3;
+            let page = if shot >= 16 { shot - 16 } else { shot % 3 };
             ui.set_page(page);
             ui.set_en((3..6).contains(&shot));
             ui.set_theme(if shot < 3 || shot == 6 { 2 } else { 1 });
@@ -548,6 +733,9 @@ mod tests {
         assert!(!ui.get_tg());
         vpn.toggle(&ui, policy, &store);
         assert_eq!(ui.get_phase(), 3);
+        ui.set_page(0);
+        ui.set_theme(2);
+        snapshot(&ui, 15, 380., 660.);
         assert!(!ui.menu().enabled);
         for _ in 0..100 {
             vpn.poll(&ui);
@@ -562,6 +750,9 @@ mod tests {
         ui.set_theme(2);
         snapshot(&ui, 12, 880., 600.);
         snapshot(&ui, 13, 380., 708.);
+        ui.set_failure(7);
+        snapshot(&ui, 19, 740., 580.);
+        ui.set_failure(0);
         ui.set_theme(1);
         snapshot(&ui, 9, 1000., 660.);
         ui.set_profiles(
@@ -578,5 +769,24 @@ mod tests {
         ui.set_failure(0);
         assert!(!ui.menu().enabled);
         snapshot(&ui, 11, 380., 580.);
+        ui.show_profiles(&vpn.profiles, 0);
+        for _ in 0..25 {
+            vpn.toggle(&ui, policy, &store);
+            assert!(ui.menu().active);
+            vpn.toggle(&ui, policy, &store);
+            for _ in 0..100 {
+                vpn.poll(&ui);
+                if vpn.session.is_none() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert!(vpn.session.is_none() && vpn.previous.is_none());
+            assert!(!ui.menu().active);
+        }
+        ui.hide().unwrap();
+        let weak = ui.as_weak();
+        drop(ui);
+        assert!(weak.upgrade().is_none());
     }
 }

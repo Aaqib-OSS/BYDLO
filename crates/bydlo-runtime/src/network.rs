@@ -1,4 +1,5 @@
 //! One application HTTP entry point. No startup tasks or implicit redirects.
+pub(crate) mod counters;
 use crate::{
     safety::{EngineMode, SafetyPolicy},
     storage::Settings,

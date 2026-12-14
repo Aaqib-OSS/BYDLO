@@ -203,6 +203,55 @@ impl<K: KeyStore> Vault<K> {
         let data = self.read()?;
         serde_json::from_slice(data.expose()).map_err(|_| VaultError::Invalid)
     }
+    pub(crate) fn unlock_all(
+        &self,
+        saved: &[SavedProfile],
+    ) -> Result<Vec<ImportedProfile>, VaultError> {
+        if saved.is_empty() {
+            return Ok(Vec::new());
+        }
+        let records = self.profiles()?;
+        saved
+            .iter()
+            .map(|item| {
+                records
+                    .profiles_v1
+                    .get(&item.id)
+                    .ok_or(VaultError::Invalid)?
+                    .unlock(&item.profile)
+            })
+            .collect()
+    }
+
+    /// One encryption for the entire import, under the public state's writer lock.
+    pub(crate) fn append_locked(
+        &self,
+        inputs: &[ImportedProfile],
+    ) -> Result<Vec<SavedProfile>, VaultError> {
+        let mut data = if self.path.try_exists().map_err(|_| VaultError::Io)? {
+            self.profiles()?
+        } else {
+            Profiles::default()
+        };
+        let mut saved = Vec::with_capacity(inputs.len());
+        for input in inputs {
+            let mut id = [0; 16];
+            OsRng
+                .try_fill_bytes(&mut id)
+                .map_err(|_| VaultError::Random)?;
+            let id = format!("{:032x}", u128::from_le_bytes(id));
+            saved.push(data.insert(id, input)?);
+        }
+        self.save_records(&data)?;
+        Ok(saved)
+    }
+
+    fn save_records(&self, data: &Profiles) -> Result<(), VaultError> {
+        let mut bytes = Zeroizing::new(Vec::new());
+        serde_json::to_writer(&mut *bytes, data).map_err(|_| VaultError::Invalid)?;
+        self.write_locked(&Secret::new(bytes))
+    }
+
     /// Insert before publishing the public state. Never replace an existing ID:
     /// recovery of state.bak must still refer to the original credentials.
     pub fn insert_profile(
@@ -217,17 +266,9 @@ impl<K: KeyStore> Vault<K> {
         } else {
             Profiles::default()
         };
-        if id.is_empty() || data.profiles_v1.contains_key(&id) {
-            return Err(VaultError::Invalid);
-        }
-        data.profiles_v1.insert(id.clone(), Record::new(&input));
-        let mut bytes = Zeroizing::new(Vec::new());
-        serde_json::to_writer(&mut *bytes, &data).map_err(|_| VaultError::Invalid)?;
-        self.write_locked(&Secret::new(bytes))?;
-        Ok(SavedProfile {
-            id,
-            profile: input.profile,
-        })
+        let saved = data.insert(id, &input)?;
+        self.save_records(&data)?;
+        Ok(saved)
     }
     pub fn unlock_profile(&self, saved: &SavedProfile) -> Result<ImportedProfile, VaultError> {
         self.profiles()?
@@ -235,5 +276,18 @@ impl<K: KeyStore> Vault<K> {
             .get(&saved.id)
             .ok_or(VaultError::Invalid)?
             .unlock(&saved.profile)
+    }
+}
+
+impl Profiles {
+    fn insert(&mut self, id: String, input: &ImportedProfile) -> Result<SavedProfile, VaultError> {
+        if id.is_empty() || self.profiles_v1.contains_key(&id) {
+            return Err(VaultError::Invalid);
+        }
+        self.profiles_v1.insert(id.clone(), Record::new(input));
+        Ok(SavedProfile {
+            id,
+            profile: input.profile.clone(),
+        })
     }
 }

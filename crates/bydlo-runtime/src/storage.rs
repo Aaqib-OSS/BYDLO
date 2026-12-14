@@ -153,6 +153,10 @@ impl Store {
     }
     pub fn save(&self, state: &State) -> Result<(), StoreError> {
         let _lock = writer_lock(&self.dir)?;
+        self.save_locked(state)
+    }
+    /// Caller holds writer_lock for the entire read/modify/publish transaction.
+    pub(crate) fn save_locked(&self, state: &State) -> Result<(), StoreError> {
         let bytes = serde_json::to_vec(&Document {
             version: CURRENT_VERSION,
             state,

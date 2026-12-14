@@ -8,6 +8,7 @@ pub use reconnect::run_connection;
 #[cfg(test)]
 mod tests;
 
+use crate::network::counters::{CounterClient, Meter};
 use crate::{
     components::{Binary, Component},
     safety::{EngineMode, GuardedAction, SafetyError, SafetyPolicy},
@@ -146,12 +147,14 @@ pub trait Engine: Send {
 
 #[derive(Debug)]
 struct Streams {
+    meter: watch::Sender<Meter>,
     state: watch::Sender<State>,
     logs: broadcast::Sender<Event>,
 }
 impl Default for Streams {
     fn default() -> Self {
         Self {
+            meter: watch::channel(Meter::default()).0,
             state: watch::channel(State::Stopped).0,
             logs: broadcast::channel(128).0,
         }
@@ -173,6 +176,7 @@ impl Engine for MockEngine {
             return Err(Error::Busy);
         }
         self.streams.state.send_replace(State::Starting);
+        self.streams.meter.send_replace(Meter::running());
         self.streams.state.send_replace(State::Running);
         let _ = self.streams.logs.send(Event::Started);
         Ok(())
@@ -250,7 +254,13 @@ impl<R: Runner> Supervisor<R> {
             self.policy
                 .ensure_allowed(GuardedAction::PrivilegedOperation)?;
         }
-        let plan = connection.prepare()?;
+        let mut plan = connection.prepare()?;
+        let meter = self.streams.meter.clone();
+        let counters = if meter.receiver_count() > 0 && matches!(plan.mode, Mode::Proxy(_)) {
+            CounterClient::prepare(self.policy, plan.component.engine(), &mut plan.config).await
+        } else {
+            None
+        };
         let logs = self.streams.logs.clone();
         let mut child = timeout(self.start_limit, async {
             match plan.mode {
@@ -275,10 +285,16 @@ impl<R: Runner> Supervisor<R> {
         let state = self.streams.state.clone();
         let logs = self.streams.logs.clone();
         let limit = self.stop_limit;
+        meter.send_replace(Meter::running());
         state.send_replace(State::Running);
         let _ = logs.send(Event::Started);
         let task = tokio::spawn(async move {
+            // The reader is cancelled with this engine, including restart and shutdown.
             let result = tokio::select! {
+                _ = async {
+                    if let Some(client) = counters { client.observe(meter).await; }
+                    std::future::pending::<()>().await
+                } => unreachable!(),
                 _ = rx => {
                     state.send_replace(State::Stopping);
                     timeout(limit, child.stop_tree()).await.unwrap_or(Err(Error::StopTimeout))
@@ -360,17 +376,20 @@ pub(crate) mod windows_helper;
 
 /// Session factory. Mock selection happens before resolving a component or reading a profile.
 pub fn session(policy: SafetyPolicy) -> impl Engine {
-    session_with_options(policy, false)
+    session_with_options(policy, false).0
 }
 
 /// Explicit opt-in for the Windows user proxy. Requires the mixed HTTP/SOCKS
 /// listener. Never point WinINet at a SOCKS-only listener.
 pub fn session_with_system_proxy(policy: SafetyPolicy) -> impl Engine {
-    session_with_options(policy, true)
+    session_with_options(policy, true).0
 }
-pub(crate) fn session_with_options(policy: SafetyPolicy, system_proxy: bool) -> impl Engine {
+pub(crate) fn session_with_options(
+    policy: SafetyPolicy,
+    system_proxy: bool,
+) -> (impl Engine, watch::Receiver<Meter>) {
     let process = SafetyPolicy::from_process();
-    if [process, policy]
+    let engine = if [process, policy]
         .iter()
         .any(|p| p.engine_mode() == EngineMode::Mock)
     {
@@ -387,7 +406,12 @@ pub(crate) fn session_with_options(policy: SafetyPolicy, system_proxy: bool) -> 
             #[cfg(not(windows))]
             guardian::Guardian { system_proxy },
         ))
-    }
+    };
+    let meter = match &engine {
+        Session::Mock(m) => m.streams.meter.subscribe(),
+        Session::Desktop(d) => d.streams.meter.subscribe(),
+    };
+    (engine, meter)
 }
 enum Session {
     Mock(MockEngine),
