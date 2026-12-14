@@ -1,0 +1,247 @@
+use super::*;
+use bydlo_core::redaction::engine_event;
+use process_wrap::tokio::*;
+use std::process::Stdio;
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+    time::sleep,
+};
+
+pub(super) struct Desktop;
+pub(super) struct Tree {
+    child: Box<dyn ChildWrapper>,
+    readers: Vec<JoinHandle<()>>,
+    reaped: bool,
+}
+impl Drop for Tree {
+    fn drop(&mut self) {
+        if !self.reaped {
+            let _ = self.child.start_kill();
+        }
+        for reader in &self.readers {
+            reader.abort();
+        }
+    }
+}
+impl Tree {
+    fn spawn(path: &Path, args: &[&str]) -> Result<Self, Error> {
+        SafetyPolicy::from_process().ensure_allowed(GuardedAction::StartEngine)?;
+        #[cfg(windows)]
+        if !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+        {
+            return Err(Error::Process);
+        }
+        let mut cmd = CommandWrap::with_new(path, |cmd| {
+            cmd.args(args)
+                .env_remove("XRAY_LOCATION_CONFDIR")
+                .env_remove("xray.location.confdir")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            if let Some(dir) = path.parent() {
+                cmd.current_dir(dir);
+            }
+        });
+        cmd.wrap(KillOnDrop);
+        #[cfg(windows)]
+        cmd.wrap(CreationFlags(0x08000000)).wrap(JobObject); // CREATE_NO_WINDOW
+        #[cfg(unix)]
+        cmd.wrap(ProcessGroup::leader());
+        Ok(Self {
+            child: cmd.spawn().map_err(|_| Error::Process)?,
+            readers: vec![],
+            reaped: false,
+        })
+    }
+    async fn version(plan: &Plan) -> Result<(), Error> {
+        let mut tree = Self::spawn(plan.binary.path(), &["version"])?;
+        tree.child.stdin().take();
+        let mut output = Vec::new();
+        tree.child
+            .stdout()
+            .take()
+            .ok_or(Error::Process)?
+            .take(8193)
+            .read_to_end(&mut output)
+            .await
+            .map_err(|_| Error::Version)?;
+        if output.len() > 8192 || !valid_version(&plan.component, &output) {
+            return Err(Error::Version);
+        }
+        let status = tree.child.wait().await.map_err(|_| Error::Process)?;
+        tree.reaped = true;
+        if !status.success() {
+            return Err(Error::Version);
+        }
+        Ok(())
+    }
+    async fn ready(&mut self, port: NonZeroU16) -> Result<(), Error> {
+        loop {
+            if self.child.try_wait().map_err(|_| Error::Process)?.is_some() {
+                self.reaped = true;
+                return Err(Error::Exited);
+            }
+            if let Ok(mut stream) =
+                TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port.get())).await
+            {
+                // Local SOCKS5 method negotiation only. Never issue a CONNECT request.
+                stream
+                    .write_all(&[5, 1, 0])
+                    .await
+                    .map_err(|_| Error::Process)?;
+                let mut reply = [0; 2];
+                stream
+                    .read_exact(&mut reply)
+                    .await
+                    .map_err(|_| Error::Process)?;
+                if reply != [5, 0] {
+                    return Err(Error::Process);
+                }
+                return Ok(());
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    }
+}
+fn valid_version(component: &Component, bytes: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    let prefix = match component.engine() {
+        Kind::SingBox => "sing-box version ",
+        Kind::Xray => "Xray ",
+    };
+    text.strip_prefix(prefix)
+        .and_then(|v| v.split_ascii_whitespace().next())
+        == Some(component.version())
+}
+fn arguments(kind: Kind) -> &'static [&'static str] {
+    match kind {
+        Kind::SingBox => &["run", "-c", "stdin"],
+        Kind::Xray => &["run", "-format", "json", "-config", "stdin:"],
+    }
+}
+impl Runner for Desktop {
+    type Child = Tree;
+    async fn launch(&mut self, plan: Plan, logs: broadcast::Sender<Event>) -> Result<Tree, Error> {
+        let Mode::Proxy(port) = plan.mode else {
+            return Err(Error::HelperRequired);
+        };
+        Tree::version(&plan).await?;
+        // Avoid mistaking an already running listener for our own proxy.
+        drop(
+            tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port.get()))
+                .await
+                .map_err(|_| Error::PortUnavailable)?,
+        );
+        let mut tree = Tree::spawn(plan.binary.path(), arguments(plan.component.engine()))?;
+        let stdout = tree.child.stdout().take().ok_or(Error::Process)?;
+        let stderr = tree.child.stderr().take().ok_or(Error::Process)?;
+        tree.readers.push(tokio::spawn(drain(stdout, logs.clone())));
+        tree.readers.push(tokio::spawn(drain(stderr, logs)));
+        let mut input = tree.child.stdin().take().ok_or(Error::Process)?;
+        input
+            .write_all(plan.config.expose().as_bytes())
+            .await
+            .map_err(|_| Error::Process)?;
+        drop(input);
+        tree.ready(port).await?;
+        Ok(tree)
+    }
+}
+impl Process for Tree {
+    async fn wait(&mut self) -> Result<(), Error> {
+        // Poll the group without leaving a blocking waiter behind when stop wins.
+        loop {
+            if self.child.try_wait().map_err(|_| Error::Process)?.is_some() {
+                self.reaped = true;
+                return Ok(());
+            }
+            sleep(Duration::from_millis(150)).await;
+        }
+    }
+    async fn stop_tree(&mut self) -> Result<(), Error> {
+        self.child.start_kill().map_err(|_| Error::Process)?;
+        self.child.wait().await.map_err(|_| Error::Process)?;
+        self.reaped = true;
+        Ok(())
+    }
+}
+
+/// Bound memory even for binary output or a stream without newlines.
+async fn drain(mut input: impl AsyncRead + Unpin, logs: broadcast::Sender<Event>) {
+    let mut chunk = [0; 4096];
+    let mut line = Vec::new();
+    let mut overflow = false;
+    while let Ok(n) = input.read(&mut chunk).await {
+        for &byte in &chunk[..n] {
+            if byte == b'\n' {
+                let _ = logs.send(if overflow {
+                    Event::Redacted
+                } else {
+                    engine_event(&String::from_utf8_lossy(&line), &[])
+                });
+                line.clear();
+                overflow = false;
+            } else if line.len() < 4096 {
+                line.push(byte)
+            } else {
+                overflow = true
+            }
+        }
+        if n == 0 {
+            if overflow || !line.is_empty() {
+                let _ = logs.send(Event::Redacted);
+            }
+            break;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn adapters_match_exact_versions_and_never_put_credentials_in_arguments() {
+        for (kind, version, args) in [
+            (
+                Kind::SingBox,
+                "sing-box version 1.14.9\n",
+                &["run", "-c", "stdin"][..],
+            ),
+            (
+                Kind::Xray,
+                "Xray 26.11.9 (Xray, Penetrates Everything.)",
+                &["run", "-format", "json", "-config", "stdin:"][..],
+            ),
+        ] {
+            let component = Component::current(kind).unwrap();
+            assert!(valid_version(&component, version.as_bytes()));
+            assert!(!valid_version(
+                &component,
+                version.replace(".9", ".90").as_bytes()
+            ));
+            assert_eq!(arguments(kind), args);
+        }
+    }
+    #[tokio::test]
+    async fn output_is_bounded_and_redacted() {
+        let (tx, mut rx) = broadcast::channel(8);
+        let raw = format!(
+            "WARN password\n{}\nconnected\nopaque-secret",
+            "x".repeat(9000)
+        );
+        drain(raw.as_bytes(), tx).await;
+        for expected in [
+            Event::Warning,
+            Event::Redacted,
+            Event::Connected,
+            Event::Redacted,
+        ] {
+            assert_eq!(rx.try_recv().unwrap(), expected)
+        }
+    }
+}

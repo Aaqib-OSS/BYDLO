@@ -1,0 +1,213 @@
+use super::*;
+use bydlo_core::import::parse_link;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+
+#[derive(Default)]
+struct Fake {
+    tun: Option<Kind>,
+    starts: usize,
+    stops: Arc<AtomicUsize>,
+    hang_start: bool,
+    hang_stop: bool,
+    crash: bool,
+}
+struct Child {
+    stops: Arc<AtomicUsize>,
+    hang: bool,
+    crash: bool,
+}
+impl Runner for Fake {
+    type Child = Child;
+    async fn launch_tun(
+        &mut self,
+        req: TunRequest,
+        _: broadcast::Sender<Event>,
+    ) -> Result<Child, Error> {
+        self.tun = Some(req.engine);
+        assert_eq!(req.version, generate::schema(req.engine).unwrap());
+        assert!(req.config.expose().contains("\"tun\""));
+        Ok(Child {
+            stops: self.stops.clone(),
+            hang: false,
+            crash: false,
+        })
+    }
+    async fn launch(&mut self, plan: Plan, _: broadcast::Sender<Event>) -> Result<Child, Error> {
+        self.starts += 1;
+        assert!(plan.config.expose().contains("fake-secret"));
+        if self.hang_start {
+            std::future::pending::<()>().await
+        }
+        Ok(Child {
+            stops: self.stops.clone(),
+            hang: self.hang_stop,
+            crash: self.crash,
+        })
+    }
+}
+impl Process for Child {
+    async fn wait(&mut self) -> Result<(), Error> {
+        if self.crash {
+            Ok(())
+        } else {
+            std::future::pending().await
+        }
+    }
+    async fn stop_tree(&mut self) -> Result<(), Error> {
+        self.stops.fetch_add(1, Ordering::SeqCst);
+        if self.hang {
+            std::future::pending().await
+        } else {
+            Ok(())
+        }
+    }
+}
+fn profile() -> ImportedProfile {
+    parse_link("https://user:fake-secret@example.org:443").unwrap()
+}
+fn request<'a>(profile: &'a ImportedProfile, data: &'a Path) -> Connection<'a> {
+    Connection {
+        profile,
+        data,
+        mode: Mode::Proxy(1080.try_into().unwrap()),
+        routing: Routing::All,
+        selection: None,
+    }
+}
+fn local<'a>(profile: &'a ImportedProfile, tmp: &'a tempfile::TempDir) -> Connection<'a> {
+    let mut c = request(profile, tmp.path());
+
+    c.selection = Some((Kind::SingBox, Some(Path::new("Cargo.toml"))));
+    c
+}
+#[tokio::test]
+async fn restart_stops_tree_and_supports_both_engines() {
+    let p = profile();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut c = local(&p, &tmp);
+    let mut s = Supervisor::new(SafetyPolicy::default(), Fake::default());
+    let mut logs = s.logs();
+    s.start(&c).await.unwrap();
+    assert_eq!(s.start(&c).await, Err(Error::Busy));
+    c.selection = Some((Kind::Xray, Some(Path::new("Cargo.toml"))));
+    s.restart(&c).await.unwrap();
+    assert_eq!(*s.state().borrow(), State::Running);
+    s.stop().await.unwrap();
+    s.stop().await.unwrap();
+    assert_eq!(s.runner.starts, 2);
+    assert_eq!(s.runner.stops.load(Ordering::SeqCst), 2);
+    assert_eq!(*s.state().borrow(), State::Stopped);
+    for event in [
+        Event::Started,
+        Event::Stopped,
+        Event::Started,
+        Event::Stopped,
+    ] {
+        assert_eq!(logs.try_recv().unwrap(), event)
+    }
+}
+#[tokio::test]
+async fn timeout_and_unexpected_exit_are_observable() {
+    let p = profile();
+    let tmp = tempfile::tempdir().unwrap();
+    let c = local(&p, &tmp);
+    let mut s = Supervisor::new(
+        SafetyPolicy::default(),
+        Fake {
+            hang_start: true,
+            ..Fake::default()
+        },
+    );
+    s.start_limit = Duration::from_millis(5);
+    assert_eq!(s.start(&c).await, Err(Error::StartTimeout));
+    s.runner.hang_start = false;
+    s.runner.hang_stop = true;
+    s.stop_limit = Duration::from_millis(5);
+    s.start(&c).await.unwrap();
+    assert_eq!(s.stop().await, Err(Error::StopTimeout));
+    assert_eq!(*s.state().borrow(), State::Failed(Error::StopTimeout));
+    s.runner.crash = true;
+    s.start(&c).await.unwrap();
+    let mut states = s.state();
+    timeout(
+        Duration::from_secs(1),
+        states.wait_for(|s| *s == State::Failed(Error::Exited)),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+}
+#[tokio::test]
+async fn safety_precedes_resolution_and_mock_needs_no_install() {
+    let p = profile();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut c = request(&p, tmp.path());
+    c.selection = None;
+    let policy = SafetyPolicy::from_sources(
+        |k| (k == crate::safety::SAFE_DEV_VAR).then(|| "1".into()),
+        [] as [&str; 0],
+    );
+    let mut s = Supervisor::new(policy, Fake::default());
+    assert!(matches!(s.start(&c).await, Err(Error::Safety(_))));
+    assert_eq!(s.runner.starts, 0);
+    let mut mock = session(policy.with_saved_mock(true));
+    mock.start(&c).await.unwrap();
+    assert_eq!(*mock.state().borrow(), State::Running);
+    mock.stop().await.unwrap();
+    let mut missing = Supervisor::new(SafetyPolicy::default(), Fake::default());
+    assert!(matches!(missing.start(&c).await, Err(Error::Missing(_))));
+    assert_eq!(missing.runner.starts, 0);
+}
+#[tokio::test]
+async fn tun_requires_managed_component_and_never_uses_local_runner() {
+    let p = profile();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut c = local(&p, &tmp);
+    c.mode = Mode::Tun;
+    let mut s = Supervisor::new(SafetyPolicy::default(), Fake::default());
+    assert_eq!(s.start(&c).await, Err(Error::CustomTun));
+    c.selection = None;
+    for (kind, name) in [(Kind::Xray, "xray"), (Kind::SingBox, "sing-box")] {
+        let component = Component::current(kind).unwrap();
+        let root = tmp
+            .path()
+            .join("components")
+            .join(name)
+            .join(component.sha256());
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)),
+            b"fake",
+        )
+        .unwrap();
+        s.start(&c).await.unwrap();
+        assert_eq!(s.runner.tun, Some(kind));
+        assert_eq!(s.runner.starts, 0);
+        s.stop().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn cancelling_start_or_stop_never_allows_overlapping_children() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = profile();
+    let c = local(&p, &tmp);
+    let mut s = Supervisor::new(
+        SafetyPolicy::default(),
+        Fake {
+            hang_start: true,
+            ..Fake::default()
+        },
+    );
+    assert!(futures_util::poll!(Box::pin(s.start(&c))).is_pending());
+    assert_eq!(*s.state().borrow(), State::Stopped);
+    s.runner.hang_start = false;
+    s.start(&c).await.unwrap();
+    assert!(futures_util::poll!(Box::pin(s.stop())).is_pending());
+    assert_eq!(s.start(&c).await, Err(Error::Busy));
+    s.stop().await.unwrap();
+    assert_eq!(s.runner.stops.load(Ordering::SeqCst), 1);
+}

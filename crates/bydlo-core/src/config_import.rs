@@ -144,7 +144,7 @@ fn proxy(p: &Value) -> Option<(ImportedProfile, bool)> {
     ))
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Engine {
     SingBox,
     Xray,
