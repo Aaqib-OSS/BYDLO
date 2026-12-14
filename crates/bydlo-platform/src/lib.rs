@@ -1,4 +1,4 @@
-//! OS services used by the runtime. No network configuration changes.
+//! OS services used by the runtime. User proxy access is guarded by the runtime.
 use std::path::PathBuf;
 
 pub fn data_directory() -> Option<PathBuf> {
@@ -40,3 +40,6 @@ impl KeyStore for OsKeyring {
 mod key_file;
 #[cfg(unix)]
 pub use key_file::OwnerKeyFile;
+
+#[cfg(windows)]
+pub mod user_proxy;
