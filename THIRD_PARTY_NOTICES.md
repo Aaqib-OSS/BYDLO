@@ -8,6 +8,12 @@ BYDLO распространяется по лицензии GPL-3.0-or-later.
 Каждая новая зависимость добавляется с обоснованием в PR и проверяется `cargo deny`
 (см. [`deny.toml`](deny.toml): разрешены только лицензии, совместимые с GPL-3.0-or-later).
 
+Для графического интерфейса выбран [Slint](https://github.com/slint-ui/slint)
+по GPL-3.0-only. В составе графической сборки используется GPLv3.
+Трей реализован через tray-icon (MIT OR Apache-2.0) и ksni (Unlicense),
+буфер обмена через arboard (MIT OR Apache-2.0), выбор файла через rfd (MIT).
+В Windows clipboard-win и error-code используют Boost Software License 1.0.
+
 Движки и инструменты, которыми будет управлять 0.9, — отдельные upstream-программы, которые BYDLO не переписывает
 ([ADR-0003](docs/adr/0003-engine-delivery.md)): [sing-box](https://github.com/SagerNet/sing-box),
 [Xray-core](https://github.com/XTLS/Xray-core), [amneziawg-go](https://github.com/amnezia-vpn/amneziawg-go),

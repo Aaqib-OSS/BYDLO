@@ -8,6 +8,7 @@ pub mod safety;
 pub mod tg_ws;
 
 pub use bydlo_core::VERSION;
+pub mod desktop;
 pub mod migration;
 pub mod network;
 pub mod recovery;

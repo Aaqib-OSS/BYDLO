@@ -360,15 +360,15 @@ pub(crate) mod windows_helper;
 
 /// Session factory. Mock selection happens before resolving a component or reading a profile.
 pub fn session(policy: SafetyPolicy) -> impl Engine {
-    build_session(policy, false)
+    session_with_options(policy, false)
 }
 
 /// Explicit opt-in for the Windows user proxy. Requires the mixed HTTP/SOCKS
 /// listener. Never point WinINet at a SOCKS-only listener.
 pub fn session_with_system_proxy(policy: SafetyPolicy) -> impl Engine {
-    build_session(policy, true)
+    session_with_options(policy, true)
 }
-fn build_session(policy: SafetyPolicy, system_proxy: bool) -> impl Engine {
+pub(crate) fn session_with_options(policy: SafetyPolicy, system_proxy: bool) -> impl Engine {
     let process = SafetyPolicy::from_process();
     if [process, policy]
         .iter()

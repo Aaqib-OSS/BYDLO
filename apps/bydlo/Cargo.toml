@@ -11,5 +11,23 @@ publish.workspace = true
 [dependencies]
 bydlo-runtime.workspace = true
 
+tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
+slint = { version = "1.19.1", default-features = false, features = ["std","compat-1-2","backend-winit","renderer-software","accessibility"] }
+arboard = { version = "3", default-features = false }
+rfd = "0.17"
+png = "0.18"
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+tray-icon = "0.28.0"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3.9", default-features = false, features = ["blocking", "async-io"] }
+
+[dev-dependencies]
+i-slint-backend-testing = { version = "1.19.1", features = ["renderer-software"] }
+
 [lints]
 workspace = true
+
+[build-dependencies]
+slint-build = "1.19.1"

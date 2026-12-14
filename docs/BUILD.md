@@ -28,8 +28,8 @@ cargo test --workspace --locked
 
 (`check.sh` дополнительно запускает самопроверку хуков агентов.) Сборочные файлы — в `target/`.
 
-Структура workspace описана в [ADR-0001](adr/0001-rust-workspace.md). Пока UI нет (#543),
-`cargo run -p bydlo -- --mock` только сообщает режим движков. Политика безопасности `bydlo_runtime::safety`
+Структура workspace описана в [ADR-0001](adr/0001-rust-workspace.md).
+`cargo run -p bydlo -- --mock` открывает [интерфейс Slint](DESKTOP.md) с двумя демонстрационными профилями. Политика безопасности `bydlo_runtime::safety`
 отказывает в запуске реальных движков и привилегированных операциях при `BYDLO_SAFE_DEV=1` и в Mock-режиме
 (`--mock`, `BYDLO_MOCK=1`).
 

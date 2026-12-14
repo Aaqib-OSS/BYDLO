@@ -1,0 +1,161 @@
+import { Button, ComboBox, CheckBox, ScrollView, Palette } from "std-widgets.slint";
+
+component Action inherits Rectangle {
+    in property <string> label;
+    in property <color> fill;
+    in property <color> ink;
+    in property <bool> enabled: true;
+    callback activate();
+    min-height: 42px;
+    border-radius: 12px;
+    background: touch.pressed ? fill.darker(15%) : touch.has-hover ? fill.brighter(8%) : fill;
+    opacity: enabled ? 1 : 0.6;
+    Text { text: root.label; color: root.ink; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+    touch := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { focus.focus(); root.activate(); } }
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == " ") { root.activate(); return accept; }
+            return reject;
+        }
+    }
+    border-color: ink;
+    border-width: focus.has-focus ? 2px : 0px;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { if (root.enabled) { root.activate(); } }
+}
+
+export component Desktop inherits Window {
+    title: "BYDLO";
+    icon: @image-url("../../ui/assets/bydlo-256.png");
+    min-width: 380px;
+    min-height: 580px;
+    preferred-width: 480px;
+    preferred-height: 680px;
+    in-out property <bool> en;
+    in-out property <int> theme;
+    in-out property <int> accent;
+    in-out property <bool> tinted;
+    in-out property <bool> minimize;
+    in-out property <bool> retry;
+    in-out property <bool> except-ru;
+    in-out property <bool> system-proxy;
+    in property <bool> windows;
+    in property <bool> mock;
+    in property <bool> safe;
+    in property <bool> has-tray;
+    in property <[string]> profiles;
+    in-out property <int> selected;
+    in-out property <int> page;
+    in property <int> phase;
+    in property <int> failure;
+    in property <bool> tg;
+    in property <bool> installed-sb;
+    in property <bool> installed-xr;
+    in property <bool> downloading;
+    in property <string> journal;
+    in-out property <bool> zap;
+    callback toggle();
+    callback telegram();
+    callback copy-link();
+    callback import-source(int);
+    callback download(bool);
+    callback quit();
+    changed theme => { Palette.color-scheme = theme == 1 ? ColorScheme.light : theme == 2 ? ColorScheme.dark : ColorScheme.unknown; }
+    private property <color> surface: Palette.background;
+    private property <bool> dark: theme == 2 || (theme == 0 && surface.red < 128);
+    private property <color> ink: dark ? #f5f6fa : #182036;
+    private property <color> muted: dark ? #b7c1d6 : #46536a;
+    private property <color> card: dark ? (tinted ? #25324b : #28292e) : #ffffff;
+    private property <color> brand: accent == 1 ? #006b58 : accent == 2 ? #864022 : #5141c7;
+    background: dark ? (tinted ? #131d33 : #18191c) : (tinted ? #e6edf9 : #f2f3f5);
+    private property <[string]> errors: en ?
+        ["", "Check the link or subscription.", "Cannot read file or clipboard.", "Choose a PNG or JPEG with one QR code.", "Some lines were skipped.", "Install sing-box or Xray in Settings.", "Disabled by development safety lock.", "Connection failed. Check profile and local port.", "Download or checksum verification failed.", "Could not save preferences.", "Telegram proxy unavailable.", "Link copied.", "Proxy recovery required. Run bydlo settings restore-network.", "Profile limit reached."] :
+        ["", "Проверьте ссылку или подписку.", "Файл или буфер обмена недоступен.", "Выберите PNG или JPEG с одним QR-кодом.", "Часть строк пропущена.", "Установите sing-box или Xray в настройках.", "Отключено защитой режима разработки.", "Проверьте профиль и локальный порт.", "Ошибка загрузки или проверки архива.", "Не удалось сохранить настройки.", "Прокси Telegram недоступен.", "Ссылка скопирована.", "Выполните bydlo settings restore-network для восстановления прокси.", "Достигнут лимит профилей."];
+    VerticalLayout {
+        padding: 20px; spacing: 14px;
+        HorizontalLayout {
+            height: 38px; spacing: 10px;
+            Image { source: root.icon; width: 36px; }
+            Text { text: "BYDLO"; color: root.ink; font-weight: 800; font-size: 21px; }
+            Text { text: root.mock ? "MOCK" : root.safe ? "SAFE DEV" : "0.9"; color: root.muted; horizontal-alignment: right; }
+        }
+        if page == 0 : VerticalLayout {
+            spacing: 14px;
+            Rectangle {
+                background: root.card; border-radius: 22px;
+                VerticalLayout {
+                    padding: 22px; spacing: 12px;
+                    Rectangle { vertical-stretch: 1; }
+                    Text { text: (root.en ? ["Disconnected","Connecting…","Connected","Stopping…"] : ["Отключено","Подключение…","Подключено","Остановка…"])[root.phase]; color: root.ink; font-size: 26px; font-weight: 700; horizontal-alignment: center; }
+                    Text { text: root.mock ? (root.en ? "Simulation · No traffic" : "Имитация · Без трафика") : "SOCKS · 127.0.0.1:10808"; color: root.muted; horizontal-alignment: center; }
+                    Rectangle { vertical-stretch: 1; }
+                    if root.phase == 0 && root.profiles.length > 0 : ComboBox { model: root.profiles; current-index <=> root.selected; }
+                    if root.phase != 0 : Text { text: root.profiles[root.selected]; overflow: elide; color: root.ink; horizontal-alignment: center; height: 32px; }
+                    Action {
+                        height: 62px; fill: root.brand; ink: white;
+                        enabled: root.phase != 3;
+                        label: root.phase == 0 ? (root.profiles.length == 0 ? (root.en ? "Import from clipboard" : "Импорт из буфера") : (root.en ? "Connect" : "Подключить")) : (root.en ? "Disconnect" : "Отключить");
+                        activate => { if (root.profiles.length == 0) { root.import-source(0); } else { root.toggle(); } }
+                    }
+                }
+            }
+            Text { text: root.en ? "Import for this session" : "Импорт на время сеанса"; color: root.muted; }
+            HorizontalLayout {
+                spacing: 8px; height: 46px;
+                for name[i] in (root.en ? ["Clipboard", "File", "QR image"] : ["Буфер", "Файл", "QR-код"]) : Action {
+                    label: name; fill: root.card; ink: root.ink; enabled: root.phase == 0;
+                    activate => { root.import-source(i); }
+                }
+            }
+        }
+        if page == 1 : VerticalLayout {
+            spacing: 14px;
+            Text { text: "TgWsProxy"; font-size: 21px; color: root.ink; font-weight: 700; }
+            Text { text: root.en ? "Local Telegram proxy" : "Локальный прокси для Telegram"; color: root.muted; }
+            Action { label: root.tg ? (root.en ? "Stop" : "Остановить") : (root.en ? "Start" : "Запустить"); fill: root.brand; ink: white; height: 48px; activate => { root.telegram(); } }
+            if root.tg && !root.mock : Button { text: root.en ? "Copy Telegram link" : "Скопировать ссылку Telegram"; clicked => { root.copy-link(); } }
+            Text { text: "Zapret"; font-size: 21px; color: root.ink; font-weight: 700; }
+            if !root.mock : Text { text: root.en ? "Unavailable in this version of the helper." : "В этой версии helper запуск недоступен."; color: root.muted; wrap: word-wrap; }
+            if root.mock : CheckBox { text: root.en ? "Simulate Zapret" : "Имитировать Zapret"; checked <=> root.zap; }
+            Rectangle { vertical-stretch: 1; }
+        }
+        if page == 2 : ScrollView {
+            VerticalLayout {
+                spacing: 10px; padding: 6px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Button { text: root.en ? "Русский" : "English"; clicked => { root.en = !root.en; } }
+                    ComboBox { model: root.en ? ["System","Light","Dark"] : ["Системная","Светлая","Тёмная"]; current-index <=> root.theme; }
+                }
+                ComboBox { model: root.en ? ["Iris","Jade","Copper"] : ["Ирис","Нефрит","Медь"]; current-index <=> root.accent; }
+                CheckBox { text: root.en ? "Close to tray" : "Сворачивать в трей"; enabled: root.has-tray; checked <=> root.minimize; }
+                CheckBox { text: root.en ? "Reconnect on failure" : "Автопереподключение"; checked <=> root.retry; enabled: root.phase == 0; }
+                CheckBox { text: root.en ? "Bypass .ru, .su and .рф" : "Исключить .ru, .su и .рф"; checked <=> root.except-ru; enabled: root.phase == 0; }
+                if root.windows : CheckBox { text: root.en ? "System proxy (sing-box)" : "Системный прокси (sing-box)"; checked <=> root.system-proxy; enabled: root.phase == 0; }
+                advanced := CheckBox { text: root.en ? "Advanced" : "Дополнительно"; }
+                if advanced.checked : CheckBox { text: root.en ? "Blue surface palette" : "Голубая палитра поверхностей"; checked <=> root.tinted; }
+                Text { text: root.en ? "Components" : "Компоненты"; color: root.ink; font-weight: 700; }
+                for name[i] in ["sing-box","Xray"] : Button {
+                    text: name + ((i == 0 ? root.installed-sb : root.installed-xr) ? (root.en ? " · Installed" : " · Установлен") : (root.en ? " · Download" : " · Скачать"));
+                    enabled: !root.downloading && root.phase == 0 && !(i == 0 ? root.installed-sb : root.installed-xr) && !root.mock && !root.safe;
+                    clicked => { root.download(i == 1); }
+                }
+                Text { text: root.en ? "Request log" : "Журнал запросов"; color: root.ink; font-weight: 700; }
+                Text { text: root.journal == "" ? (root.en ? "No requests" : "Запросов нет") : root.journal; color: root.muted; wrap: word-wrap; }
+                Text { text: root.en ? "About BYDLO · 0.9" : "О программе BYDLO · 0.9"; color: root.ink; font-weight: 700; }
+                Text { text: (root.en ? "Thanks to " : "Благодарим ") + "SagerNet, XTLS, bol-van, Flowseal, TgWsProxy, Slint"; color: root.muted; wrap: word-wrap; }
+                Button { text: root.en ? "Quit" : "Выйти"; clicked => { root.quit(); } }
+            }
+        }
+        if failure != 0 : Text { text: root.errors[root.failure]; wrap: word-wrap; color: root.ink; }
+        HorizontalLayout {
+            height: 48px; spacing: 4px;
+            for name[i] in (root.en ? ["VPN","Tools","Settings"] : ["VPN","Инструменты","Настройки"]) : Action {
+                label: name; fill: root.page == i ? root.brand : root.card; ink: root.page == i ? white : root.ink;
+                activate => { root.page = i; }
+            }
+        }
+    }
+}
