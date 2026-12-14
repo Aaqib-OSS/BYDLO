@@ -74,11 +74,19 @@ jobs:
         run: |
           dir="$RUNNER_TEMP/e2e-tls"
           mkdir -p "$dir"
+          # A throwaway CA and a separate leaf: some clients (Xray) refuse a CA used as leaf.
           openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
-            -subj "/CN=e2e.test" -addext "subjectAltName=DNS:e2e.test" \
-            -addext "basicConstraints=critical,CA:TRUE" \
-            -keyout "$dir/key.pem" -out "$dir/cert.pem"
-          sudo cp "$dir/cert.pem" /usr/local/share/ca-certificates/bydlo-e2e.crt
+            -subj "/CN=BYDLO e2e CA" -addext "basicConstraints=critical,CA:TRUE" \
+            -addext "keyUsage=critical,keyCertSign,cRLSign" \
+            -keyout "$dir/ca-key.pem" -out "$dir/ca.pem"
+          openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+            -subj "/CN=e2e.test" -keyout "$dir/key.pem" -out "$dir/leaf.csr"
+          printf '%s\n' "subjectAltName=DNS:e2e.test" "basicConstraints=critical,CA:FALSE" \
+            "keyUsage=critical,digitalSignature" "extendedKeyUsage=serverAuth" > "$dir/leaf.ext"
+          openssl x509 -req -in "$dir/leaf.csr" -CA "$dir/ca.pem" -CAkey "$dir/ca-key.pem" \
+            -CAcreateserial -days 1 -extfile "$dir/leaf.ext" -out "$dir/leaf.pem"
+          cat "$dir/leaf.pem" "$dir/ca.pem" > "$dir/cert.pem"
+          sudo cp "$dir/ca.pem" /usr/local/share/ca-certificates/bydlo-e2e.crt
           sudo update-ca-certificates
           {
             echo "BYDLO_E2E_TLS=1"
