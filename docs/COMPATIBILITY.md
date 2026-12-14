@@ -20,6 +20,11 @@
 | TgWsProxy | в разработке | в разработке | в разработке |
 | Автозапуск при входе в систему | в разработке | в разработке | в разработке |
 
+На Windows реализованы каталог `%LOCALAPPDATA%\BYDLO\BYDLO\data` (переопределяется
+через `BYDLO_DATA_DIR`), Credential Manager, автозапуск через HKCU Run и пользовательский
+прокси WinINet для sing-box по явному выбору. WinHTTP и прокси других пользователей
+не меняются. Ручная проверка Windows ещё предстоит.
+
 В `bydlo-runtime` реализованы прямой WSS, резервные TCP, Worker и CF, HTTP/2 для медиа,
 Fake TLS, локальный доступ и PROXY v1. Объём и ограничения описаны в [ADR-0009](adr/0009-tg-ws-proxy.md).
 Режимы MTProto abridged, intermediate и padded intermediate проверены на синтетических данных.

@@ -53,11 +53,20 @@ pub fn read() -> io::Result<(u32, String)> {
     }
 }
 
-#[allow(unsafe_code)]
-pub fn write(flags: u32, server: &str) -> io::Result<()> {
-    if flags & !15 != 0 || server.contains(['\0', '@']) || server.len() > 8192 {
+pub fn validate(flags: u32, server: &str) -> io::Result<()> {
+    if flags & !15 != 0
+        || server.contains('@')
+        || server.chars().any(char::is_control)
+        || server.len() > 8192
+    {
         return Err(io::ErrorKind::InvalidData.into());
     }
+    Ok(())
+}
+
+#[allow(unsafe_code)]
+pub fn write(flags: u32, server: &str) -> io::Result<()> {
+    validate(flags, server)?;
     let mut server: Vec<_> = server.encode_utf16().chain([0]).collect();
     let mut options = options();
     options[0].dwOption = INTERNET_PER_CONN_FLAGS;
@@ -76,11 +85,26 @@ pub fn write(flags: u32, server: &str) -> io::Result<()> {
         {
             return Err(io::Error::last_os_error());
         }
+        let mut failure = None;
         for option in [INTERNET_OPTION_SETTINGS_CHANGED, INTERNET_OPTION_REFRESH] {
             if InternetSetOptionW(ptr::null(), option, ptr::null(), 0) == 0 {
-                return Err(io::Error::last_os_error());
+                failure.get_or_insert_with(io::Error::last_os_error);
             }
         }
+        failure.map_or(Ok(()), Err)
     }
-    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn proxy_snapshot_is_safe_to_restore() {
+        assert!(validate(1, "").is_ok());
+        assert!(validate(15, "http=localhost:80;https=localhost:443").is_ok());
+        assert!(validate(16, "").is_err());
+        for value in ["user@host", "bad\0host", "bad\nhost", &"x".repeat(8193)] {
+            assert!(validate(3, value).is_err());
+        }
+    }
 }
