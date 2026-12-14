@@ -283,7 +283,7 @@ async fn wait_listening(port: u16, udp: bool) {
 async fn run_case(
     policy: SafetyPolicy,
     data: &Path,
-    singbox: &Path,
+    (singbox, xray): (&Path, &Path),
     case: &Case,
     target: u16,
 ) -> Result<(), String> {
@@ -306,6 +306,9 @@ async fn run_case(
         .map_err(|e| format!("client start: {e}"))?;
 
     let result = through_proxy(proxy, target).await;
+    if result.is_err() && case.tls && matches!(case.client, Kind::Xray) {
+        tls_ping(xray, server_port);
+    }
     // Control: without the server the same request must fail, so success above
     // really went through the tunnel.
     drop(server);
@@ -316,6 +319,24 @@ async fn run_case(
     match control {
         Ok(()) => Err("request succeeded without the server".into()),
         Err(_) => Ok(()),
+    }
+}
+
+/// Diagnostics for a failed TLS case: Xray's own handshake check against the
+/// test server, which prints why certificate verification failed.
+fn tls_ping(xray: &Path, port: u16) {
+    let output = Command::new(xray)
+        .args(["tls", "ping", "-ip", "127.0.0.1"])
+        .arg(format!("{SERVER_NAME}:{port}"))
+        .stdin(Stdio::null())
+        .output();
+    match output {
+        Ok(out) => println!(
+            "xray tls ping:\n{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
+        Err(error) => println!("xray tls ping: {error}"),
     }
 }
 
@@ -332,7 +353,7 @@ async fn run(policy: SafetyPolicy) -> Result<(), String> {
     let inputs = PathBuf::from(std::env::var_os("BYDLO_E2E_INPUTS").ok_or("BYDLO_E2E_INPUTS")?);
     std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
     let singbox = install(&data, &inputs, Kind::SingBox)?;
-    install(&data, &inputs, Kind::Xray)?;
+    let xray = install(&data, &inputs, Kind::Xray)?;
     let tls = std::env::var("BYDLO_E2E_TLS").is_ok_and(|v| v == "1");
     let target = echo_target().await.map_err(|e| e.to_string())?;
     let mut failed = 0;
@@ -342,7 +363,7 @@ async fn run(policy: SafetyPolicy) -> Result<(), String> {
             println!("skip  {label}: no trusted test certificate on this runner");
             continue;
         }
-        match run_case(policy, &data, &singbox, &case, target).await {
+        match run_case(policy, &data, (&singbox, &xray), &case, target).await {
             Ok(()) => println!("ok    {label}"),
             Err(error) => {
                 failed += 1;
