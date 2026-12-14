@@ -71,6 +71,8 @@ impl Tree {
         if output.len() > 8192 || !valid_version(&plan.component, &output) {
             return Err(Error::Version);
         }
+        tree.wait().await?;
+        let _ = tree.child.start_kill();
         let status = tree.child.wait().await.map_err(|_| Error::Process)?;
         tree.reaped = true;
         if !status.success() {
@@ -78,10 +80,37 @@ impl Tree {
         }
         Ok(())
     }
+    // A job can still have descendants after the listener has died. Observe
+    // the leader separately. On Unix keep it waitable until killpg so its
+    // process group ID cannot be recycled before we signal the group.
+    fn exited(&mut self) -> Result<bool, Error> {
+        #[cfg(unix)]
+        {
+            use rustix::process::{Pid, WaitId, WaitIdOptions as Flags, waitid};
+            let id = self
+                .child
+                .id()
+                .and_then(|id| Pid::from_raw(id as i32))
+                .ok_or(Error::Process)?;
+            waitid(
+                WaitId::Pid(id),
+                Flags::EXITED | Flags::NOHANG | Flags::NOWAIT,
+            )
+            .map(|status| status.is_some())
+            .map_err(|_| Error::Process)
+        }
+        #[cfg(windows)]
+        {
+            self.child
+                .inner_mut()
+                .try_wait()
+                .map(|status| status.is_some())
+                .map_err(|_| Error::Process)
+        }
+    }
     async fn ready(&mut self, port: NonZeroU16) -> Result<(), Error> {
         loop {
-            if self.child.try_wait().map_err(|_| Error::Process)?.is_some() {
-                self.reaped = true;
+            if self.exited()? {
                 return Err(Error::Exited);
             }
             if let Ok(mut stream) =
@@ -154,17 +183,18 @@ impl Runner for Desktop {
 }
 impl Process for Tree {
     async fn wait(&mut self) -> Result<(), Error> {
-        // Poll the group without leaving a blocking waiter behind when stop wins.
+        // Poll the leader without leaving a blocking waiter behind when stop wins.
         loop {
-            if self.child.try_wait().map_err(|_| Error::Process)?.is_some() {
-                self.reaped = true;
+            if self.exited()? {
                 return Ok(());
             }
             sleep(Duration::from_millis(150)).await;
         }
     }
     async fn stop_tree(&mut self) -> Result<(), Error> {
-        self.child.start_kill().map_err(|_| Error::Process)?;
+        if self.child.start_kill().is_err() && !self.exited()? {
+            return Err(Error::Process);
+        }
         self.child.wait().await.map_err(|_| Error::Process)?;
         self.reaped = true;
         Ok(())

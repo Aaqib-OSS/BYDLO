@@ -51,6 +51,7 @@ impl Runner for Fake {
 impl Process for Child {
     async fn wait(&mut self) -> Result<(), Error> {
         if self.crash {
+            tokio::task::yield_now().await;
             Ok(())
         } else {
             std::future::pending().await
@@ -210,4 +211,86 @@ async fn cancelling_start_or_stop_never_allows_overlapping_children() {
     assert_eq!(s.start(&c).await, Err(Error::Busy));
     s.stop().await.unwrap();
     assert_eq!(s.runner.stops.load(Ordering::SeqCst), 1);
+}
+
+#[derive(Default)]
+struct Network {
+    applied: usize,
+    restored: usize,
+}
+impl guardian::Network for Network {
+    fn enable(&mut self, _: NonZeroU16) -> Result<(), Error> {
+        self.applied += 1;
+        Ok(())
+    }
+    fn rollback(&mut self) -> Result<(), Error> {
+        self.restored += 1;
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn guardian_keeps_tray_session_and_rolls_back_on_owner_loss_or_each_crash() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = profile();
+    let mut network = Network::default();
+    let mut runner = Fake::default();
+    for attempt in 1..=4 {
+        let plan = local(&p, &tmp).prepare().unwrap();
+        let (owner, exit) = oneshot::channel();
+        let (confirm, rx) = oneshot::channel();
+        confirm.send(()).unwrap();
+        runner.crash = attempt > 1;
+        let stops = runner.stops.clone();
+        let mut task = Box::pin(guardian::supervise(
+            &mut runner,
+            plan,
+            exit,
+            Vec::new(),
+            Some((&mut network, rx)),
+        ));
+        if attempt == 1 {
+            assert!(futures_util::poll!(&mut task).is_pending());
+            assert_eq!(stops.load(Ordering::SeqCst), 0);
+            drop(owner);
+        }
+        timeout(Duration::from_secs(1), task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stops.load(Ordering::SeqCst), attempt);
+        assert_eq!((network.applied, network.restored), (attempt, attempt));
+    }
+}
+
+#[tokio::test]
+async fn cancelled_owner_cannot_confirm_delayed_proxy_activation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = profile();
+    let mut network = Network::default();
+    for pending in [true, false] {
+        let mut runner = Fake {
+            hang_start: pending,
+            ..Default::default()
+        };
+        let plan = local(&p, &tmp).prepare().unwrap();
+        let (owner, exit) = oneshot::channel();
+        let (confirm, rx) = oneshot::channel();
+        let mut task = Box::pin(guardian::supervise(
+            &mut runner,
+            plan,
+            exit,
+            Vec::new(),
+            Some((&mut network, rx)),
+        ));
+        assert!(futures_util::poll!(&mut task).is_pending());
+        drop(owner);
+        drop(confirm);
+        timeout(Duration::from_secs(1), task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(runner.stops.load(Ordering::SeqCst), usize::from(!pending));
+    }
+    assert_eq!((network.applied, network.restored), (0, 0));
 }

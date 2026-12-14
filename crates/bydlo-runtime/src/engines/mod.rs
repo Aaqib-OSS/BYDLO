@@ -1,6 +1,8 @@
 //! Lifecycle shared by desktop engines and Mock Mode.
 //! Running means local readiness, never an assertion of Internet reachability.
 mod desktop;
+mod guardian;
+pub use guardian::run_guardian;
 #[cfg(test)]
 mod tests;
 
@@ -47,6 +49,8 @@ pub enum Error {
     HelperRequired,
     #[error("custom executables cannot run with elevated privileges")]
     CustomTun,
+    #[error("system proxy unavailable or recovery pending")]
+    Proxy,
     #[error("engine process failed")]
     Process,
     #[error("local proxy port is unavailable")]
@@ -351,6 +355,15 @@ impl<R: Runner> Engine for Supervisor<R> {
 
 /// Session factory. Mock selection happens before resolving a component or reading a profile.
 pub fn session(policy: SafetyPolicy) -> impl Engine {
+    build_session(policy, false)
+}
+
+/// Explicit opt-in for the Windows user proxy. Requires the mixed HTTP/SOCKS
+/// listener. Never point WinINet at a SOCKS-only listener.
+pub fn session_with_system_proxy(policy: SafetyPolicy) -> impl Engine {
+    build_session(policy, true)
+}
+fn build_session(policy: SafetyPolicy, system_proxy: bool) -> impl Engine {
     let process = SafetyPolicy::from_process();
     if [process, policy]
         .iter()
@@ -364,13 +377,13 @@ pub fn session(policy: SafetyPolicy) -> impl Engine {
             } else {
                 policy
             },
-            desktop::Desktop,
+            guardian::Guardian { system_proxy },
         ))
     }
 }
 enum Session {
     Mock(MockEngine),
-    Desktop(Supervisor<desktop::Desktop>),
+    Desktop(Supervisor<guardian::Guardian>),
 }
 impl Engine for Session {
     fn state(&self) -> watch::Receiver<State> {

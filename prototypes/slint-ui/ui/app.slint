@@ -408,6 +408,7 @@ component Row {
 }
 
 component SettingsPage {
+    private property <bool> checked-network: false;
     Flickable {
         content-height: layout.preferred-height;
         layout := VerticalLayout {
@@ -463,6 +464,25 @@ component SettingsPage {
                             options: ["Русский", "English"];
                             current <=> Mock.language;
                             selected(i) => { Mock.set-language(i); }
+                        }
+                    }
+                }
+            }
+
+            Card {
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 6px;
+                    Section {
+                        title: @tr("Network recovery");
+                        Button {
+                            text: @tr("Restore network");
+                            clicked => { root.checked-network = true; }
+                        }
+                        if root.checked-network: Muted {
+                            text: Mock.state == ConnState.disconnected
+                                ? @tr("No unfinished sessions. Nothing to restore.")
+                                : @tr("Active session left untouched.");
                         }
                     }
                 }

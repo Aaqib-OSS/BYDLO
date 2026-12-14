@@ -291,6 +291,7 @@ dependencies = [
  "keyring",
  "rustix",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -310,6 +311,7 @@ dependencies = [
  "open",
  "process-wrap",
  "reqwest",
+ "rustix",
  "rustls",
  "serde",
  "serde_json",
