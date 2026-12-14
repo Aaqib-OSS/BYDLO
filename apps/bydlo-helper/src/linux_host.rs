@@ -1,0 +1,593 @@
+//! The real Linux host of device mode: rtnetlink for links, addresses, routes and rules,
+//! systemd-resolved over D-Bus, `/etc/resolv.conf`, and the one engine child.
+//! Every write checks the process safety policy again, so a development shell with
+//! `BYDLO_SAFE_DEV=1` cannot change anything even through a misconfigured caller.
+use bydlo_core::{config_import::Engine, profile::Secret};
+use bydlo_helper::{
+    linux_net::{Cidr, DnsMode, Family, LinkDns, MAX_RESOLV_CONF, Route, Rule, System},
+    linux_tun::{Environment, Launcher, Linux},
+    network::Network,
+};
+use bydlo_ipc::TunEngine;
+use bydlo_runtime::{
+    components::Component,
+    safety::{GuardedAction, SafetyPolicy},
+};
+use netlink_packet_core::{
+    NLM_F_ACK, NLM_F_CREATE, NLM_F_DUMP, NLM_F_EXCL, NLM_F_REQUEST, NetlinkHeader, NetlinkMessage,
+    NetlinkPayload,
+};
+use netlink_packet_route::{
+    AddressFamily, RouteNetlinkMessage,
+    address::{AddressAttribute, AddressMessage},
+    link::{LinkFlags, LinkMessage},
+    route::{RouteAddress, RouteAttribute, RouteMessage, RouteProtocol, RouteScope, RouteType},
+    rule::{RuleAction, RuleAttribute, RuleFlags, RuleMessage},
+};
+use netlink_sys::{Socket, SocketAddr, protocols::NETLINK_ROUTE};
+use std::{
+    cell::Cell,
+    io::{self, Write},
+    net::IpAddr,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+
+/// Root-only state: the journal, its lock and extracted components. Created by systemd
+/// (`StateDirectory=`), never the desktop data directory.
+const STATE_DIR: &str = "/var/lib/bydlo-helper";
+const RESOLV_CONF: &str = "/etc/resolv.conf";
+const RESOLVED: &str = "org.freedesktop.resolve1";
+
+fn guard() -> io::Result<()> {
+    SafetyPolicy::from_process()
+        .ensure_allowed(GuardedAction::PrivilegedOperation)
+        .map_err(io::Error::other)
+}
+
+pub(super) fn open(policy: SafetyPolicy) -> io::Result<Network<Linux<Host>>> {
+    policy
+        .ensure_allowed(GuardedAction::PrivilegedOperation)
+        .map_err(io::Error::other)?;
+    let exe = std::env::current_exe()?;
+    crate::install::ensure_root_owned(&exe)?;
+    let dir = exe.parent().ok_or(io::ErrorKind::InvalidInput)?.to_owned();
+    let state = Path::new(STATE_DIR);
+    if let Err(error) = std::fs::create_dir(state)
+        && error.kind() != io::ErrorKind::AlreadyExists
+    {
+        return Err(error);
+    }
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let meta = state.symlink_metadata()?;
+        if !meta.is_dir() || meta.uid() != 0 {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        std::fs::set_permissions(state, std::fs::Permissions::from_mode(0o700))?;
+    }
+    let host = Host {
+        netlink: Netlink::open()?,
+        dir,
+        state: state.to_owned(),
+        running: None,
+    };
+    Network::open(state, Linux::new(host, policy), policy).map_err(io::Error::other)
+}
+
+struct Running {
+    link: String,
+    child: Mutex<Child>,
+    _files: tempfile::TempDir,
+}
+
+pub(super) struct Host {
+    netlink: Netlink,
+    dir: PathBuf,
+    state: PathBuf,
+    running: Option<Running>,
+}
+
+impl Launcher for Host {
+    fn version(engine: TunEngine) -> Option<String> {
+        Component::current(kind(engine))
+            .ok()
+            .map(|c| c.version().to_owned())
+    }
+    fn environment() -> Environment {
+        let ipv6 = std::fs::read_to_string("/proc/sys/net/ipv6/conf/all/disable_ipv6")
+            .is_ok_and(|v| v.trim() == "0");
+        let dns = match Path::new(RESOLV_CONF).symlink_metadata() {
+            Ok(meta) if meta.is_file() => DnsMode::File,
+            Ok(meta) if meta.is_symlink() => match std::fs::read_link(RESOLV_CONF) {
+                Ok(target) if target.to_string_lossy().contains("/run/systemd/resolve/") => {
+                    DnsMode::Resolved
+                }
+                _ => DnsMode::Untouched,
+            },
+            _ => DnsMode::Untouched,
+        };
+        Environment { ipv6, dns }
+    }
+    fn spawn(&mut self, engine: TunEngine, link: &str, config: Secret<String>) -> io::Result<()> {
+        SafetyPolicy::from_process()
+            .ensure_allowed(GuardedAction::StartEngine)
+            .map_err(io::Error::other)?;
+        if self.running.is_some() {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        let component = Component::current(kind(engine)).map_err(io::Error::other)?;
+        // A fresh directory prevents reuse of an unverified extracted binary.
+        let files = tempfile::tempdir_in(&self.state)?;
+        let binary = component
+            .install_offline(files.path(), &self.dir)
+            .map_err(io::Error::other)?;
+        let cwd = binary.path().parent().ok_or(io::ErrorKind::InvalidInput)?;
+        let args: &[&str] = match engine {
+            TunEngine::SingBox => &["run", "-c", "stdin"],
+            TunEngine::Xray => &["run", "-config", "stdin:"],
+        };
+        let mut child = Command::new(binary.path())
+            .args(args)
+            .current_dir(cwd)
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut input = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
+        self.running = Some(Running {
+            link: link.to_owned(),
+            child: Mutex::new(child),
+            _files: files,
+        });
+        // Bound pipe writes even if the child dies or never reads its input.
+        std::thread::Builder::new().spawn(move || input.write_all(config.expose().as_bytes()))?;
+        Ok(())
+    }
+    fn child(&self) -> Option<String> {
+        self.running.as_ref().map(|r| r.link.clone())
+    }
+    fn exited(&self) -> io::Result<bool> {
+        let Some(running) = &self.running else {
+            return Ok(true);
+        };
+        let mut child = running.child.lock().map_err(|_| io::ErrorKind::Other)?;
+        Ok(child.try_wait()?.is_some())
+    }
+    fn kill(&mut self) -> io::Result<()> {
+        let Some(running) = &self.running else {
+            return Ok(());
+        };
+        {
+            let mut child = running.child.lock().map_err(|_| io::ErrorKind::Other)?;
+            if child.try_wait()?.is_none() {
+                child.kill()?;
+            }
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while child.try_wait()?.is_none() {
+                if Instant::now() >= deadline {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        }
+        self.running = None;
+        Ok(())
+    }
+}
+
+fn kind(engine: TunEngine) -> Engine {
+    match engine {
+        TunEngine::SingBox => Engine::SingBox,
+        TunEngine::Xray => Engine::Xray,
+    }
+}
+
+impl System for Host {
+    fn link_exists(&self, link: &str) -> io::Result<bool> {
+        Ok(self.netlink.index(link)?.is_some())
+    }
+    fn address(&self, link: &str, cidr: &Cidr) -> io::Result<bool> {
+        let Some(index) = self.netlink.index(link)? else {
+            return Ok(false);
+        };
+        let mut request = AddressMessage::default();
+        request.header.family = family(cidr.family());
+        Ok(self
+            .netlink
+            .dump(RouteNetlinkMessage::GetAddress(request))?
+            .into_iter()
+            .any(|m| match m {
+                RouteNetlinkMessage::NewAddress(a) => {
+                    a.header.index == index
+                        && a.header.prefix_len == cidr.prefix
+                        && a.attributes.contains(&AddressAttribute::Address(cidr.addr))
+                }
+                _ => false,
+            }))
+    }
+    fn set_address(&mut self, link: &str, cidr: &Cidr, present: bool) -> io::Result<()> {
+        guard()?;
+        let index = self.netlink.index(link)?.ok_or(io::ErrorKind::NotFound)?;
+        let mut message = AddressMessage::default();
+        message.header.family = family(cidr.family());
+        message.header.prefix_len = cidr.prefix;
+        message.header.index = index;
+        message
+            .attributes
+            .push(AddressAttribute::Address(cidr.addr));
+        if cidr.addr.is_ipv4() {
+            message.attributes.push(AddressAttribute::Local(cidr.addr));
+        }
+        if present {
+            self.netlink.change(
+                RouteNetlinkMessage::NewAddress(message),
+                NLM_F_CREATE | NLM_F_EXCL,
+            )?;
+            let mut up = LinkMessage::default();
+            up.header.index = index;
+            up.header.flags = LinkFlags::Up;
+            up.header.change_mask = LinkFlags::Up;
+            self.netlink.change(RouteNetlinkMessage::SetLink(up), 0)
+        } else {
+            self.netlink
+                .change(RouteNetlinkMessage::DelAddress(message), 0)
+        }
+    }
+    fn route(&self, route: &Route) -> io::Result<bool> {
+        let Some(index) = self.netlink.index(&route.link)? else {
+            return Ok(false);
+        };
+        Ok(self
+            .routes(route.destination.family(), route.table)?
+            .iter()
+            .any(|m| {
+                m.header.destination_prefix_length == route.destination.prefix
+                    && m.attributes.contains(&RouteAttribute::Oif(index))
+                    && destination(m) == Some(route.destination.addr)
+            }))
+    }
+    fn table_used(&self, family: Family, table: u32) -> io::Result<bool> {
+        Ok(!self.routes(family, table)?.is_empty())
+    }
+    fn set_route(&mut self, route: &Route) -> io::Result<()> {
+        guard()?;
+        let index = self
+            .netlink
+            .index(&route.link)?
+            .ok_or(io::ErrorKind::NotFound)?;
+        let mut message = RouteMessage::default();
+        message.header.address_family = family(route.destination.family());
+        message.header.destination_prefix_length = route.destination.prefix;
+        message.header.table = 0; // RT_TABLE_UNSPEC: the table attribute carries it.
+        message.header.protocol = RouteProtocol::Static;
+        message.header.scope = RouteScope::Link;
+        message.header.kind = RouteType::Unicast;
+        message.attributes.push(RouteAttribute::Table(route.table));
+        message.attributes.push(RouteAttribute::Oif(index));
+        if route.destination.prefix != 0 {
+            message
+                .attributes
+                .push(RouteAttribute::Destination(RouteAddress::from(
+                    route.destination.addr,
+                )));
+        }
+        if route.present {
+            self.netlink.change(
+                RouteNetlinkMessage::NewRoute(message),
+                NLM_F_CREATE | NLM_F_EXCL,
+            )
+        } else {
+            self.netlink
+                .change(RouteNetlinkMessage::DelRoute(message), 0)
+        }
+    }
+    fn rule(&self, rule: &Rule) -> io::Result<bool> {
+        let mut request = RuleMessage::default();
+        request.header.family = family(rule.family);
+        let wanted = rule_message(rule);
+        Ok(self
+            .netlink
+            .dump(RouteNetlinkMessage::GetRule(request))?
+            .into_iter()
+            .any(|m| match m {
+                RouteNetlinkMessage::NewRule(found) => same_rule(&found, &wanted),
+                _ => false,
+            }))
+    }
+    fn set_rule(&mut self, rule: &Rule) -> io::Result<()> {
+        guard()?;
+        let message = rule_message(rule);
+        if rule.present {
+            self.netlink.change(
+                RouteNetlinkMessage::NewRule(message),
+                NLM_F_CREATE | NLM_F_EXCL,
+            )
+        } else {
+            self.netlink
+                .change(RouteNetlinkMessage::DelRule(message), 0)
+        }
+    }
+    fn link_dns(&self, link: &str) -> io::Result<LinkDns> {
+        let Some(index) = self.netlink.index(link)? else {
+            return Ok(LinkDns::default());
+        };
+        resolved::read(index).map_err(io::Error::other)
+    }
+    fn set_link_dns(&mut self, link: &str, settings: &LinkDns) -> io::Result<()> {
+        guard()?;
+        let index = self.netlink.index(link)?.ok_or(io::ErrorKind::NotFound)?;
+        resolved::write(index, settings).map_err(io::Error::other)
+    }
+    fn resolv_conf(&self) -> io::Result<String> {
+        let meta = Path::new(RESOLV_CONF).symlink_metadata()?;
+        if !meta.is_file() || meta.len() > MAX_RESOLV_CONF as u64 {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
+        std::fs::read_to_string(RESOLV_CONF)
+    }
+    fn set_resolv_conf(&mut self, contents: &str) -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        guard()?;
+        // Atomic: a reader sees the old or the new file, never a partial one.
+        let mut file = tempfile::NamedTempFile::new_in("/etc")?;
+        file.write_all(contents.as_bytes())?;
+        file.as_file().sync_all()?;
+        file.as_file()
+            .set_permissions(std::fs::Permissions::from_mode(0o644))?;
+        if !Path::new(RESOLV_CONF).symlink_metadata()?.is_file() {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
+        file.persist(RESOLV_CONF).map_err(|e| e.error)?;
+        Ok(())
+    }
+}
+
+impl Host {
+    fn routes(&self, family_: Family, table: u32) -> io::Result<Vec<RouteMessage>> {
+        let mut request = RouteMessage::default();
+        request.header.address_family = family(family_);
+        Ok(self
+            .netlink
+            .dump(RouteNetlinkMessage::GetRoute(request))?
+            .into_iter()
+            .filter_map(|m| match m {
+                RouteNetlinkMessage::NewRoute(r) if route_table(&r) == table => Some(r),
+                _ => None,
+            })
+            .collect())
+    }
+}
+
+fn family(family: Family) -> AddressFamily {
+    match family {
+        Family::V4 => AddressFamily::Inet,
+        Family::V6 => AddressFamily::Inet6,
+    }
+}
+
+fn route_table(m: &RouteMessage) -> u32 {
+    m.attributes
+        .iter()
+        .find_map(|a| match a {
+            RouteAttribute::Table(t) => Some(*t),
+            _ => None,
+        })
+        .unwrap_or(u32::from(m.header.table))
+}
+
+fn destination(m: &RouteMessage) -> Option<IpAddr> {
+    let found = m.attributes.iter().find_map(|a| match a {
+        RouteAttribute::Destination(RouteAddress::Inet(v4)) => Some(IpAddr::V4(*v4)),
+        RouteAttribute::Destination(RouteAddress::Inet6(v6)) => Some(IpAddr::V6(*v6)),
+        _ => None,
+    });
+    match (found, m.header.address_family) {
+        (Some(addr), _) => Some(addr),
+        (None, AddressFamily::Inet) => Some(IpAddr::from([0, 0, 0, 0])),
+        (None, AddressFamily::Inet6) => Some(IpAddr::from([0u16; 8])),
+        _ => None,
+    }
+}
+
+fn rule_message(rule: &Rule) -> RuleMessage {
+    let mut message = RuleMessage::default();
+    message.header.family = family(rule.family);
+    message.header.action = RuleAction::ToTable;
+    if rule.table < 256 {
+        message.header.table = rule.table as u8;
+    }
+    message
+        .attributes
+        .push(RuleAttribute::Priority(rule.priority));
+    message.attributes.push(RuleAttribute::Table(rule.table));
+    if let Some(mark) = rule.not_fwmark {
+        message.header.flags = RuleFlags::Invert;
+        message.attributes.push(RuleAttribute::FwMark(mark));
+        message.attributes.push(RuleAttribute::FwMask(u32::MAX));
+    }
+    if let Some(len) = rule.suppress_prefixlength {
+        message
+            .attributes
+            .push(RuleAttribute::SuppressPrefixLen(u32::from(len)));
+    }
+    message
+}
+
+/// Compare selector, action and target; ignore kernel-added attributes such as protocol.
+fn same_rule(found: &RuleMessage, wanted: &RuleMessage) -> bool {
+    let relevant = |m: &RuleMessage| {
+        let mut attrs: Vec<String> = m
+            .attributes
+            .iter()
+            .filter(|a| {
+                matches!(
+                    a,
+                    RuleAttribute::Priority(_)
+                        | RuleAttribute::Table(_)
+                        | RuleAttribute::FwMark(_)
+                        | RuleAttribute::FwMask(_)
+                        | RuleAttribute::SuppressPrefixLen(_)
+                        | RuleAttribute::Destination(_)
+                        | RuleAttribute::Source(_)
+                        | RuleAttribute::Iifname(_)
+                        | RuleAttribute::Oifname(_)
+                        | RuleAttribute::UidRange(_)
+                        | RuleAttribute::IpProtocol(_)
+                        | RuleAttribute::SourcePortRange(_)
+                        | RuleAttribute::DestinationPortRange(_)
+                )
+            })
+            .map(|a| format!("{a:?}"))
+            .collect();
+        attrs.sort();
+        attrs
+    };
+    let invert = |m: &RuleMessage| m.header.flags.contains(RuleFlags::Invert);
+    found.header.family == wanted.header.family
+        && found.header.action == wanted.header.action
+        && found.header.src_len == 0
+        && found.header.dst_len == 0
+        && invert(found) == invert(wanted)
+        && relevant(found) == relevant(wanted)
+}
+
+/// One request/acknowledge or dump exchange per call on a private rtnetlink socket.
+struct Netlink {
+    socket: Socket,
+    sequence: Cell<u32>,
+}
+impl Netlink {
+    fn open() -> io::Result<Self> {
+        let mut socket = Socket::new(NETLINK_ROUTE)?;
+        socket.bind_auto()?;
+        socket.connect(&SocketAddr::new(0, 0))?;
+        Ok(Self {
+            socket,
+            sequence: Cell::new(0),
+        })
+    }
+    fn index(&self, link: &str) -> io::Result<Option<u32>> {
+        // Read-only and race-free enough for checks; the kernel resolves names again.
+        let path = Path::new("/sys/class/net").join(link);
+        if link.is_empty() || link.contains('/') || !path.exists() {
+            return Ok(None);
+        }
+        let text = std::fs::read_to_string(path.join("ifindex"))?;
+        text.trim()
+            .parse()
+            .map(Some)
+            .map_err(|_| io::ErrorKind::InvalidData.into())
+    }
+    fn dump(&self, message: RouteNetlinkMessage) -> io::Result<Vec<RouteNetlinkMessage>> {
+        self.exchange(message, NLM_F_DUMP)
+    }
+    fn change(&self, message: RouteNetlinkMessage, flags: u16) -> io::Result<()> {
+        self.exchange(message, NLM_F_ACK | flags).map(drop)
+    }
+    fn exchange(
+        &self,
+        message: RouteNetlinkMessage,
+        flags: u16,
+    ) -> io::Result<Vec<RouteNetlinkMessage>> {
+        let sequence = self.sequence.get().wrapping_add(1);
+        self.sequence.set(sequence);
+        let mut header = NetlinkHeader::default();
+        header.flags = NLM_F_REQUEST | flags;
+        header.sequence_number = sequence;
+        let mut packet = NetlinkMessage::new(header, NetlinkPayload::InnerMessage(message));
+        packet.finalize();
+        let mut buffer = vec![0; packet.buffer_len()];
+        packet.serialize(&mut buffer);
+        self.socket.send(&buffer, 0)?;
+        let mut replies = Vec::new();
+        loop {
+            let (bytes, _) = self.socket.recv_from_full()?;
+            let mut offset = 0;
+            while offset < bytes.len() {
+                let reply = NetlinkMessage::<RouteNetlinkMessage>::deserialize(&bytes[offset..])
+                    .map_err(|_| io::ErrorKind::InvalidData)?;
+                let length = reply.header.length as usize;
+                if length == 0 {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+                offset += (length + 3) & !3;
+                if reply.header.sequence_number != sequence {
+                    continue;
+                }
+                match reply.payload {
+                    NetlinkPayload::Done(_) => return Ok(replies),
+                    NetlinkPayload::Error(error) => {
+                        return match error.code {
+                            None => Ok(replies),
+                            Some(_) => Err(error.to_io()),
+                        };
+                    }
+                    NetlinkPayload::InnerMessage(inner) => replies.push(inner),
+                    _ => (),
+                }
+            }
+        }
+    }
+}
+
+/// systemd-resolved per-link settings over the system bus.
+mod resolved {
+    use super::RESOLVED;
+    use bydlo_helper::linux_net::LinkDns;
+    use std::net::IpAddr;
+    use zbus::{blocking::Connection, blocking::Proxy, zvariant::OwnedObjectPath};
+
+    const AF_INET: i32 = 2;
+    const AF_INET6: i32 = 10;
+
+    fn manager(bus: &Connection) -> zbus::Result<Proxy<'_>> {
+        Proxy::new(
+            bus,
+            RESOLVED,
+            "/org/freedesktop/resolve1",
+            "org.freedesktop.resolve1.Manager",
+        )
+    }
+
+    pub(super) fn read(index: u32) -> zbus::Result<LinkDns> {
+        let bus = Connection::system()?;
+        let path: OwnedObjectPath = manager(&bus)?.call("GetLink", &(index as i32,))?;
+        let link = Proxy::new(&bus, RESOLVED, path, "org.freedesktop.resolve1.Link")?;
+        let servers: Vec<(i32, Vec<u8>)> = link.get_property("DNS")?;
+        let domains: Vec<(String, bool)> = link.get_property("Domains")?;
+        let servers = servers
+            .into_iter()
+            .filter_map(|(family, bytes)| match (family, bytes.len()) {
+                (AF_INET, 4) => <[u8; 4]>::try_from(bytes).ok().map(IpAddr::from),
+                (AF_INET6, 16) => <[u8; 16]>::try_from(bytes).ok().map(IpAddr::from),
+                _ => None,
+            })
+            .collect();
+        Ok(LinkDns { servers, domains })
+    }
+
+    pub(super) fn write(index: u32, settings: &LinkDns) -> zbus::Result<()> {
+        let bus = Connection::system()?;
+        let manager = manager(&bus)?;
+        let index = index as i32;
+        if *settings == LinkDns::default() {
+            manager.call_method("RevertLink", &(index,))?;
+            return Ok(());
+        }
+        let servers: Vec<(i32, Vec<u8>)> = settings
+            .servers
+            .iter()
+            .map(|ip| match ip {
+                IpAddr::V4(v4) => (AF_INET, v4.octets().to_vec()),
+                IpAddr::V6(v6) => (AF_INET6, v6.octets().to_vec()),
+            })
+            .collect();
+        manager.call_method("SetLinkDNS", &(index, servers))?;
+        manager.call_method("SetLinkDomains", &(index, settings.domains.clone()))?;
+        Ok(())
+    }
+}

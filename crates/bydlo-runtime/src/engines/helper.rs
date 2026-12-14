@@ -1,16 +1,11 @@
-//! Device mode owns a single authenticated service pipe until rollback.
+//! Device mode owns a single authenticated helper connection until rollback.
+//! Windows: the service's named pipe, checked against the service PID.
+//! Linux: the root-owned Unix socket, checked with the peer's credentials.
 use super::*;
 use bydlo_ipc::{
     Activity, Config, PROTOCOL_VERSION, Request, Response, TunEngine, body_len, decode, encode,
 };
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::windows::named_pipe::{ClientOptions, NamedPipeClient},
-};
-use windows_service::{
-    service::ServiceAccess,
-    service_manager::{ServiceManager, ServiceManagerAccess},
-};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 pub(super) struct Host(pub(super) guardian::Guardian);
 pub(super) enum Child {
@@ -21,9 +16,21 @@ pub(super) enum Child {
     },
 }
 
+#[cfg(windows)]
+type Pipe = tokio::net::windows::named_pipe::NamedPipeClient;
+#[cfg(target_os = "linux")]
+type Pipe = tokio::net::UnixStream;
+
+/// None when the helper is not installed.
+#[cfg(windows)]
 #[allow(unsafe_code)]
-fn connect() -> Result<Option<NamedPipeClient>, Error> {
+async fn connect() -> Result<Option<Pipe>, Error> {
     use std::os::windows::io::AsRawHandle;
+    use tokio::net::windows::named_pipe::ClientOptions;
+    use windows_service::{
+        service::ServiceAccess,
+        service_manager::{ServiceManager, ServiceManagerAccess},
+    };
     use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
     SafetyPolicy::from_process().ensure_allowed(GuardedAction::PrivilegedOperation)?;
     let scm = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
@@ -48,7 +55,42 @@ fn connect() -> Result<Option<NamedPipeClient>, Error> {
     }
     Ok(Some(pipe))
 }
-async fn exchange(pipe: &mut NamedPipeClient, req: Request) -> Result<Response, Error> {
+
+/// None when the helper is not installed. Only a root server is trusted: the socket
+/// lives in root-owned `/run`, and the peer credentials must name UID 0.
+#[cfg(target_os = "linux")]
+async fn connect() -> Result<Option<Pipe>, Error> {
+    const SOCKET: &str = "/run/bydlo-helper.sock";
+    SafetyPolicy::from_process().ensure_allowed(GuardedAction::PrivilegedOperation)?;
+    match std::path::Path::new(SOCKET).symlink_metadata() {
+        Ok(meta) => {
+            use std::os::unix::fs::FileTypeExt;
+            if !meta.file_type().is_socket() {
+                return Err(Error::HelperRequired);
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(Error::HelperRequired),
+    }
+    let stream = Pipe::connect(SOCKET)
+        .await
+        .map_err(|_| Error::HelperRequired)?;
+    if !stream.peer_cred().is_ok_and(|cred| cred.uid() == 0) {
+        return Err(Error::HelperRequired);
+    }
+    Ok(Some(stream))
+}
+
+/// Engines the platform's helper can run in device mode.
+fn tun_engine(kind: Kind) -> Option<TunEngine> {
+    match kind {
+        Kind::SingBox => Some(TunEngine::SingBox),
+        // Xray has no automatic routing; only the Linux helper routes for it.
+        Kind::Xray if cfg!(target_os = "linux") => Some(TunEngine::Xray),
+        Kind::Xray => None,
+    }
+}
+async fn exchange(pipe: &mut Pipe, req: Request) -> Result<Response, Error> {
     let frame = encode(&req).map_err(|_| Error::Process)?;
     pipe.write_all(&frame).await.map_err(|_| Error::Process)?;
     let mut len = [0; 4];
@@ -61,8 +103,8 @@ async fn exchange(pipe: &mut NamedPipeClient, req: Request) -> Result<Response, 
         .map_err(|_| Error::Process)?;
     decode(&body).map_err(|_| Error::Process)
 }
-async fn handshake() -> Result<Option<NamedPipeClient>, Error> {
-    let Some(mut pipe) = connect()? else {
+async fn handshake() -> Result<Option<Pipe>, Error> {
+    let Some(mut pipe) = connect().await? else {
         return Ok(None);
     };
     let hello = exchange(
@@ -112,7 +154,7 @@ pub(crate) fn restore() -> Result<bool, Error> {
         .map_err(|_| Error::Process)?
     })
 }
-async fn monitor(mut pipe: NamedPipeClient, mut stop: oneshot::Receiver<()>) -> Result<(), Error> {
+async fn monitor(mut pipe: Pipe, mut stop: oneshot::Receiver<()>) -> Result<(), Error> {
     loop {
         // Finish each frame before sending another one, including during stop.
         let stopping = tokio::select! {
@@ -159,12 +201,10 @@ impl Runner for Host {
         request: TunRequest,
         _: broadcast::Sender<Event>,
     ) -> Result<Child, Error> {
-        if request.engine != Kind::SingBox {
-            return Err(Error::HelperRequired);
-        }
+        let engine = tun_engine(request.engine).ok_or(Error::HelperRequired)?;
         let mut pipe = handshake().await?.ok_or(Error::HelperRequired)?;
         let start = Request::StartTun {
-            engine: TunEngine::SingBox,
+            engine,
             version: request.version,
             config: Config(request.config.expose().clone()),
         };
@@ -175,7 +215,7 @@ impl Runner for Host {
             } => return Err(Error::Busy),
             Response::Refused {
                 reason: bydlo_ipc::Refusal::Component,
-            } => return Err(Error::Missing(Kind::SingBox)),
+            } => return Err(Error::Missing(request.engine)),
             _ => return Err(Error::Process),
         }
         let (stop, rx) = oneshot::channel();

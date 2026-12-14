@@ -19,13 +19,15 @@ fn command_text(exe: &Path) -> io::Result<&str> {
     Ok(text)
 }
 
-/// systemd unit of the helper.
+/// systemd unit of the helper. `KillMode=control-group` ends an engine child together with
+/// a crashed helper, so the journal never has to signal a stored PID.
 #[cfg(any(all(unix, not(target_os = "macos")), test))]
 pub(crate) fn systemd_unit(exe: &Path, owner: &Owner) -> io::Result<String> {
     Ok(format!(
         "[Unit]\nDescription=BYDLO privileged helper\n\n\
          [Service]\nExecStart=\"{}\" serve --owner {}\nRestart=on-failure\n\
-         UMask=0077\n\n[Install]\nWantedBy=multi-user.target\n",
+         UMask=0077\nStateDirectory=bydlo-helper\nStateDirectoryMode=0700\n\
+         KillMode=control-group\n\n[Install]\nWantedBy=multi-user.target\n",
         command_text(exe)?,
         owner.as_str()
     ))
@@ -217,6 +219,8 @@ mod tests {
         let unit = systemd_unit(Path::new("/opt/bydlo/bydlo-helper"), &owner()).unwrap();
         assert!(unit.contains("\nExecStart=\"/opt/bydlo/bydlo-helper\" serve --owner 1000\n"));
         assert!(unit.contains("WantedBy=multi-user.target"));
+        assert!(unit.contains("\nKillMode=control-group\n"));
+        assert!(unit.contains("\nStateDirectory=bydlo-helper\n"));
     }
 
     #[test]
