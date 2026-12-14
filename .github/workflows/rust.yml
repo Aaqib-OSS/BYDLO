@@ -67,7 +67,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install the pinned toolchain with the macOS target
-        run: rustup toolchain install && rustup target add aarch64-apple-darwin && mkdir -p "$SDKROOT"
+        run: rustup toolchain install && rustup target add aarch64-apple-darwin
+      - name: Minimal stand-in for the one Apple SDK header ring includes
+        run: |
+          mkdir -p "$SDKROOT/usr/include"
+          printf '%s\n' '#pragma once' '#define TARGET_OS_MAC 1' '#define TARGET_OS_OSX 1' \
+            '#define TARGET_OS_IPHONE 0' '#define TARGET_OS_IOS 0' '#define TARGET_OS_TV 0' \
+            '#define TARGET_OS_WATCH 0' '#define TARGET_OS_SIMULATOR 0' \
+            > "$SDKROOT/usr/include/TargetConditionals.h"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: macos-cross
