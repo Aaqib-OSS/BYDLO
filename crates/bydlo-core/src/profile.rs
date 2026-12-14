@@ -2,7 +2,7 @@
 use std::num::NonZeroU16;
 use uuid::Uuid;
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
     pub name: Option<String>,
@@ -14,7 +14,7 @@ pub struct Profile {
     pub server_name: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum Protocol {
     Socks,
@@ -42,6 +42,7 @@ pub enum Protocol {
 /// println!("{}", Secret::new("value"));
 /// ```
 #[allow(missing_debug_implementations)] // ADR-0005
+#[derive(PartialEq, Eq)]
 pub struct Secret<T>(T);
 
 impl<T> Secret<T> {
@@ -54,6 +55,7 @@ impl<T> Secret<T> {
 }
 
 #[allow(missing_debug_implementations)] // ADR-0005
+#[derive(PartialEq, Eq)]
 pub enum Credentials {
     Anonymous,
     Login {
@@ -69,6 +71,7 @@ pub enum Credentials {
 }
 
 #[allow(missing_debug_implementations)] // ADR-0005
+#[derive(PartialEq, Eq)]
 pub struct ImportedProfile {
     pub profile: Profile,
     pub credentials: Credentials,

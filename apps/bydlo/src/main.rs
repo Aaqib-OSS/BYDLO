@@ -1,6 +1,8 @@
-//! BYDLO desktop application. Component management is available before the GUI (#543).
+//! BYDLO desktop application. Desktop and CLI entry points.
 
 mod components;
+mod desktop;
+mod tray;
 
 use bydlo_runtime::{
     recovery::{self, Error, Resource},
@@ -26,15 +28,14 @@ fn main() -> std::process::ExitCode {
     if action.is_none() {
         recover(policy, false);
     }
-    eprintln!(
-        "BYDLO {}: no UI yet (engine mode: {:?}, safety lock: {})",
-        bydlo_runtime::VERSION,
-        policy.engine_mode(),
-        if policy.is_safe_dev() { "on" } else { "off" },
-    );
-    std::process::ExitCode::SUCCESS
+    match desktop::run(policy) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(_) => {
+            eprintln!("Не удалось открыть интерфейс / Cannot open desktop UI");
+            ExitCode::FAILURE
+        }
+    }
 }
-
 fn recover(policy: SafetyPolicy, manual: bool) -> ExitCode {
     let report = match recovery::restore_network(policy) {
         Ok(report) => report,

@@ -8,6 +8,8 @@
 - [rustup](https://rustup.rs). Версия Rust закреплена в `rust-toolchain.toml`; rustup установит её сам
   при первой команде `cargo`.
 - Git. Bash (на Windows — Git Bash) для скриптов `*.sh` или PowerShell для скриптов `*.ps1`.
+- Для сборки Slint на Ubuntu нужны `pkg-config`, `libfontconfig1-dev` и `libxkbcommon-dev`.
+  Проверить доступность библиотек можно командой `pkg-config --modversion fontconfig xkbcommon`.
 
 ## Сборка и проверка
 
@@ -28,8 +30,8 @@ cargo test --workspace --locked
 
 (`check.sh` дополнительно запускает самопроверку хуков агентов.) Сборочные файлы — в `target/`.
 
-Структура workspace описана в [ADR-0001](adr/0001-rust-workspace.md). Пока UI нет (#543),
-`cargo run -p bydlo -- --mock` только сообщает режим движков. Политика безопасности `bydlo_runtime::safety`
+Структура workspace описана в [ADR-0001](adr/0001-rust-workspace.md).
+`cargo run -p bydlo -- --mock` открывает [интерфейс Slint](DESKTOP.md) с двумя демонстрационными профилями. Политика безопасности `bydlo_runtime::safety`
 отказывает в запуске реальных движков и привилегированных операциях при `BYDLO_SAFE_DEV=1` и в Mock-режиме
 (`--mock`, `BYDLO_MOCK=1`).
 
