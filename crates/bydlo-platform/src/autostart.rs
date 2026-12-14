@@ -225,6 +225,9 @@ fn windows_command_line(command: &LaunchCommand) -> io::Result<String> {
         line.push(' ');
         line.push_str(&windows_argument(arg));
     }
+    if line.encode_utf16().count() > 260 {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
     Ok(line)
 }
 
