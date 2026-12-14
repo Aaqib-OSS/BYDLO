@@ -5,7 +5,7 @@ mod http2;
 mod protocol;
 mod records;
 mod routes;
-pub use config::Config;
+pub use config::{Config, DOMAINS_URL, DomainSource, domain_source};
 use routes::{Connected, Router};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 type Journal = dyn Fn(&str) + Send + Sync;
@@ -47,7 +47,11 @@ use zeroize::Zeroizing;
 type Result<T> = std::result::Result<T, Error>;
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 const DEADLINE: Duration = Duration::from_secs(10);
-const MAX_CLIENTS: usize = 32;
+/// Telegram Desktop keeps several long-lived connections per DC and opens more for media.
+/// Past this limit a client is closed at once so it retries instead of waiting in the backlog.
+const MAX_CLIENTS: usize = 128;
+/// Pause after a failed `accept` so a persistent error (e.g. no free descriptors) cannot spin.
+const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 
 /// Session failures never carry client bytes, keys, URLs or peer error strings.
 #[derive(Debug, thiserror::Error)]
@@ -100,6 +104,8 @@ pub enum Error {
     Protocol(&'static str),
     #[error("Telegram session timed out")]
     Timeout,
+    #[error("too many local Telegram clients")]
+    Busy,
 }
 
 // Keep peer-provided headers, body, close reason and nested I/O messages out of errors.
@@ -138,6 +144,7 @@ pub struct TgWsProxy {
     config: Config,
     stats: Arc<Stats>,
     secret: Arc<Secret<Zeroizing<[u8; 16]>>>,
+    domains: Option<DomainSource>,
 }
 
 fn local_address(policy: &SafetyPolicy, config: &Config) -> Result<(Ipv4Addr, u16)> {
@@ -203,6 +210,7 @@ impl TgWsProxy {
         config: Config,
         secret: Secret<Zeroizing<[u8; 16]>>,
     ) -> Result<Self> {
+        // Like `network::Client::online`: a caller-supplied policy cannot lift the process lock.
         SafetyPolicy::from_process().ensure_allowed(GuardedAction::StartEngine)?;
         let listener = TcpListener::bind(local_address(policy, &config)?).await?;
         Ok(Self {
@@ -210,7 +218,14 @@ impl TgWsProxy {
             config,
             stats: Arc::default(),
             secret: Arc::new(secret),
+            domains: None,
         })
+    }
+
+    /// Required for [`Config::refresh_domains`]; see [`domain_source`].
+    pub fn with_domain_source(mut self, source: DomainSource) -> Self {
+        self.domains = Some(source);
+        self
     }
 
     pub fn port(&self) -> Result<u16> {
@@ -239,7 +254,12 @@ impl TgWsProxy {
         let journal: Arc<Journal> = Arc::new(journal);
         tokio::pin!(shutdown);
         let router = Arc::new(Router::new(self.config, journal, self.stats, tx)?);
-        let refresh = router.cfg.refresh_domains && router.cfg.cf_domains.is_empty();
+        let refresh = (router.cfg.refresh_domains && router.cfg.cf_domains.is_empty())
+            .then_some(self.domains)
+            .flatten();
+        if router.cfg.refresh_domains && router.cfg.cf_domains.is_empty() && refresh.is_none() {
+            on_error(Error::Domains);
+        }
         let mut refreshes = JoinSet::new();
         let mut timer = tokio::time::interval(Duration::from_secs(3600));
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -247,9 +267,11 @@ impl TgWsProxy {
             tokio::select! {
                 biased;
                 _ = &mut shutdown => break,
-                _ = timer.tick(), if refresh && refreshes.is_empty() => {
-                    let log=router.log.clone();
-                    refreshes.spawn(async move {config::refresh(&*log).await});
+                _ = timer.tick(), if refresh.is_some() && refreshes.is_empty() => {
+                    if let Some(source) = refresh.clone() {
+                        let log = router.log.clone();
+                        refreshes.spawn(async move { config::refresh(source, &*log).await });
+                    }
                 }
                 Some(done) = refreshes.join_next(), if !refreshes.is_empty() => match done {
                     Ok(Ok(names)) => router.update_domains(names).await,
@@ -265,8 +287,18 @@ impl TgWsProxy {
                     let shared=router.clone();
                     fillers.spawn(async move {shared.refill(route).await});
                 }
-                incoming = self.listener.accept(), if tasks.len()<MAX_CLIENTS => {
-                    let (client, peer) = incoming?;
+                incoming = self.listener.accept() => {
+                    // One failed accept (aborted handshake, descriptor limit) must not stop the proxy.
+                    let Ok((client, peer)) = incoming else {
+                        on_error(Error::Socket);
+                        tokio::time::sleep(ACCEPT_RETRY).await;
+                        continue;
+                    };
+                    if tasks.len() >= MAX_CLIENTS {
+                        drop(client);
+                        on_error(Error::Busy);
+                        continue;
+                    }
                     let std::net::IpAddr::V4(ip)=peer.ip() else {continue};
                     if config::check_peer(&router.cfg,ip).is_err(){on_error(Error::Peer);continue}
                     let key=Arc::clone(&self.secret);

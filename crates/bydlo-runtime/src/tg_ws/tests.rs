@@ -481,3 +481,33 @@ fn ee_link_contains_private_interface_and_domain() {
     );
     assert!(link.expose().ends_with("6578616d706c652e6e6574"));
 }
+
+#[tokio::test]
+async fn domain_refresh_goes_through_the_network_journal() -> Result<()> {
+    use crate::network::{Client, Purpose, RequestError, Transport};
+    use std::sync::Mutex;
+    struct Fake(Vec<u8>);
+    impl Transport for Fake {
+        fn get(&mut self, url: &url::Url) -> std::result::Result<Vec<u8>, RequestError> {
+            assert_eq!(url.as_str(), DOMAINS_URL);
+            Ok(self.0.clone())
+        }
+    }
+    let list = b"one.example.net\ntwo.example.net\nthree.example.net\n".to_vec();
+    let client = Arc::new(Mutex::new(Client::new(Fake(list))));
+    let log: Arc<Journal> = Arc::new(|_| {});
+    let names = config::refresh(domain_source(client.clone()), &*log).await?;
+    assert_eq!(names.len(), 3);
+    let purposes: Vec<_> = (client.lock().map_err(|_| Error::Domains)?.journal())
+        .iter()
+        .map(|r| r.purpose)
+        .collect();
+    assert_eq!(purposes, [Purpose::ProxyDomains]);
+
+    let oversized = Arc::new(Mutex::new(Client::new(Fake(vec![b'a'; 64 * 1024 + 1]))));
+    assert!(matches!(
+        config::refresh(domain_source(oversized), &*log).await,
+        Err(Error::Domains)
+    ));
+    Ok(())
+}
