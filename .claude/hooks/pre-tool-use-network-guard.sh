@@ -32,6 +32,9 @@ has '(sing-box|xray)(\.exe)?[[:space:]]+run|xray(\.exe)?[[:space:]]+-c|(wg|awg)-
 
 has '(^|[;&|[:space:]])netsh[[:space:]]|route[[:space:]]+(add|delete|change)|ip[[:space:]]+(route|link|addr)[[:space:]]+(add|del|set|flush|change|replace)|iptables|nft[[:space:]]|pfctl|networksetup[[:space:]]+-set|set-dnsclientserveraddress|new-netroute|remove-netroute|set-netadapter|disable-netadapter|ipconfig[[:space:]]+/(release|renew|flushdns)' && block "system network change"
 
+# Connection e2e tests run only in the GitHub Actions e2e workflow (ADR-0008).
+has '(--test[[:space:]=]+e2e|bydlo_e2e=)' && block "connection e2e tests outside CI"
+
 has 'sc(\.exe)?[[:space:]]+(create|delete)|new-service|remove-service' && block "service install/remove"
 
 has '(drivers/etc/hosts|/etc/hosts)[^|]*>|proxyenable|proxyserver' && block "hosts / system proxy"

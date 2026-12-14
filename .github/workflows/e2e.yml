@@ -1,0 +1,102 @@
+name: e2e
+
+# Connection checks with real engines (ADR-0008, #581). Runs only on disposable GitHub-hosted
+# runners and is never a required check. Level 1: BYDLO's client config in Proxy mode reaches a
+# pinned sing-box server on 127.0.0.1, which forwards to an echo target inside the test.
+# Engines start only because this workflow sets BYDLO_E2E=1 on a runner (GITHUB_ACTIONS=true)
+# without BYDLO_SAFE_DEV; developer machines and agents always keep the safety lock.
+on:
+  pull_request:
+    paths:
+      - "crates/bydlo-core/src/generate.rs"
+      - "crates/bydlo-core/src/import.rs"
+      - "crates/bydlo-runtime/src/engines/**"
+      - "crates/bydlo-runtime/src/components.rs"
+      - "crates/bydlo-runtime/src/safety.rs"
+      - "crates/bydlo-runtime/tests/e2e.rs"
+      - "components/**"
+      - "apps/bydlo-helper/**"
+      - ".github/workflows/e2e.yml"
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  loopback:
+    name: e2e loopback (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Fetch pinned engine archives for this host
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, platform, sys, urllib.request
+          host = {"win32": "windows", "darwin": "macos", "linux": "linux"}[sys.platform]
+          arch = {"amd64": "x86_64", "arm64": "aarch64"}.get(platform.machine().lower(), platform.machine().lower())
+          catalog = json.loads(pathlib.Path("components/components.lock.json").read_text())
+          inputs = pathlib.Path(os.environ["RUNNER_TEMP"]) / "e2e-inputs"
+          inputs.mkdir(parents=True, exist_ok=True)
+          for key in ("sing-box", "xray"):
+              asset = catalog[key]["assets"][f"{host}-{arch}"]
+              with urllib.request.urlopen(asset["url"], timeout=120) as response:
+                  data = response.read(128 * 1024 * 1024)
+              if hashlib.sha256(data).hexdigest() != asset["sha256"]:
+                  raise SystemExit(f"SHA-256 mismatch: {key}")
+              (inputs / asset["url"].split("/")[-1]).write_bytes(data)
+          PY
+      - name: Trust a throwaway test certificate (Linux only)
+        if: runner.os == 'Linux'
+        run: |
+          dir="$RUNNER_TEMP/e2e-tls"
+          mkdir -p "$dir"
+          # A throwaway CA and a separate leaf: some clients (Xray) refuse a CA used as leaf.
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+            -subj "/CN=BYDLO e2e CA" -addext "basicConstraints=critical,CA:TRUE" \
+            -addext "keyUsage=critical,keyCertSign,cRLSign" \
+            -keyout "$dir/ca-key.pem" -out "$dir/ca.pem"
+          openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+            -subj "/CN=e2e.test" -keyout "$dir/key.pem" -out "$dir/leaf.csr"
+          printf '%s\n' "subjectAltName=DNS:e2e.test" "basicConstraints=critical,CA:FALSE" \
+            "keyUsage=critical,digitalSignature" "extendedKeyUsage=serverAuth" > "$dir/leaf.ext"
+          openssl x509 -req -in "$dir/leaf.csr" -CA "$dir/ca.pem" -CAkey "$dir/ca-key.pem" \
+            -CAcreateserial -days 1 -extfile "$dir/leaf.ext" -out "$dir/leaf.pem"
+          cat "$dir/leaf.pem" "$dir/ca.pem" > "$dir/cert.pem"
+          sudo cp "$dir/ca.pem" /usr/local/share/ca-certificates/bydlo-e2e.crt
+          sudo update-ca-certificates
+          {
+            echo "BYDLO_E2E_TLS=1"
+            echo "BYDLO_E2E_CERT=$dir/cert.pem"
+            echo "BYDLO_E2E_KEY=$dir/key.pem"
+          } >> "$GITHUB_ENV"
+      - name: Loopback connections
+        env:
+          BYDLO_E2E: "1"
+        run: |
+          export BYDLO_DATA_DIR="$RUNNER_TEMP/bydlo-data"
+          export BYDLO_E2E_INPUTS="$RUNNER_TEMP/e2e-inputs"
+          cargo test --locked -p bydlo-runtime --test e2e
