@@ -12,3 +12,4 @@ pub mod import;
 pub mod profile;
 pub mod redaction;
 pub mod tunnel_import;
+pub mod zapret;

@@ -11,3 +11,4 @@ pub use bydlo_core::VERSION;
 pub mod network;
 pub mod storage;
 pub mod vault;
+pub mod zapret;
