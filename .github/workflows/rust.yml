@@ -7,6 +7,8 @@ on:
   push:
     branches: ["main"]
   pull_request:
+  schedule:
+    - cron: "41 2 * * *"
   workflow_dispatch:
 
 permissions:
@@ -34,7 +36,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # macOS runners often wait in GitHub's queue, so pull requests check macOS
+        # code with the Linux cross-check below; main, nightly and manual runs
+        # still test on a real Mac.
+        os: ${{ fromJSON(github.event_name == 'pull_request'
+          && '["ubuntu-latest","windows-latest"]'
+          || '["ubuntu-latest","windows-latest","macos-latest"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install the pinned toolchain (rust-toolchain.toml)
@@ -48,6 +55,24 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
+
+  macos-cross:
+    name: Rust (macOS cross-check)
+    runs-on: ubuntu-latest
+    env:
+      # ring is the only C dependency on macOS; clang builds it for the Apple target
+      # without an SDK. Clippy never links, so no Apple linker is needed.
+      CC_aarch64_apple_darwin: clang
+      SDKROOT: /tmp/no-apple-sdk
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned toolchain with the macOS target
+        run: rustup toolchain install && rustup target add aarch64-apple-darwin && mkdir -p "$SDKROOT"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: macos-cross
+      - name: Clippy for aarch64-apple-darwin
+        run: cargo clippy --workspace --all-targets --locked --target aarch64-apple-darwin -- -D warnings
 
   deny:
     name: cargo deny
