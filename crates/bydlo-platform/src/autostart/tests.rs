@@ -1,0 +1,130 @@
+use super::*;
+use std::{cell::RefCell, collections::HashMap};
+
+fn command(program: &str, args: &[&str]) -> LaunchCommand {
+    LaunchCommand {
+        program: program.into(),
+        args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+    }
+}
+
+#[test]
+fn xdg_entry_is_written_replaced_and_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let autostart = XdgAutostart {
+        dir: dir.path().join("autostart"),
+    };
+    assert!(!autostart.is_enabled().unwrap());
+    autostart.disable().unwrap();
+
+    autostart
+        .enable(&command("/opt/bydlo/bydlo", &["--minimized"]))
+        .unwrap();
+    assert!(autostart.is_enabled().unwrap());
+    autostart.enable(&command("/usr/bin/bydlo", &[])).unwrap();
+    let text = fs::read_to_string(dir.path().join("autostart/bydlo.desktop")).unwrap();
+    assert!(text.starts_with("[Desktop Entry]\nType=Application\n"));
+    assert!(text.contains("\nExec=\"/usr/bin/bydlo\"\n"));
+    assert_eq!(
+        fs::read_dir(dir.path().join("autostart")).unwrap().count(),
+        1
+    );
+
+    autostart.disable().unwrap();
+    autostart.disable().unwrap();
+    assert!(!autostart.is_enabled().unwrap());
+}
+
+#[test]
+fn desktop_exec_escapes_quotes_backslashes_and_field_codes() {
+    assert_eq!(
+        desktop_exec(&["/home/a b/bydlo", r#"x"$`\%u"#]),
+        r#""/home/a b/bydlo" "x\\"\\$\\`\\\\%%u""#
+    );
+}
+
+#[test]
+fn launch_agent_plist_runs_at_load_with_escaped_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    let agent = LaunchAgent {
+        dir: dir.path().to_owned(),
+    };
+    agent
+        .enable(&command("/Applications/BYDLO & Co.app/bydlo", &["<x>"]))
+        .unwrap();
+    let text = fs::read_to_string(dir.path().join("org.bydlo.desktop.plist")).unwrap();
+    assert!(text.contains("<string>org.bydlo.desktop</string>"));
+    assert!(text.contains("<string>/Applications/BYDLO &amp; Co.app/bydlo</string>"));
+    assert!(text.contains("<string>&lt;x&gt;</string>"));
+    assert!(text.contains("<key>RunAtLoad</key>\n\t<true/>"));
+    agent.disable().unwrap();
+    assert!(!agent.is_enabled().unwrap());
+}
+
+#[test]
+fn control_characters_and_empty_programs_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let autostart = XdgAutostart {
+        dir: dir.path().to_owned(),
+    };
+    for bad in [command("/bin/bydlo", &["a\nExec=evil"]), command("", &[])] {
+        let error = autostart.enable(&bad).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    }
+    assert!(!autostart.is_enabled().unwrap());
+}
+
+#[test]
+fn windows_arguments_survive_command_line_parsing_rules() {
+    assert_eq!(windows_argument("plain"), r#""plain""#);
+    assert_eq!(windows_argument(r#"a"b"#), r#""a\"b""#);
+    assert_eq!(windows_argument(r"dir\"), r#""dir\\""#);
+    assert_eq!(windows_argument(r#"a\"b"#), r#""a\\\"b""#);
+    assert_eq!(windows_argument(r"a\b"), r#""a\b""#);
+    assert_eq!(windows_argument(""), r#""""#);
+}
+
+#[derive(Default)]
+struct FakeRun(RefCell<HashMap<String, String>>);
+
+impl RunValues for FakeRun {
+    fn get(&self, name: &str) -> io::Result<Option<String>> {
+        Ok(self.0.borrow().get(name).cloned())
+    }
+    fn set(&self, name: &str, value: &str) -> io::Result<()> {
+        self.0
+            .borrow_mut()
+            .insert(name.to_owned(), value.to_owned());
+        Ok(())
+    }
+    fn delete(&self, name: &str) -> io::Result<()> {
+        self.0.borrow_mut().remove(name);
+        Ok(())
+    }
+}
+
+#[test]
+fn run_key_stores_a_quoted_command_line_under_one_value() {
+    let run = RunKey {
+        values: FakeRun::default(),
+    };
+    assert!(!run.is_enabled().unwrap());
+    run.enable(&command(
+        r"C:\Program Files\BYDLO\bydlo.exe",
+        &["--minimized"],
+    ))
+    .unwrap();
+    assert!(run.is_enabled().unwrap());
+    assert_eq!(
+        run.values.get(ENTRY_NAME).unwrap().as_deref(),
+        Some(r#""C:\Program Files\BYDLO\bydlo.exe" "--minimized""#)
+    );
+    assert_eq!(
+        run.enable(&command(r#"C:\a"b.exe"#, &[]))
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::InvalidInput
+    );
+    run.disable().unwrap();
+    assert!(!run.is_enabled().unwrap());
+}
