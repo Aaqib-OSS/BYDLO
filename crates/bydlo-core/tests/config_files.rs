@@ -124,3 +124,29 @@ fn ovpn_never_accepts_arbitrary_options() {
         assert!(openvpn(&format!("{base}{line}")).is_err(), "{line}");
     }
 }
+
+#[test]
+fn clash_websocket_reports_unknown_options_and_skips_malformed_headers() {
+    let list = clash(r#"
+proxies:
+  - {type: trojan, server: a.example.org, port: 443, password: sample, network: ws, ws-opts: {headers: {host: x.example.org, Cookie: private}, unknown: true}}
+  - {type: trojan, server: b.example.org, port: 443, password: sample, network: ws, ws-opts: {headers: {Host: a, host: b}}}
+  - {type: trojan, server: c.example.org, port: 443, password: sample, network: ws, ws-opts: {path: 42}}
+  - {type: trojan, server: d.example.org, port: 443, password: sample, network: ws, ws-opts: {headers: {Host: "x\r\nOther: private"}}}
+"#).unwrap();
+    assert_eq!(list.profiles.len(), 1);
+    assert_eq!(
+        list.profiles[0].options.expose(),
+        &[("host".into(), "x.example.org".into())]
+    );
+    assert_eq!(
+        list.warnings,
+        [
+            Warning::Options(1),
+            Warning::Skipped(2),
+            Warning::Skipped(3),
+            Warning::Skipped(4)
+        ]
+    );
+    assert!(!format!("{:?}", list.warnings).contains("private"));
+}
