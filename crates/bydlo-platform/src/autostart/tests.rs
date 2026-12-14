@@ -125,6 +125,12 @@ fn run_key_stores_a_quoted_command_line_under_one_value() {
             .kind(),
         io::ErrorKind::InvalidInput
     );
+    let original = run.values.get(ENTRY_NAME).unwrap();
+    assert!(
+        run.enable(&command(r"C:\bydlo.exe", &[&"😀".repeat(130)]))
+            .is_err()
+    );
+    assert_eq!(run.values.get(ENTRY_NAME).unwrap(), original);
     run.disable().unwrap();
     assert!(!run.is_enabled().unwrap());
 }
