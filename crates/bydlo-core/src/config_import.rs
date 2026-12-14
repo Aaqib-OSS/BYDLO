@@ -61,6 +61,41 @@ pub fn clash(input: &str) -> Result<Clash, ConfigError> {
     Ok(list)
 }
 
+// Keep paths and headers out of the serializable profile. Unconsumed keys
+// remain visible to the caller as a single options warning.
+fn websocket_options(ws: &mut Value) -> Option<Vec<(String, String)>> {
+    let fields = ws.as_object_mut()?;
+    let mut options = Vec::new();
+    if let Some(path) = fields.remove("path") {
+        let path = path.as_str()?;
+        if !path.starts_with('/') || path.chars().any(char::is_control) {
+            return None;
+        }
+        options.push(("path".into(), path.to_owned()));
+    }
+    if let Some(headers) = fields.get_mut("headers") {
+        let headers = headers.as_object_mut()?;
+        let mut hosts = headers
+            .keys()
+            .filter(|key| key.eq_ignore_ascii_case("host"));
+        if let Some(key) = hosts.next().cloned() {
+            if hosts.next().is_some() {
+                return None;
+            }
+            let value = headers.remove(&key)?;
+            let host = value.as_str()?;
+            if host.is_empty() || host.chars().any(|c| c.is_whitespace() || c.is_control()) {
+                return None;
+            }
+            options.push(("host".into(), host.to_owned()));
+        }
+        if headers.is_empty() {
+            fields.remove("headers");
+        }
+    }
+    Some(options)
+}
+
 fn proxy(p: &Value) -> Option<(ImportedProfile, bool)> {
     let mut fields = p.as_object()?.clone();
     let mut text = |key: &str| {
@@ -125,6 +160,19 @@ fn proxy(p: &Value) -> Option<(ImportedProfile, bool)> {
         None | Some(Value::Bool(false)) => None,
         _ => return None,
     };
+    let mut options = Vec::new();
+    if transport.as_deref() == Some("ws")
+        && matches!(
+            protocol,
+            Protocol::Vless | Protocol::Vmess { .. } | Protocol::Trojan
+        )
+        && let Some(ws) = fields.get_mut("ws-opts")
+    {
+        options = websocket_options(ws)?;
+        if ws.as_object()?.is_empty() {
+            fields.remove("ws-opts");
+        }
+    }
     let profile = Profile {
         name,
         host,
@@ -138,7 +186,7 @@ fn proxy(p: &Value) -> Option<(ImportedProfile, bool)> {
         ImportedProfile {
             profile,
             credentials,
-            options: Secret::new(vec![]),
+            options: Secret::new(options),
         },
         !fields.is_empty(),
     ))

@@ -286,9 +286,13 @@ pub fn parse_link(input: &str) -> Result<ImportedProfile> {
         server_name: None,
     };
     let mut options = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
     for pair in query.split('&').filter(|p| !p.is_empty()) {
         let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
         let key = decode(k)?;
+        if !seen.insert(key.clone()) {
+            return Err(E::Link);
+        }
         let value = decode(v)?;
         match key.as_str() {
             "type" => profile.transport = Some(value),

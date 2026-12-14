@@ -48,15 +48,10 @@ fn configurations() {
             snapshot.push(output.expose().clone());
             if link.starts_with("trojan:") {
                 snapshot.push(
-                    generate(
-                        engine,
-                        &input,
-                        Mode::Tun,
-                        Routing::ExceptRussian(&["ru", "example.org"]),
-                    )
-                    .unwrap()
-                    .expose()
-                    .clone(),
+                    generate(engine, &input, Mode::Tun, Routing::EXCEPT_RUSSIAN)
+                        .unwrap()
+                        .expose()
+                        .clone(),
                 );
                 assert!(matches!(
                     generate(engine, &input, proxy, Routing::ExceptRussian(&[])),
@@ -146,4 +141,126 @@ fn wg_uri() {
     let wg = tunnel_import::wireguard_link(&link).unwrap();
     assert_eq!(wg.peers[0].allowed_ips, ["0.0.0.0/0", "::/0"]);
     assert!(tunnel_import::wireguard_link(&(link + "&dns=8.8.8.8%0AOther=x")).is_err());
+}
+
+#[test]
+fn clash_websocket_matches_share_link_without_exposing_options() {
+    let list = bydlo_core::config_import::clash(
+        r#"
+proxies:
+  - type: trojan
+    server: edge.example.org
+    port: 443
+    password: sample
+    network: ws
+    ws-opts:
+      path: /private-path?token=sample
+      headers: {Host: private.example.org}
+"#,
+    )
+    .unwrap();
+    assert!(list.warnings.is_empty());
+    let imported = &list.profiles[0];
+    let public = serde_json::to_string(&imported.profile).unwrap();
+    for secret in ["private-path", "private.example.org", "sample"] {
+        assert!(!public.contains(secret));
+        assert!(!format!("{:?}", imported.profile).contains(secret));
+    }
+    let link = parse_link("trojan://sample@edge.example.org:443?type=ws&path=%2Fprivate-path%3Ftoken%3Dsample&host=private.example.org").unwrap();
+    for engine in [Engine::SingBox, Engine::Xray] {
+        let config = generate(engine, imported, Mode::Tun, Routing::All).unwrap();
+        assert_eq!(
+            config.expose(),
+            generate(engine, &link, Mode::Tun, Routing::All)
+                .unwrap()
+                .expose()
+        );
+        let doc: serde_json::Value = serde_json::from_str(config.expose()).unwrap();
+        let out = &doc["outbounds"][0];
+        let ws = match engine {
+            Engine::SingBox => {
+                let ws = &out["transport"];
+                assert_eq!(ws["headers"]["Host"], "private.example.org");
+                ws
+            }
+            Engine::Xray => {
+                let ws = &out["streamSettings"]["wsSettings"];
+                assert_eq!(ws["host"], "private.example.org");
+                assert!(ws.get("headers").is_none());
+                ws
+            }
+        };
+        assert_eq!(ws["path"], "/private-path?token=sample");
+    }
+}
+
+#[test]
+fn routing_presets_across_modes_and_engines() {
+    let input = parse_link("trojan://sample@example.org:443").unwrap();
+    for mode in [Mode::Tun, Mode::Proxy(1080.try_into().unwrap())] {
+        for engine in [Engine::SingBox, Engine::Xray] {
+            let render = |routing| generate(engine, &input, mode, routing).unwrap();
+            let all = render(Routing::All);
+            assert!(!all.expose().contains("sniff"));
+            let preset = render(Routing::EXCEPT_RUSSIAN);
+            assert_eq!(
+                preset.expose(),
+                render(Routing::ExceptRussian(&["SU", "ru", "xn--p1ai", "ru"])).expose()
+            );
+            let doc: serde_json::Value = serde_json::from_str(preset.expose()).unwrap();
+            let tun = matches!(mode, Mode::Tun);
+            match engine {
+                Engine::SingBox => {
+                    let route = &doc["route"];
+                    assert_eq!(route["final"], "proxy");
+                    let rules = route["rules"].as_array().unwrap();
+                    assert_eq!(rules[0]["outbound"], "direct");
+                    assert_eq!(rules[1]["action"] == "sniff", tun);
+                    assert_eq!(
+                        rules.last().unwrap()["domain_suffix"],
+                        serde_json::json!(["ru", "su", "xn--p1ai"])
+                    );
+                }
+                Engine::Xray => {
+                    assert_eq!(doc["outbounds"][0]["tag"], "proxy");
+                    assert_eq!(doc["inbounds"][0]["sniffing"]["routeOnly"] == true, tun);
+                    assert_eq!(
+                        doc["routing"]["rules"][1]["domain"],
+                        serde_json::json!(["domain:ru", "domain:su", "domain:xn--p1ai"])
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn malformed_rules_and_ambiguous_links_are_rejected() {
+    let input = parse_link("trojan://sample@example.org:443").unwrap();
+    for bad in [
+        "-a.ru",
+        "a-.ru",
+        "a..ru",
+        "*.ru",
+        "127.0.0.1",
+        &"x".repeat(64),
+        &"abc.".repeat(64),
+    ] {
+        assert!(matches!(
+            generate(
+                Engine::Xray,
+                &input,
+                Mode::Tun,
+                Routing::ExceptRussian(&["ru", bad])
+            ),
+            Err(Error::Rules)
+        ));
+    }
+    for query in [
+        "security=tls&security=none",
+        "type=ws&%74ype=tcp",
+        "host=a&host=b",
+    ] {
+        assert!(parse_link(&format!("trojan://sample@example.org:443?{query}")).is_err());
+    }
 }

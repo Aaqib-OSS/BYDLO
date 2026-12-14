@@ -20,6 +20,11 @@ pub enum Routing<'a> {
     /// Bare domain suffixes supplied by the offline rules bundle.
     ExceptRussian(&'a [&'a str]),
 }
+impl Routing<'static> {
+    /// Offline suffixes for .ru, .su and .рф. No GeoIP lookup or network access.
+    pub const EXCEPT_RUSSIAN: Self = Self::ExceptRussian(&["ru", "su", "xn--p1ai"]);
+}
+
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum Error {
     #[error("unsupported component schema")]
@@ -89,17 +94,40 @@ fn base(engine: Engine, mode: Mode, routing: Routing<'_>) -> Result<Value> {
     if let Routing::ExceptRussian(domains) = routing {
         if domains.is_empty()
             || domains.iter().any(|d| {
-                d.split('.').any(|label| {
-                    label.is_empty()
-                        || !label
-                            .bytes()
-                            .all(|c| c.is_ascii_alphanumeric() || c == b'-')
-                })
+                d.len() > 253
+                    || d.parse::<std::net::IpAddr>().is_ok()
+                    || d.split('.').any(|label| {
+                        !(1..=63).contains(&label.len())
+                            || label.starts_with('-')
+                            || label.ends_with('-')
+                            || !label
+                                .bytes()
+                                .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                    })
             })
         {
             return Err(Error::Rules);
         }
 
+        // TUN supplies destination IPs. Use visible names only for routing, keeping
+        // the original destination and the proxy fallback for unknown names.
+        if matches!(mode, Mode::Tun) {
+            let protocols = ["http", "tls", "quic"];
+            match engine {
+                Engine::SingBox => doc["route"]["rules"]
+                    .as_array_mut()
+                    .ok_or(Error::Schema)?
+                    .push(json!({"action":"sniff","sniffer":protocols})),
+                Engine::Xray => {
+                    doc["inbounds"][0]["sniffing"] =
+                        json!({"enabled":true,"destOverride":protocols,"routeOnly":true})
+                }
+            }
+        }
+        let domains = domains
+            .iter()
+            .map(|d| d.to_ascii_lowercase())
+            .collect::<std::collections::BTreeSet<_>>();
         let (section, rule) = match engine {
             Engine::SingBox => (
                 "route",
@@ -205,8 +233,12 @@ pub fn generate(
         match key.as_str() {
             "encryption" if kind == "vless" && value == "none" => (),
             "flow" if kind == "vless" => auth["flow"] = json!(value),
+            "path" | "host" if ws && value.chars().any(char::is_control) => {
+                return Err(Error::Option);
+            }
             "path" if ws => websocket["path"] = json!(value),
-            "host" if ws => websocket["headers"] = json!({"Host":value}),
+            "host" if ws && sing => websocket["headers"] = json!({"Host":value}),
+            "host" if ws => websocket["host"] = json!(value),
             "serviceName" | "path" | "host" | "type"
                 if kind == "vmess" && (value.is_empty() || value == "none") => {}
             "fp" if !tls.is_null() => fingerprint = Some(value.as_str()),
