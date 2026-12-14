@@ -20,7 +20,7 @@ pub enum Routing<'a> {
     /// Bare domain suffixes supplied by the offline rules bundle.
     ExceptRussian(&'a [&'a str]),
 }
-#[derive(Debug, Error, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Error, PartialEq, Eq)]
 pub enum Error {
     #[error("unsupported component schema")]
     Schema,

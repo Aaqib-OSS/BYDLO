@@ -13,7 +13,16 @@ BYDLO распространяется по лицензии GPL-3.0-or-later.
 [Xray-core](https://github.com/XTLS/Xray-core), [amneziawg-go](https://github.com/amnezia-vpn/amneziawg-go),
 [OpenVPN](https://github.com/OpenVPN/openvpn), [Zapret](https://github.com/bol-van/zapret) со стратегиями
 [Flowseal](https://github.com/Flowseal/zapret-discord-youtube).
-Их версии, хеши, лицензии и исходники будут перечислены здесь, когда появятся компоненты (#556) и упаковка (#576).
+Для двух необязательных движков версии, ссылки на архивы и SHA-256 зафиксированы
+в [components.lock.json](components/components.lock.json).
+
+| Движок и исходный код | Лицензия |
+|---|---|
+| [sing-box 1.14.9](https://github.com/SagerNet/sing-box/tree/v1.14.9) | [GPL-3.0-or-later](https://github.com/SagerNet/sing-box/blob/v1.14.9/LICENSE) |
+| [Xray-core 26.11.9](https://github.com/XTLS/Xray-core/tree/v26.11.9) | [MPL-2.0](https://github.com/XTLS/Xray-core/blob/v26.11.9/LICENSE) |
+
+Офлайн-комплект содержит исходники движков в `sources/` и тексты лицензий в `licenses/`.
+В комплекте Xray для Windows также есть [Wintun](https://www.wintun.net/) и его лицензия.
 
 ### TgWsProxy
 

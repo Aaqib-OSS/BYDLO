@@ -1,0 +1,60 @@
+name: Offline bundle
+
+# Manual packaging only. No engine execution or release publication.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+env:
+  BYDLO_SAFE_DEV: "1"
+  BYDLO_MOCK: "1"
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch pinned archives and sources for this host
+        run: |
+          source scripts/env.sh
+          python3 - <<'PY'
+          import hashlib, json, pathlib, platform, sys, urllib.request
+          os = {"win32":"windows", "darwin":"macos", "linux":"linux"}[sys.platform]
+          arch = {"amd64":"x86_64", "arm64":"aarch64"}.get(platform.machine().lower(), platform.machine().lower())
+          catalog = json.loads(pathlib.Path("components/components.lock.json").read_text())
+          inputs = pathlib.Path(".tmp/inputs")
+          inputs.mkdir(parents=True, exist_ok=True)
+          def fetch(url, digest, name):
+              with urllib.request.urlopen(url, timeout=120) as response:
+                  data = response.read(128 * 1024 * 1024)
+              if hashlib.sha256(data).hexdigest() != digest:
+                  raise ValueError(f"SHA-256 mismatch: {name}")
+              (inputs / name).write_bytes(data)
+          for key, source in [("sing-box","sing-box-source.tar.gz"), ("xray","Xray-core-source.tar.gz")]:
+              release = catalog[key]
+              asset = release["assets"][f"{os}-{arch}"]
+              fetch(asset["url"], asset["sha256"], asset["url"].split("/")[-1])
+              fetch(release["source"], release["source_sha256"], source)
+          PY
+      - name: Assemble offline bundle
+        run: |
+          source scripts/env.sh
+          cargo build --locked --release -p bydlo
+          app=target/release/bydlo
+          if [[ "$RUNNER_OS" == Windows ]]; then app="$app.exe"; fi
+          cargo run --locked --release -p bydlo-runtime --example offline -- "$app" .tmp/inputs artifacts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bydlo-offline-${{ runner.os }}-${{ runner.arch }}
+          path: artifacts/bydlo-*-offline.tar.gz
+          if-no-files-found: error

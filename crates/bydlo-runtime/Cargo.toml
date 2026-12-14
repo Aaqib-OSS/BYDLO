@@ -28,8 +28,12 @@ hmac = "0.12"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "http2"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 sha2 = "0.10"
-tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "time", "sync"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "time", "sync", "process"] }
 tokio-tungstenite = { version = "0.28", features = ["rustls-tls-native-roots"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+tar = { version = "0.4.46", default-features = false }
+flate2 = "1.1.11"
+process-wrap = { version = "11.1.0", features = ["tokio1"] }
 
 [dev-dependencies]
 open = "5"
