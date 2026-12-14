@@ -18,11 +18,15 @@ pub enum Purpose {
     UpdateCheck,
     ConnectionCheck,
     Latency,
+    /// TgWsProxy CF domain list, only while `tg_ws::Config::refresh_domains` is on.
+    ProxyDomains,
 }
 #[derive(Clone, Copy, Debug)]
 pub enum Trigger {
     User(Purpose),
     ScheduledSubscription,
+    /// Hourly refresh enabled by the explicit `tg_ws::Config::refresh_domains` setting.
+    ScheduledProxyDomains,
 }
 #[derive(Debug, PartialEq, Eq)]
 pub struct Request {
@@ -80,6 +84,7 @@ impl<T: Transport> Client<T> {
                 Purpose::Subscription
             }
             Trigger::ScheduledSubscription => return Err(RequestError::Disabled),
+            Trigger::ScheduledProxyDomains => Purpose::ProxyDomains,
         };
         let mut url = Url::parse(address).map_err(|_| RequestError::InvalidUrl)?;
         if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {

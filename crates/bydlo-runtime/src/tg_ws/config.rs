@@ -1,6 +1,15 @@
 //! User-selected transport and listener options. No background refresh by default.
-use super::{DEADLINE, Error, Result};
-use std::{collections::BTreeMap, net::Ipv4Addr};
+use super::{Error, Result};
+use crate::{
+    network::{Client, RequestError, Transport, Trigger},
+    storage::Settings,
+};
+use bydlo_core::profile::Secret;
+use std::{
+    collections::BTreeMap,
+    net::Ipv4Addr,
+    sync::{Arc, Mutex},
+};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 
 #[derive(Clone, Debug)]
@@ -173,24 +182,37 @@ pub(super) fn parse_list(text: &str) -> Result<Vec<String>> {
     Ok(list)
 }
 
-pub(super) async fn refresh(log: &super::Journal) -> Result<Vec<String>> {
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(DEADLINE)
-        .build()
-        .map_err(|_| Error::Domains)?;
+/// Flowseal's published CF domain list (ADR-0009).
+pub const DOMAINS_URL: &str =
+    "https://raw.githubusercontent.com/Flowseal/tg-ws-proxy/main/.github/cfproxy-domains.txt";
+const DOMAINS_LIMIT: usize = 64 * 1024;
+
+/// Fetches the domain list. Built by [`domain_source`] so the request goes through the
+/// application's network client and its request journal (ADR-0005).
+pub type DomainSource =
+    Arc<dyn Fn() -> std::result::Result<Secret<Vec<u8>>, RequestError> + Send + Sync>;
+
+/// Wrap the shared network client. The opt-in is [`Config::refresh_domains`]; `Settings`
+/// only gates scheduled subscriptions and does not affect this trigger.
+pub fn domain_source<T: Transport + Send + 'static>(client: Arc<Mutex<Client<T>>>) -> DomainSource {
+    Arc::new(move || {
+        client.lock().map_err(|_| RequestError::Failed)?.request(
+            Trigger::ScheduledProxyDomains,
+            &Settings::default(),
+            DOMAINS_URL,
+        )
+    })
+}
+
+pub(super) async fn refresh(source: DomainSource, log: &super::Journal) -> Result<Vec<String>> {
     log("raw.githubusercontent.com");
-    let mut response=client.get("https://raw.githubusercontent.com/Flowseal/tg-ws-proxy/main/.github/cfproxy-domains.txt").send().await.map_err(|_|Error::Domains)?;
-    if !response.status().is_success() {
+    let bytes = tokio::task::spawn_blocking(move || source())
+        .await
+        .map_err(|_| Error::Domains)?
+        .map_err(|_| Error::Domains)?;
+    let bytes = bytes.expose();
+    if bytes.len() > DOMAINS_LIMIT {
         return Err(Error::Domains);
     }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| Error::Domains)? {
-        if bytes.len() + chunk.len() > 65536 {
-            return Err(Error::Domains);
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    parse_list(std::str::from_utf8(&bytes).map_err(|_| Error::Domains)?)
+    parse_list(std::str::from_utf8(bytes).map_err(|_| Error::Domains)?)
 }
