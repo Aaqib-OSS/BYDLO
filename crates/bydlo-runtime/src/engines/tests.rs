@@ -294,3 +294,176 @@ async fn cancelled_owner_cannot_confirm_delayed_proxy_activation() {
     }
     assert_eq!((network.applied, network.restored), (0, 0));
 }
+#[tokio::test]
+async fn retry_budget_reaps_each_crash_and_stops_at_limit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = profile();
+    for retries in [0, 3] {
+        let s = Supervisor::new(
+            SafetyPolicy::default(),
+            Fake {
+                crash: true,
+                ..Default::default()
+            },
+        );
+        let mut events = s.logs();
+        let (_tx, rx) = oneshot::channel();
+        let result = timeout(
+            Duration::from_secs(2),
+            run_connection(s, &local(&p, &tmp), retries, Duration::ZERO, rx),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, Err(Error::Exited));
+        for _ in 0..=retries {
+            assert_eq!(events.try_recv().unwrap(), Event::Started);
+            assert_eq!(events.try_recv().unwrap(), Event::Error);
+        }
+        assert!(events.try_recv().is_err());
+    }
+}
+
+#[tokio::test]
+async fn owner_loss_during_retry_delay_cancels_the_next_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = profile();
+    let c = local(&p, &tmp);
+    let s = Supervisor::new(
+        SafetyPolicy::default(),
+        Fake {
+            crash: true,
+            ..Default::default()
+        },
+    );
+    let mut events = s.logs();
+    let (tx, rx) = oneshot::channel();
+    let mut task = Box::pin(run_connection(s, &c, 3, Duration::from_secs(60), rx));
+    tokio::select! {
+        result = &mut task => panic!("early exit {result:?}"),
+        _ = async {
+            assert_eq!(events.recv().await.unwrap(),Event::Started);
+            assert_eq!(events.recv().await.unwrap(),Event::Error);
+        } => (),
+    }
+    assert!(futures_util::poll!(&mut task).is_pending());
+    drop(tx);
+    timeout(Duration::from_secs(1), task)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(events.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn partial_proxy_activation_is_reverted_before_returning() {
+    struct Partial(bool);
+    impl guardian::Network for Partial {
+        fn enable(&mut self, _: NonZeroU16) -> Result<(), Error> {
+            self.0 = true;
+            Err(Error::Proxy)
+        }
+        fn rollback(&mut self) -> Result<(), Error> {
+            self.0 = false;
+            Ok(())
+        }
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let p = profile();
+    let mut runner = Fake::default();
+    let mut network = Partial(false);
+    let (_owner, exit) = oneshot::channel();
+    let (confirm, rx) = oneshot::channel();
+    confirm.send(()).unwrap();
+    let result = guardian::supervise(
+        &mut runner,
+        local(&p, &tmp).prepare().unwrap(),
+        exit,
+        Vec::new(),
+        Some((&mut network, rx)),
+    )
+    .await;
+    assert_eq!(result, Err(Error::Proxy));
+    assert!(!network.0);
+    assert_eq!(runner.stops.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn each_reconnect_waits_for_guardian_cleanup_and_aborts_on_rollback_error() {
+    #[derive(Clone, Default)]
+    struct ProxyState {
+        enabled: Arc<AtomicUsize>,
+        restores: Arc<AtomicUsize>,
+        stops: Arc<AtomicUsize>,
+        fail: bool,
+    }
+    impl guardian::Network for ProxyState {
+        fn enable(&mut self, _: NonZeroU16) -> Result<(), Error> {
+            assert_eq!(self.enabled.swap(1, Ordering::SeqCst), 0);
+            Ok(())
+        }
+        fn rollback(&mut self) -> Result<(), Error> {
+            self.restores.fetch_add(1, Ordering::SeqCst);
+            if self.fail {
+                return Err(Error::Proxy);
+            }
+            assert_eq!(self.enabled.swap(0, Ordering::SeqCst), 1);
+            Ok(())
+        }
+    }
+    struct Host(Option<Plan>, ProxyState);
+    impl Process for Host {
+        async fn wait(&mut self) -> Result<(), Error> {
+            let mut runner = Fake {
+                crash: true,
+                stops: self.1.stops.clone(),
+                ..Fake::default()
+            };
+            let (_owner, exit) = oneshot::channel();
+            let (confirm, rx) = oneshot::channel();
+            confirm.send(()).unwrap();
+            guardian::supervise(
+                &mut runner,
+                self.0.take().unwrap(),
+                exit,
+                Vec::new(),
+                Some((&mut self.1, rx)),
+            )
+            .await
+        }
+        async fn stop_tree(&mut self) -> Result<(), Error> {
+            panic!("shutdown was not requested")
+        }
+    }
+    impl Runner for ProxyState {
+        type Child = Host;
+        async fn launch(&mut self, plan: Plan, _: broadcast::Sender<Event>) -> Result<Host, Error> {
+            assert_eq!(self.enabled.load(Ordering::SeqCst), 0);
+            assert_eq!(
+                self.stops.load(Ordering::SeqCst),
+                self.restores.load(Ordering::SeqCst)
+            );
+            Ok(Host(Some(plan), self.clone()))
+        }
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let p = profile();
+    for fail in [false, true] {
+        let proxy = ProxyState {
+            fail,
+            ..Default::default()
+        };
+        let engine = Supervisor::new(SafetyPolicy::default(), proxy.clone());
+        let (_tx, rx) = oneshot::channel();
+        let result = timeout(
+            Duration::from_secs(2),
+            run_connection(engine, &local(&p, &tmp), 3, Duration::ZERO, rx),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, Err(if fail { Error::Proxy } else { Error::Exited }));
+        let expected = if fail { 1 } else { 4 };
+        assert_eq!(proxy.restores.load(Ordering::SeqCst), expected);
+        assert_eq!(proxy.stops.load(Ordering::SeqCst), expected);
+        assert_eq!(proxy.enabled.load(Ordering::SeqCst), usize::from(fail));
+    }
+}
