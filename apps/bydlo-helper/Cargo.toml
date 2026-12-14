@@ -9,7 +9,17 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+anyhow = "1"
+bydlo-ipc.workspace = true
 bydlo-runtime.workspace = true
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-service = "0.8"
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Pipes", "Win32_System_Threading"] }
+
+[dev-dependencies]
+tempfile = "3"
 
 [lints]
 workspace = true

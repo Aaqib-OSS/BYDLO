@@ -1,6 +1,7 @@
 //! OS services used by the runtime. User proxy access is guarded by the runtime.
 use std::path::PathBuf;
 
+pub mod autostart;
 pub mod legacy04;
 
 pub fn data_directory() -> Option<PathBuf> {

@@ -1,0 +1,201 @@
+//! Local transport: a Unix socket owned by the owner (mode 0600) or a named pipe whose DACL
+//! admits only SYSTEM and the owner. The OS-reported caller is checked again on every accept.
+use crate::{
+    dispatch::{Connection, Next, Services},
+    owner::Owner,
+};
+use bydlo_ipc::{FrameError, Refusal, Request, Response, body_len, decode, encode};
+use bydlo_runtime::safety::SafetyPolicy;
+use std::{io, sync::Arc, time::Duration};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    sync::Mutex,
+    time::timeout,
+};
+
+/// A client that sends nothing for this long is disconnected.
+const IDLE: Duration = Duration::from_secs(300);
+
+/// Serve one authorized connection until it closes or breaks the protocol.
+pub(crate) async fn run<T, S>(
+    mut stream: T,
+    policy: SafetyPolicy,
+    services: Arc<Mutex<S>>,
+) -> Result<(), FrameError>
+where
+    T: AsyncRead + AsyncWrite + Unpin,
+    S: Services,
+{
+    let mut connection = Connection::default();
+    loop {
+        let mut header = [0; 4];
+        match timeout(IDLE, stream.read_exact(&mut header)).await {
+            Err(_) => return Ok(()),
+            Ok(Err(error)) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
+            Ok(result) => result?,
+        };
+        let mut body = vec![0; body_len(header)?];
+        timeout(IDLE, stream.read_exact(&mut body))
+            .await
+            .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
+        let (response, next) = match decode::<Request>(&body) {
+            Ok(request) => {
+                let mut services = services.lock().await;
+                connection.handle(&policy, &mut *services, &request)
+            }
+            Err(_) => (
+                Response::Refused {
+                    reason: Refusal::Failed,
+                },
+                Next::Close,
+            ),
+        };
+        stream.write_all(&encode(&response)?).await?;
+        stream.flush().await?;
+        if next == Next::Close {
+            return Ok(());
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) const SOCKET: &str = "/var/run/bydlo-helper.sock";
+#[cfg(all(unix, not(target_os = "macos")))]
+pub(crate) const SOCKET: &str = "/run/bydlo-helper.sock";
+
+#[cfg(unix)]
+pub(crate) async fn serve<S: Services + Send + 'static>(
+    owner: Owner,
+    policy: SafetyPolicy,
+    services: S,
+) -> io::Result<()> {
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+    use tokio::net::UnixListener;
+
+    let uid: u32 = owner
+        .as_str()
+        .parse()
+        .map_err(|_| io::ErrorKind::InvalidInput)?;
+    match std::fs::symlink_metadata(SOCKET) {
+        Ok(meta) if meta.file_type().is_socket() => std::fs::remove_file(SOCKET)?,
+        Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let listener = UnixListener::bind(SOCKET)?;
+    std::fs::set_permissions(SOCKET, std::fs::Permissions::from_mode(0o600))?;
+    std::os::unix::fs::chown(SOCKET, Some(uid), None)?;
+    let services = Arc::new(Mutex::new(services));
+    loop {
+        let Ok((stream, _)) = listener.accept().await else {
+            continue;
+        };
+        let admitted = stream
+            .peer_cred()
+            .is_ok_and(|cred| owner.admits(&cred.uid().to_string()));
+        if !admitted {
+            continue;
+        }
+        let services = Arc::clone(&services);
+        tokio::spawn(async move {
+            let _ = run(stream, policy, services).await;
+        });
+    }
+}
+
+#[cfg(windows)]
+pub(crate) const PIPE: &str = r"\\.\pipe\bydlo-helper";
+
+#[cfg(windows)]
+pub(crate) async fn serve<S: Services + Send + 'static>(
+    owner: Owner,
+    policy: SafetyPolicy,
+    services: S,
+) -> io::Result<()> {
+    let sddl = format!("D:P(A;;GA;;;SY)(A;;GRGW;;;{})", owner.as_str());
+    let services = Arc::new(Mutex::new(services));
+    let mut first = true;
+    loop {
+        let server = windows::create_pipe(PIPE, &sddl, first)?;
+        first = false;
+        if server.connect().await.is_err() {
+            continue;
+        }
+        if !windows::client_sid(&server).is_ok_and(|sid| owner.admits(&sid)) {
+            continue;
+        }
+        let services = Arc::clone(&services);
+        tokio::spawn(async move {
+            let _ = run(server, policy, services).await;
+        });
+    }
+}
+
+#[cfg(windows)]
+mod windows;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dispatch::Unavailable;
+    use bydlo_ipc::{PROTOCOL_VERSION, read_frame};
+    use std::ffi::OsString;
+
+    fn policy() -> SafetyPolicy {
+        SafetyPolicy::from_sources(|_| None, std::iter::empty::<OsString>())
+    }
+
+    async fn exchange(input: Vec<u8>) -> Vec<Response> {
+        let (mut client, server) = tokio::io::duplex(64 * 1024);
+        let task = tokio::spawn(run(server, policy(), Arc::new(Mutex::new(Unavailable))));
+        client.write_all(&input).await.unwrap();
+        client.shutdown().await.unwrap();
+        let mut output = Vec::new();
+        client.read_to_end(&mut output).await.unwrap();
+        let _ = task.await.unwrap();
+        let mut slice = output.as_slice();
+        let mut responses = Vec::new();
+        while !slice.is_empty() {
+            responses.push(read_frame(&mut slice).unwrap());
+        }
+        responses
+    }
+
+    #[tokio::test]
+    async fn frames_flow_in_order_until_the_client_closes() {
+        let mut input = encode(&Request::Hello {
+            protocol: PROTOCOL_VERSION,
+        })
+        .unwrap();
+        input.extend(encode(&Request::Status {}).unwrap());
+        let responses = exchange(input).await;
+        assert!(matches!(responses[0], Response::Hello { .. }));
+        assert!(matches!(responses[1], Response::Status { .. }));
+        assert_eq!(responses.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn malformed_requests_close_the_connection() {
+        let mut input = encode(&Request::Hello {
+            protocol: PROTOCOL_VERSION,
+        })
+        .unwrap();
+        input.extend(3u32.to_le_bytes());
+        input.extend(b"sh!");
+        input.extend(encode(&Request::Status {}).unwrap());
+        let responses = exchange(input).await;
+        assert_eq!(responses.len(), 2);
+        assert_eq!(
+            responses[1],
+            Response::Refused {
+                reason: Refusal::Failed
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn oversized_frames_end_the_connection_without_a_reply() {
+        let input = u32::MAX.to_le_bytes().to_vec();
+        assert!(exchange(input).await.is_empty());
+    }
+}

@@ -1,21 +1,129 @@
-//! BYDLO privileged helper (ADR-0004). It performs nothing yet: the IPC protocol and operations
-//! arrive with issues #558 and #559. The safety policy is checked first so that the helper can
-//! never act in a development or Mock session.
+//! BYDLO privileged helper (ADR-0004).
+//!
+//! ```text
+//! bydlo-helper serve --owner <UID|SID>     run as the system service
+//! bydlo-helper install --owner <UID|SID>   register the service (elevated)
+//! bydlo-helper uninstall                   remove the service (elevated)
+//! ```
+//!
+//! The safety policy is checked before anything else, so the helper never acts in a
+//! development or Mock session. System operations arrive with #559; until then every
+//! change request is refused.
 
+mod dispatch;
+mod install;
+mod owner;
+mod server;
+#[cfg(windows)]
+mod service;
+
+use anyhow::{Context, Result, bail};
+use bydlo_runtime::safety::{GuardedAction, SafetyPolicy};
+use owner::Owner;
 use std::process::ExitCode;
 
-use bydlo_runtime::safety::{GuardedAction, SafetyPolicy};
+enum Command {
+    Serve(Owner),
+    Install(Owner),
+    Uninstall,
+}
+
+fn parse(args: &[String]) -> Result<Command> {
+    let owner = |rest: &[String]| -> Result<Owner> {
+        match rest {
+            [flag, value] if flag == "--owner" => {
+                Owner::parse(value).map_err(|e| anyhow::anyhow!("{e}"))
+            }
+            _ => bail!("expected --owner <UID|SID>"),
+        }
+    };
+    let args: Vec<String> = args
+        .iter()
+        .filter(|arg| *arg != bydlo_runtime::safety::MOCK_FLAG)
+        .cloned()
+        .collect();
+    match args.split_first() {
+        Some((command, rest)) if command == "serve" => Ok(Command::Serve(owner(rest)?)),
+        Some((command, rest)) if command == "install" => Ok(Command::Install(owner(rest)?)),
+        Some((command, [])) if command == "uninstall" => Ok(Command::Uninstall),
+        _ => bail!("usage: bydlo-helper serve|install --owner <UID|SID> | uninstall"),
+    }
+}
+
+fn execute(command: Command, policy: SafetyPolicy) -> Result<()> {
+    match command {
+        Command::Serve(owner) => serve(owner, policy),
+        Command::Install(owner) => {
+            let exe = std::env::current_exe().context("cannot locate the helper binary")?;
+            install::install(&exe, &owner).context("cannot install the helper service")
+        }
+        Command::Uninstall => install::uninstall().context("cannot remove the helper service"),
+    }
+}
+
+#[cfg(unix)]
+fn serve(owner: Owner, policy: SafetyPolicy) -> Result<()> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(server::serve(owner, policy, dispatch::Unavailable))
+        .context("helper server stopped")
+}
+
+#[cfg(windows)]
+fn serve(owner: Owner, policy: SafetyPolicy) -> Result<()> {
+    service::run(owner, policy)
+}
 
 fn main() -> ExitCode {
-    if let Err(err) =
-        SafetyPolicy::from_process().ensure_allowed(GuardedAction::PrivilegedOperation)
-    {
+    let policy = SafetyPolicy::from_process();
+    if let Err(err) = policy.ensure_allowed(GuardedAction::PrivilegedOperation) {
         eprintln!("bydlo-helper: {err}");
         return ExitCode::from(2);
     }
-    eprintln!(
-        "bydlo-helper {}: not implemented yet",
-        bydlo_runtime::VERSION
-    );
-    ExitCode::FAILURE
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match parse(&args).and_then(|command| execute(command, policy)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("bydlo-helper: {err:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(text: &str) -> Vec<String> {
+        text.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[cfg(unix)]
+    const OWNER: &str = "1000";
+    #[cfg(windows)]
+    const OWNER: &str = "S-1-5-21-1-2-3-1001";
+
+    #[test]
+    fn only_known_commands_are_accepted() {
+        assert!(matches!(
+            parse(&args(&format!("serve --owner {OWNER}"))),
+            Ok(Command::Serve(_))
+        ));
+        assert!(matches!(
+            parse(&args(&format!("install --owner {OWNER}"))),
+            Ok(Command::Install(_))
+        ));
+        assert!(matches!(parse(&args("uninstall")), Ok(Command::Uninstall)));
+        for bad in [
+            "",
+            "serve",
+            "serve --owner",
+            "serve --owner 0",
+            "run /bin/sh",
+            "uninstall now",
+        ] {
+            assert!(parse(&args(bad)).is_err(), "{bad:?}");
+        }
+    }
 }

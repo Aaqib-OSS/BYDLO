@@ -31,4 +31,4 @@ rustix = { version = "1", features = ["fs", "process"] }
 tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Networking_WinInet", "Win32_Foundation", "Win32_Security_Cryptography"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Networking_WinInet", "Win32_Foundation", "Win32_System_Registry", "Win32_Security_Cryptography"] }
