@@ -1,0 +1,118 @@
+//! Privileged journal. The platform supplies typed targets, never paths or commands.
+use crate::dispatch::Services;
+use bydlo_ipc::{Activity, Config, Refusal, TunEngine};
+use bydlo_runtime::{
+    recovery::{Backend, Lease},
+    safety::{GuardedAction, SafetyPolicy},
+    zapret::Settings,
+};
+use std::path::Path;
+
+/// Planning is read-only. All mutations including TUN creation must pass
+/// through Backend::replace so the before-image is durable before each write.
+pub trait Platform: Backend {
+    fn alive(&self) -> bool {
+        true
+    }
+    fn plan(
+        engine: TunEngine,
+        version: &str,
+        config: &Config,
+    ) -> Result<Vec<Self::Snapshot>, Refusal>;
+}
+
+#[allow(missing_debug_implementations)]
+pub struct Network<B: Platform> {
+    lease: Lease<B>,
+    activity: Activity,
+    policy: SafetyPolicy,
+}
+impl<B: Platform> Network<B> {
+    /// Only call with a service-owned directory, never the desktop data dir.
+    pub fn open(dir: &Path, backend: B, policy: SafetyPolicy) -> Result<Self, Refusal> {
+        policy
+            .ensure_allowed(GuardedAction::PrivilegedOperation)
+            .map_err(|_| Refusal::Safety)?;
+        let lease = Lease::open(dir, backend).map_err(|error| match error {
+            bydlo_runtime::recovery::Error::Active => Refusal::Busy,
+            _ => Refusal::Failed,
+        })?;
+        let mut network = Self {
+            lease,
+            activity: Activity::Recovering,
+            policy,
+        };
+        // A transient failure must leave RestoreNetwork available over IPC.
+        let _ = network.recover();
+        Ok(network)
+    }
+    fn recover(&mut self) -> Result<(), Refusal> {
+        self.policy
+            .ensure_allowed(GuardedAction::PrivilegedOperation)
+            .map_err(|_| Refusal::Safety)?;
+        self.activity = Activity::Recovering;
+        let report = self.lease.restore().map_err(|_| Refusal::Failed)?;
+        if !report.retry.is_empty() {
+            return Err(Refusal::Failed);
+        }
+        self.activity = Activity::Idle;
+        Ok(())
+    }
+}
+impl<B: Platform> Services for Network<B> {
+    fn alive(&self) -> bool {
+        self.activity == Activity::Tun && self.lease.backend().alive()
+    }
+    fn activity(&self) -> Activity {
+        self.activity
+    }
+    fn start_tun(
+        &mut self,
+        engine: TunEngine,
+        version: &str,
+        config: &Config,
+    ) -> Result<(), Refusal> {
+        self.policy
+            .ensure_allowed(GuardedAction::PrivilegedOperation)
+            .map_err(|_| Refusal::Safety)?;
+        if self.activity != Activity::Idle {
+            return Err(Refusal::Busy);
+        }
+        let targets = B::plan(engine, version, config)?;
+        if targets.is_empty() {
+            return Err(Refusal::InvalidConfig);
+        }
+        self.activity = Activity::Recovering;
+        if self.lease.apply(targets).is_err() {
+            let _ = self.recover();
+            return Err(Refusal::Failed);
+        }
+        self.activity = Activity::Tun;
+        Ok(())
+    }
+    fn stop_tun(&mut self) -> Result<(), Refusal> {
+        if self.activity != Activity::Tun {
+            return Err(Refusal::NotRunning);
+        }
+        self.recover()
+    }
+    fn restore_network(&mut self) -> Result<(), Refusal> {
+        if self.activity == Activity::Tun {
+            return Err(Refusal::Busy);
+        }
+        self.recover()
+    }
+    fn start_zapret(&mut self, _: &Settings) -> Result<(), Refusal> {
+        Err(Refusal::Unsupported)
+    }
+    fn stop_zapret(&mut self) -> Result<(), Refusal> {
+        Err(Refusal::NotRunning)
+    }
+}
+impl<B: Platform> Drop for Network<B> {
+    fn drop(&mut self) {
+        if self.activity == Activity::Tun {
+            let _ = self.recover();
+        }
+    }
+}

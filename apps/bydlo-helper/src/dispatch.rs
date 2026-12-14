@@ -7,7 +7,10 @@ use bydlo_runtime::{
 };
 
 /// Privileged operations. Every method runs only after the safety policy allowed it.
-pub(crate) trait Services {
+pub trait Services {
+    fn alive(&self) -> bool {
+        true
+    }
     fn activity(&self) -> Activity;
     fn start_tun(
         &mut self,
@@ -21,9 +24,9 @@ pub(crate) trait Services {
     fn restore_network(&mut self) -> Result<(), Refusal>;
 }
 
-/// No system operation is registered until #559: every change is refused.
+/// Refuse operations on platforms without a trusted component adapter.
 #[derive(Debug, Default)]
-pub(crate) struct Unavailable;
+pub struct Unavailable;
 
 impl Services for Unavailable {
     fn activity(&self) -> Activity {
@@ -48,18 +51,25 @@ impl Services for Unavailable {
 
 /// What the server does after sending the response.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Next {
+pub enum Next {
     Continue,
     Close,
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Connection {
+pub struct Connection {
     greeted: bool,
+    owns_tun: bool,
 }
 
 impl Connection {
-    pub(crate) fn handle(
+    pub fn disconnect(&mut self, services: &mut impl Services) {
+        if std::mem::take(&mut self.owns_tun) {
+            let _ = services.stop_tun();
+        }
+    }
+
+    pub fn handle(
         &mut self,
         policy: &SafetyPolicy,
         services: &mut impl Services,
@@ -95,6 +105,9 @@ impl Connection {
                 );
             }
             Request::Status {} => {
+                if self.owns_tun && !services.alive() {
+                    self.disconnect(services);
+                }
                 return (
                     Response::Status {
                         activity: services.activity(),
@@ -115,8 +128,14 @@ impl Connection {
                 engine,
                 version,
                 config,
-            } => services.start_tun(*engine, version, config),
-            Request::StopTun {} => services.stop_tun(),
+            } => services
+                .start_tun(*engine, version, config)
+                .map(|()| self.owns_tun = true),
+            Request::StopTun {} if self.owns_tun => {
+                self.owns_tun = false;
+                services.stop_tun()
+            }
+            Request::StopTun {} => Err(Refusal::NotRunning),
             Request::StartZapret { settings } => services.start_zapret(settings),
             Request::StopZapret {} => services.stop_zapret(),
             Request::RestoreNetwork {} => services.restore_network(),

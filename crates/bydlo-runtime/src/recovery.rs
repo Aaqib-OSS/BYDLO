@@ -108,6 +108,10 @@ impl<B: Backend> Lease<B> {
             backend,
         })
     }
+    /// Read-only liveness checks must not bypass the journal for mutations.
+    pub fn backend(&self) -> &B {
+        &self.backend
+    }
     fn save(&self) -> Result<(), Error> {
         let bytes = serde_json::to_vec(&self.journal).map_err(|_| Error::Invalid)?;
         atomic(&self.path, &bytes).map_err(|_| Error::Storage)
@@ -168,8 +172,12 @@ impl<B: Backend> Lease<B> {
                     continue;
                 }
             }
-            self.journal.changes.remove(index);
-            self.save()?;
+            let change = self.journal.changes.remove(index);
+            if let Err(error) = self.save() {
+                // Keep the on-disk entry pending in memory until a durable retry.
+                self.journal.changes.insert(index, change);
+                return Err(error);
+            }
         }
         Ok(report)
     }
@@ -257,7 +265,25 @@ impl ProxyLease {
 
 /// Settings → Restore network. Never stop an active engine or reset the OS.
 pub fn restore_network(policy: SafetyPolicy) -> Result<Report, Error> {
-    ProxyLease::open(policy)?.restore()
+    let report = ProxyLease::open(policy)?.restore()?;
+    #[cfg(windows)]
+    {
+        use crate::engines::{Error as EngineError, windows_helper};
+        let mut report = report;
+        match std::thread::Builder::new()
+            .spawn(windows_helper::restore)
+            .ok()
+            .and_then(|task| task.join().ok())
+        {
+            Some(Ok(true)) => report.restored.push(Resource::Tun),
+            Some(Ok(false)) => (),
+            Some(Err(EngineError::Busy)) => return Err(Error::Active),
+            _ => report.retry.push(Resource::Tun),
+        }
+        Ok(report)
+    }
+    #[cfg(not(windows))]
+    Ok(report)
 }
 
 #[cfg(test)]
@@ -373,6 +399,21 @@ mod tests {
         lease.backend.values[Proxy as usize] = 3;
         assert_eq!(lease.restore().unwrap().skipped, [Proxy]);
         assert_eq!(lease.backend.values, [3, 8, 0, 0]);
+    }
+    #[test]
+    fn failed_journal_checkpoint_blocks_reuse_until_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut os = Fake::new(dir.path());
+        let mut lease = Lease::open(dir.path(), &mut os).unwrap();
+        lease.apply(vec![(Dns, 1)]).unwrap();
+        // Force persist to fail after the backend has restored the old value.
+        let path = std::mem::replace(&mut lease.path, dir.path().to_owned());
+        assert!(matches!(lease.restore(), Err(Error::Storage)));
+        assert!(matches!(lease.apply(vec![(Dns, 2)]), Err(Error::Pending)));
+        lease.path = path;
+        assert_eq!(lease.restore().unwrap().skipped, [Dns]);
+        assert_eq!(lease.backend.values[Dns as usize], 8);
+        assert!(lease.journal.changes.is_empty());
     }
     #[test]
     fn invalid_journal_is_preserved_and_mock_denied() {

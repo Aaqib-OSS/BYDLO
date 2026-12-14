@@ -6,15 +6,31 @@ use crate::{
 };
 use bydlo_ipc::{FrameError, Refusal, Request, Response, body_len, decode, encode};
 use bydlo_runtime::safety::SafetyPolicy;
-use std::{io, sync::Arc, time::Duration};
+use std::{
+    io,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    sync::Mutex,
     time::timeout,
 };
 
 /// A client that sends nothing for this long is disconnected.
 const IDLE: Duration = Duration::from_secs(300);
+
+// This guard also runs when the runtime cancels an in-flight connection.
+struct Session<S: Services> {
+    services: Arc<Mutex<S>>,
+    connection: Connection,
+}
+impl<S: Services> Drop for Session<S> {
+    fn drop(&mut self) {
+        if let Ok(mut services) = self.services.lock() {
+            self.connection.disconnect(&mut *services);
+        }
+    }
+}
 
 /// Serve one authorized connection until it closes or breaks the protocol.
 pub(crate) async fn run<T, S>(
@@ -26,7 +42,10 @@ where
     T: AsyncRead + AsyncWrite + Unpin,
     S: Services,
 {
-    let mut connection = Connection::default();
+    let mut session = Session {
+        services,
+        connection: Connection::default(),
+    };
     loop {
         let mut header = [0; 4];
         match timeout(IDLE, stream.read_exact(&mut header)).await {
@@ -40,8 +59,11 @@ where
             .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
         let (response, next) = match decode::<Request>(&body) {
             Ok(request) => {
-                let mut services = services.lock().await;
-                connection.handle(&policy, &mut *services, &request)
+                let mut services = session
+                    .services
+                    .lock()
+                    .map_err(|_| io::Error::other("service unavailable"))?;
+                session.connection.handle(&policy, &mut *services, &request)
             }
             Err(_) => (
                 Response::Refused {
@@ -50,8 +72,13 @@ where
                 Next::Close,
             ),
         };
-        stream.write_all(&encode(&response)?).await?;
-        stream.flush().await?;
+        let frame = encode(&response)?;
+        timeout(IDLE, async {
+            stream.write_all(&frame).await?;
+            stream.flush().await
+        })
+        .await
+        .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
         if next == Next::Close {
             return Ok(());
         }
@@ -134,6 +161,8 @@ pub(crate) async fn serve<S: Services + Send + 'static>(
 #[cfg(windows)]
 mod windows;
 
+#[cfg(test)]
+mod transactions;
 #[cfg(test)]
 mod tests {
     use super::*;

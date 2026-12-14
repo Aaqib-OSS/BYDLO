@@ -7,10 +7,11 @@
 //! ```
 //!
 //! The safety policy is checked before anything else, so the helper never acts in a
-//! development or Mock session. System operations arrive with #559; until then every
-//! change request is refused.
+//! development or Mock session. Unsupported platforms refuse changes.
 
-mod dispatch;
+#[cfg(windows)]
+mod windows_tun;
+use bydlo_helper::dispatch;
 mod install;
 mod owner;
 mod server;
