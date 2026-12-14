@@ -29,7 +29,7 @@ use tokio::{runtime::Runtime, sync::oneshot};
 mod generated {
     slint::include_modules!();
 }
-use generated::Desktop;
+use generated::{Desktop, ProfileRow};
 
 impl Desktop {
     fn prefs(&self) -> Preferences {
@@ -58,9 +58,7 @@ impl Desktop {
         MenuState {
             english: self.get_en(),
             active: self.get_phase() != 0,
-            enabled: self.get_phase() != 3
-                && self.get_selected() >= 0
-                && slint::Model::row_count(&self.get_profiles()) > 0,
+            enabled: self.get_can_toggle(),
         }
     }
     fn add(&self, profiles: &mut Profiles, data: desktop::Subscription) {
@@ -69,12 +67,14 @@ impl Desktop {
             self.set_failure(13);
             return;
         };
-        let names = profiles
-            .names()
-            .into_iter()
-            .map(slint::SharedString::from)
+        let rows = profiles
+            .labels()
+            .map(|(name, protocol)| ProfileRow {
+                name: name.into(),
+                protocol: protocol.into(),
+            })
             .collect::<Vec<_>>();
-        self.set_profiles(Rc::new(slint::VecModel::from(names)).into());
+        self.set_profiles(Rc::new(slint::VecModel::from(rows)).into());
         self.set_selected(index as i32);
         self.set_failure(if skipped { 4 } else { 0 });
     }
@@ -116,21 +116,36 @@ fn import(source: i32) -> Result<Option<desktop::Subscription>, i32> {
 }
 
 #[derive(Default, Clone)]
-struct Journal(Arc<Mutex<VecDeque<String>>>);
+struct Journal(Arc<Mutex<History>>);
+
+#[derive(Default)]
+struct History {
+    hosts: VecDeque<String>,
+    changed: bool,
+}
 impl Journal {
     fn push(&self, host: &str) {
         if let Ok(mut log) = self.0.lock() {
-            if log.len() == 32 {
-                log.pop_front();
+            if log.hosts.len() == 32 {
+                log.hosts.pop_front();
             }
-            log.push_back(host.to_owned());
+            log.hosts.push_back(host.to_owned());
+            log.changed = true;
         }
     }
-    fn render(&self) -> String {
-        self.0
-            .lock()
-            .map(|log| log.iter().rev().cloned().collect::<Vec<_>>().join("\n"))
-            .unwrap_or_default()
+    fn take_update(&self) -> Option<String> {
+        let mut log = self.0.lock().ok()?;
+        if !std::mem::take(&mut log.changed) {
+            return None;
+        }
+        Some(
+            log.hosts
+                .iter()
+                .rev()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
     }
 }
 fn components(ui: &Desktop, policy: SafetyPolicy, store: &Store, journal: Journal) {
@@ -258,6 +273,9 @@ struct Vpn {
 }
 impl Vpn {
     fn toggle(&mut self, ui: &Desktop, policy: SafetyPolicy, store: &Store) {
+        if !ui.get_can_toggle() {
+            return;
+        }
         if let Some(session) = self.session.as_mut() {
             session.stop();
             ui.set_phase(3);
@@ -399,8 +417,7 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
                 }
                 prefs = Some(current);
             }
-            let text = journal.render();
-            if ui.get_journal().as_str() != text {
+            if let Some(text) = journal.take_update() {
                 ui.set_journal(text.into());
             }
         },
@@ -425,6 +442,49 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
 mod tests {
     use super::*;
     #[test]
+    fn journal_only_refreshes_when_changed() {
+        let journal = Journal::default();
+        assert_eq!(journal.take_update(), None);
+        for i in 0..35 {
+            journal.push(&format!("host-{i}"));
+        }
+        let text = journal.take_update().unwrap();
+        assert_eq!(text.lines().count(), 32);
+        assert_eq!(text.lines().next(), Some("host-34"));
+        assert_eq!(text.lines().last(), Some("host-3"));
+        assert_eq!(journal.take_update(), None);
+    }
+
+    fn snapshot(ui: &Desktop, shot: i32, width: f32, height: f32) {
+        ui.window().set_size(slint::LogicalSize::new(width, height));
+        slint::platform::update_timers_and_animations();
+        // Advance the mock clock through both the page change and its transition.
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(32));
+        slint::platform::update_timers_and_animations();
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
+        slint::platform::update_timers_and_animations();
+        let image = ui.window().take_snapshot().unwrap();
+        assert_eq!(
+            (image.width(), image.height()),
+            (width as u32, height as u32)
+        );
+        if let Some(dir) = std::env::var_os("BYDLO_SCREENSHOTS") {
+            let path = std::path::PathBuf::from(dir).join(format!("desktop-{shot}.png"));
+            let mut encoder = png::Encoder::new(
+                std::fs::File::create(path).unwrap(),
+                image.width(),
+                image.height(),
+            );
+            encoder.set_color(png::ColorType::Rgba);
+            encoder
+                .write_header()
+                .unwrap()
+                .write_image_data(image.as_bytes())
+                .unwrap();
+        }
+    }
+
+    #[test]
     fn mock_desktop_session() {
         use i_slint_backend_testing::{TestingBackend, TestingBackendOptions};
         slint::platform::set_platform(Box::new(TestingBackend::new(TestingBackendOptions {
@@ -440,6 +500,7 @@ mod tests {
         ui.set_mock(true);
         ui.set_windows(true);
         let mut vpn = Vpn::default();
+        assert!(!ui.menu().enabled);
         ui.add(
             &mut vpn.profiles,
             desktop::parse_subscription(
@@ -449,8 +510,16 @@ mod tests {
         );
         ui.set_selected(1);
         ui.show().unwrap();
-        ui.window().set_size(slint::LogicalSize::new(420., 640.));
+
         let store = Store::at("unused".into());
+        ui.set_selected(2);
+        assert!(!ui.menu().enabled);
+        ui.set_selected(1);
+        ui.set_downloading(true);
+        vpn.toggle(&ui, policy, &store);
+        assert!(vpn.session.is_none());
+        ui.set_downloading(false);
+        assert!(ui.menu().enabled);
         vpn.toggle(&ui, policy, &store);
         for _ in 0..100 {
             vpn.poll(&ui);
@@ -463,33 +532,23 @@ mod tests {
         let tg = tools(&ui, policy, Journal::default());
         ui.invoke_telegram();
         assert!(ui.get_tg() && tg.borrow().is_none());
-        for shot in 0..6 {
+        for shot in 0..9 {
+            let (width, height) = match shot {
+                0..=2 => (1000., 660.),
+                3..=5 => (380., 580.),
+                _ => (420., 640.),
+            };
             let page = shot % 3;
             ui.set_page(page);
-            ui.set_en((page == 1) != (shot >= 3));
-            ui.set_theme(if (page == 0) != (shot >= 3) { 2 } else { 1 });
-            slint::platform::update_timers_and_animations();
-            let image = ui.window().take_snapshot().unwrap();
-            assert!(image.width() >= 380 && image.height() >= 580);
-            if let Some(dir) = std::env::var_os("BYDLO_SCREENSHOTS") {
-                let path = std::path::PathBuf::from(dir).join(format!("desktop-{shot}.png"));
-                let mut encoder = png::Encoder::new(
-                    std::fs::File::create(path).unwrap(),
-                    image.width(),
-                    image.height(),
-                );
-                encoder.set_color(png::ColorType::Rgba);
-                encoder
-                    .write_header()
-                    .unwrap()
-                    .write_image_data(image.as_bytes())
-                    .unwrap();
-            }
+            ui.set_en((3..6).contains(&shot));
+            ui.set_theme(if shot < 3 || shot == 6 { 2 } else { 1 });
+            snapshot(&ui, shot, width, height);
         }
         ui.invoke_telegram();
         assert!(!ui.get_tg());
         vpn.toggle(&ui, policy, &store);
         assert_eq!(ui.get_phase(), 3);
+        assert!(!ui.menu().enabled);
         for _ in 0..100 {
             vpn.poll(&ui);
             if ui.get_phase() == 0 {
@@ -499,5 +558,25 @@ mod tests {
         }
         assert_eq!(ui.get_phase(), 0);
         assert_eq!(ui.get_failure(), 0);
+        ui.set_page(0);
+        ui.set_theme(2);
+        snapshot(&ui, 12, 880., 600.);
+        snapshot(&ui, 13, 380., 708.);
+        ui.set_theme(1);
+        snapshot(&ui, 9, 1000., 660.);
+        ui.set_profiles(
+            Rc::new(slint::VecModel::from(vec![ProfileRow {
+                name: "A".repeat(80).into(),
+                protocol: "SOCKS".into(),
+            }]))
+            .into(),
+        );
+        ui.set_selected(0);
+        ui.set_failure(12);
+        snapshot(&ui, 10, 380., 580.);
+        ui.set_profiles(Default::default());
+        ui.set_failure(0);
+        assert!(!ui.menu().enabled);
+        snapshot(&ui, 11, 380., 580.);
     }
 }

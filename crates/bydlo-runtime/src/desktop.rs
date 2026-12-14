@@ -8,7 +8,7 @@ use crate::{
 pub use bydlo_core::import::{Subscription, parse_qr_image, parse_subscription};
 use bydlo_core::{
     generate::{Mode, Routing},
-    profile::ImportedProfile,
+    profile::{ImportedProfile, Protocol},
 };
 use serde::{Deserialize, Serialize};
 use std::{io, num::NonZeroU16, sync::Arc, time::Duration};
@@ -51,26 +51,40 @@ impl Preferences {
 #[allow(missing_debug_implementations)]
 pub struct Profiles(Vec<Arc<ImportedProfile>>);
 impl Profiles {
-    pub fn names(&self) -> Vec<String> {
-        self.0
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                format!(
-                    "{} · {}",
-                    i + 1,
-                    p.profile
-                        .name
-                        .as_deref()
-                        .filter(|n| !n.is_empty())
-                        .unwrap_or(&p.profile.host)
-                        .chars()
-                        .filter(|c| !c.is_control())
-                        .take(80)
-                        .collect::<String>()
-                )
-            })
-            .collect()
+    /// Keep credentials and free-form transport settings out of UI labels.
+    pub fn labels(&self) -> impl Iterator<Item = (String, &'static str)> + '_ {
+        self.0.iter().map(|entry| {
+            let profile = &entry.profile;
+            let name = profile
+                .name
+                .as_deref()
+                .unwrap_or_default()
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(80)
+                .collect::<String>();
+            let name = if name.trim().is_empty() {
+                profile
+                    .host
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(80)
+                    .collect()
+            } else {
+                name
+            };
+            let protocol = match profile.protocol {
+                Protocol::Socks => "SOCKS",
+                Protocol::Http => "HTTP",
+                Protocol::Vless => "VLESS",
+                Protocol::Vmess { .. } => "VMess",
+                Protocol::Trojan => "Trojan",
+                Protocol::Shadowsocks { .. } => "Shadowsocks",
+                Protocol::Hysteria2 => "Hysteria 2",
+                Protocol::Tuic => "TUIC",
+            };
+            (name, protocol)
+        })
     }
     pub fn append(&mut self, data: Subscription) -> Option<usize> {
         let index = self.0.len();
@@ -165,7 +179,10 @@ mod tests {
         let mut profiles = Profiles::default();
         let data = parse_subscription("socks://user:secret@example.org:1234#Tokyo").unwrap();
         assert_eq!(profiles.append(data), Some(0));
-        assert_eq!(profiles.names(), ["1 · Tokyo"]);
+        assert_eq!(
+            profiles.labels().next(),
+            Some(("Tokyo".to_owned(), "SOCKS"))
+        );
         let policy = SafetyPolicy::from_sources(|_| None, ["--mock"]);
         let mut session = profiles
             .connect(
