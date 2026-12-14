@@ -2,6 +2,7 @@
 use std::path::PathBuf;
 
 pub mod autostart;
+pub mod legacy04;
 
 pub fn data_directory() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("BYDLO_DATA_DIR").filter(|s| !s.is_empty()) {
