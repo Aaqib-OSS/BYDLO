@@ -36,7 +36,13 @@ flate2 = "1.1.11"
 process-wrap = { version = "11.1.0", features = ["tokio1"] }
 
 [dev-dependencies]
+base64 = "0.22"
 open = "5"
+
+# Own main: the engine supervisor re-executes the test binary as the proxy guardian.
+[[test]]
+name = "e2e"
+harness = false
 
 [lints]
 workspace = true
