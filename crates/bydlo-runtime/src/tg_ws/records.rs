@@ -8,8 +8,18 @@ use std::{
 };
 use tokio::sync::Mutex;
 
+/// Allowed distance between the client timestamp and local time, in seconds.
+const SKEW: u64 = 120;
+/// Live handshakes remembered at once; a full cache rejects new ones.
+const CAPACITY: usize = 4096;
+
+/// Seen handshakes, keyed by the authenticated 28 bytes of the client random.
+///
+/// The last 4 bytes carry the timestamp XOR-ed with the HMAC and are not covered by it,
+/// so a replay can rewrite them freely. Neither the key nor the expiry depends on them:
+/// an entry lives for the whole acceptance window counted from when it was received.
 #[derive(Default)]
-pub(super) struct Replay(Mutex<HashMap<[u8; 32], u64>>);
+pub(super) struct Replay(Mutex<HashMap<[u8; 28], u64>>);
 
 fn mac(key: &[u8; 16]) -> Result<Hmac<Sha256>> {
     Hmac::new_from_slice(key).map_err(|_| Error::Handshake)
@@ -42,15 +52,17 @@ impl Replay {
             .map_err(|_| Error::Handshake)?;
         let timestamp =
             u32::from_le_bytes(std::array::from_fn(|i| random[28 + i] ^ digest[28 + i])) as u64;
-        if timestamp.abs_diff(time) > 120 {
+        if timestamp.abs_diff(time) > SKEW {
             return Err(Error::Handshake);
         }
+        let mut seen = [0; 28];
+        seen.copy_from_slice(&random[..28]);
         let mut cache = self.0.lock().await;
         cache.retain(|_, until| *until >= time);
-        if cache.len() >= 4096 || cache.contains_key(&random) {
+        if cache.len() >= CAPACITY || cache.contains_key(&seen) {
             return Err(Error::Handshake);
         }
-        cache.insert(random, timestamp + 120);
+        cache.insert(seen, time + 2 * SKEW);
         Ok(random)
     }
 }

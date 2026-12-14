@@ -421,6 +421,59 @@ async fn ee_handshakes_reject_stale_repeated_or_modified_messages() -> Result<()
     Ok(())
 }
 
+/// Rewrites the unauthenticated timestamp bytes of an ee ClientHello sent at `from`.
+fn retimed(hello: &[u8; 76], from: u32, to: u32) -> [u8; 76] {
+    let mut copy = *hello;
+    for (dest, delta) in copy[39..43].iter_mut().zip((from ^ to).to_le_bytes()) {
+        *dest ^= delta
+    }
+    copy
+}
+
+#[tokio::test]
+async fn ee_replays_with_rewritten_timestamps_are_rejected() -> Result<()> {
+    use hmac::{Hmac, Mac};
+    let mut hello = [0; 76];
+    hello[0] = 22;
+    hello[5] = 1;
+    hello[43] = 32;
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&KEY).map_err(|_| Error::Handshake)?;
+    mac.update(&hello);
+    hello[11..43].copy_from_slice(&mac.finalize().into_bytes());
+    for (dest, time) in hello[39..43].iter_mut().zip(1000u32.to_le_bytes()) {
+        *dest ^= time
+    }
+    let replay = records::Replay::default();
+    replay.verify(&mut hello.clone(), &KEY, 1000).await?;
+    // The timestamp is not covered by the HMAC: a shifted copy still authenticates.
+    assert!(
+        replay
+            .verify(&mut retimed(&hello, 1000, 1001), &KEY, 1000)
+            .await
+            .is_err()
+    );
+    // Once the original timestamp has left the window, a copy re-timed to now is
+    // still remembered for the whole window counted from the first receipt.
+    assert!(
+        replay
+            .verify(&mut retimed(&hello, 1000, 1240), &KEY, 1240)
+            .await
+            .is_err()
+    );
+    // A fresh handshake is still accepted after that.
+    let mut other = retimed(&hello, 1000, 1240);
+    other[60] ^= 1;
+    other[11..43].fill(0);
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&KEY).map_err(|_| Error::Handshake)?;
+    mac.update(&other);
+    other[11..43].copy_from_slice(&mac.finalize().into_bytes());
+    for (dest, time) in other[39..43].iter_mut().zip(1240u32.to_le_bytes()) {
+        *dest ^= time
+    }
+    replay.verify(&mut other, &KEY, 1240).await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn ee_server_response_authenticates_all_records() -> Result<()> {
     use hmac::{Hmac, Mac};
