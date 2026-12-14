@@ -60,52 +60,107 @@ pub enum ProfileError {
     Limit,
     #[error("profile recovery required")]
     Recovery,
+    #[error("all profiles are already present")]
+    Duplicate,
+    #[error("active profile changed on disk")]
+    Changed,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 #[allow(missing_debug_implementations)]
 pub struct Profiles(Vec<Arc<ImportedProfile>>);
+// Bucket by public fields only. Equality also checks credentials and options.
+#[derive(PartialEq, Eq)]
+struct Entry<'a>(&'a ImportedProfile);
+impl std::hash::Hash for Entry<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.profile.hash(state);
+    }
+}
+
+fn additions<'a>(
+    existing: impl ExactSizeIterator<Item = &'a ImportedProfile>,
+    data: Subscription,
+) -> Result<Vec<ImportedProfile>, ProfileError> {
+    let mut remaining = MAX_PROFILES.saturating_sub(existing.len());
+    let mut seen = existing
+        .map(Entry)
+        .collect::<std::collections::HashSet<_>>();
+    let mut keep = Vec::new();
+    for profile in &data.profiles {
+        let fresh = seen.insert(Entry(profile));
+        keep.push(fresh);
+        if fresh {
+            remaining = remaining.checked_sub(1).ok_or(ProfileError::Limit)?;
+        }
+    }
+    drop(seen);
+    let new = data
+        .profiles
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(item, keep)| keep.then_some(item))
+        .collect::<Vec<_>>();
+    if new.is_empty() {
+        return Err(ProfileError::Duplicate);
+    }
+    Ok(new)
+}
+
 impl Profiles {
     pub fn load(store: &Store) -> Result<Self, ProfileError> {
-        Self::read_or_append(store, bydlo_platform::OsKeyring, None).map(|(profiles, _)| profiles)
+        Self::read_or_append(store, bydlo_platform::OsKeyring, None, None)
+            .map(|(profiles, _)| profiles)
     }
 
-    pub fn import(store: &Store, data: Subscription) -> Result<(Self, usize), ProfileError> {
-        Self::read_or_append(store, bydlo_platform::OsKeyring, Some(data))
+    pub fn import(
+        &self,
+        store: &Store,
+        data: Subscription,
+        active: Option<usize>,
+    ) -> Result<(Self, usize), ProfileError> {
+        let pinned = match active {
+            Some(i) => Some((i, self.0.get(i).ok_or(ProfileError::Changed)?.as_ref())),
+            None => None,
+        };
+        Self::read_or_append(store, bydlo_platform::OsKeyring, Some(data), pinned)
     }
 
     fn read_or_append(
         store: &Store,
         keys: impl bydlo_platform::KeyStore,
         data: Option<Subscription>,
+        pinned: Option<(usize, &ImportedProfile)>,
     ) -> Result<(Self, usize), ProfileError> {
         let _guard = writer_lock(store.directory()).map_err(StoreError::Io)?;
         let Loaded::Current(mut state) = store.load()? else {
             return Err(ProfileError::Recovery);
         };
         let index = state.profiles.len();
-        if index > MAX_PROFILES
-            || data.as_ref().is_some_and(|batch| {
-                batch.profiles.is_empty() || batch.profiles.len() > MAX_PROFILES - index
-            })
-        {
+        if index > MAX_PROFILES {
             return Err(ProfileError::Limit);
         }
         let vault = Vault::new(store, keys);
         // Validate the current bindings before publishing any additional record.
         let mut items = vault.unlock_all(&state.profiles)?;
+        if let Some((i, active)) = pinned
+            && items.get(i) != Some(active)
+        {
+            return Err(ProfileError::Changed);
+        }
         if let Some(data) = data {
+            let new = additions(items.iter(), data)?;
             // A crash between the writes can leave unreferenced encrypted records,
             // never public profiles with missing secrets. Preserve backup bindings.
-            state.profiles.extend(vault.append_locked(&data.profiles)?);
+            state.profiles.extend(vault.append_locked(&new)?);
             store.save_locked(&state)?;
-            items.extend(data.profiles);
+            items.extend(new);
         }
         Ok((Self(items.into_iter().map(Arc::new).collect()), index))
     }
 
     /// Keep credentials and free-form transport settings out of UI labels.
-    pub fn labels(&self) -> impl Iterator<Item = (String, &'static str)> + '_ {
+    pub fn labels(&self) -> impl ExactSizeIterator<Item = (String, &'static str)> + '_ {
         self.0.iter().map(|entry| {
             let profile = &entry.profile;
             let name = profile
@@ -139,13 +194,11 @@ impl Profiles {
             (name, protocol)
         })
     }
-    pub fn append(&mut self, data: Subscription) -> Option<usize> {
+    pub fn append(&mut self, data: Subscription) -> Result<usize, ProfileError> {
         let index = self.0.len();
-        if data.profiles.is_empty() || index + data.profiles.len() > MAX_PROFILES {
-            return None;
-        }
-        self.0.extend(data.profiles.into_iter().map(Arc::new));
-        Some(index)
+        let new = additions(self.0.iter().map(Arc::as_ref), data)?;
+        self.0.extend(new.into_iter().map(Arc::new));
+        Ok(index)
     }
     pub fn connect(
         &self,
@@ -254,10 +307,35 @@ mod tests {
         let batch = || {
             parse_subscription("socks://alice:private-password@example.org:1080#Home\nsocks://example.net:8080#Work").unwrap()
         };
-        let add = || Profiles::read_or_append(&store, &keys, Some(batch()));
+        let add = || Profiles::read_or_append(&store, &keys, Some(batch()), None);
         assert_eq!(add().unwrap().1, 0);
-        assert_eq!(add().unwrap().1, 2);
-        let (reopened, _) = Profiles::read_or_append(&store, &keys, None).unwrap();
+        let encrypted = || std::fs::read(dir.path().join("secrets.bin")).unwrap();
+        let original = encrypted();
+        let public_files = || {
+            ["state.json", "state.bak"].map(|file| std::fs::read(dir.path().join(file)).unwrap())
+        };
+        let original_public = public_files();
+        assert!(matches!(add(), Err(ProfileError::Duplicate)));
+        assert_eq!(original, encrypted());
+        assert_eq!(original_public, public_files());
+        let current = Profiles::read_or_append(&store, &keys, None, None)
+            .unwrap()
+            .0;
+        let more = || {
+            parse_subscription("socks://example.net:8080#Work\nsocks://example.org:1234#New\nsocks://example.org:1234#New\nsocks://alice:other@example.org:1080#Home").unwrap()
+        };
+        assert!(matches!(
+            Profiles::read_or_append(&store, &keys, Some(more()), Some((0, &current.0[1]))),
+            Err(ProfileError::Changed)
+        ));
+        assert_eq!(original, encrypted());
+        assert_eq!(
+            Profiles::read_or_append(&store, &keys, Some(more()), Some((1, &current.0[1])))
+                .unwrap()
+                .1,
+            2
+        );
+        let (reopened, _) = Profiles::read_or_append(&store, &keys, None, None).unwrap();
         assert_eq!(reopened.labels().count(), 4);
         assert!(
             matches!(&reopened.0[0].credentials, bydlo_core::profile::Credentials::Login { password, .. } if password.expose()=="private-password")
@@ -266,7 +344,6 @@ mod tests {
             let public = std::fs::read_to_string(dir.path().join(file)).unwrap();
             assert!(!public.contains("private-password") && !public.contains("alice"));
         }
-        let encrypted = || std::fs::read(dir.path().join("secrets.bin")).unwrap();
         let before = encrypted();
         let key = keys.0.take();
         assert!(matches!(
@@ -279,7 +356,7 @@ mod tests {
         assert_eq!(before, encrypted());
         store.restore_backup().unwrap();
         assert_eq!(
-            Profiles::read_or_append(&store, &keys, None)
+            Profiles::read_or_append(&store, &keys, None, None)
                 .unwrap()
                 .0
                 .labels()
@@ -307,7 +384,7 @@ mod tests {
     async fn imported_credentials_never_reach_labels_and_mock_disconnects() {
         let mut profiles = Profiles::default();
         let data = parse_subscription("socks://user:secret@example.org:1234#Tokyo").unwrap();
-        assert_eq!(profiles.append(data), Some(0));
+        assert_eq!(profiles.append(data).unwrap(), 0);
         assert_eq!(
             profiles.labels().next(),
             Some(("Tokyo".to_owned(), "SOCKS"))

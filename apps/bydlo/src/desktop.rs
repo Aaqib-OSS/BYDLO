@@ -61,14 +61,20 @@ impl Desktop {
             enabled: self.get_can_toggle(),
         }
     }
-    fn add(&self, profiles: &mut Profiles, data: desktop::Subscription) {
-        let skipped = !data.skipped.is_empty();
-        let Some(index) = profiles.append(data) else {
-            self.set_failure(13);
-            return;
+    fn apply_profiles(&self, vpn: &mut Vpn, result: Result<ProfileUpdate, i32>) {
+        self.set_loading(false);
+        let notice = match result {
+            Ok(update) => {
+                self.show_profiles(&update.profiles, update.index);
+                vpn.profiles = update.profiles;
+                update.notice
+            }
+            Err(code) => code,
         };
-        self.show_profiles(profiles, index);
-        self.set_failure(if skipped { 4 } else { 0 });
+        // A session may have failed while the worker was reading the vault.
+        if !matches!(self.get_failure(), 5..=7 | 9 | 12) {
+            self.set_failure(notice);
+        }
     }
 
     fn show_profiles(&self, profiles: &Profiles, index: usize) {
@@ -131,14 +137,51 @@ impl Import {
     }
 }
 
-enum ProfileUpdate {
-    Saved(Profiles, usize, bool),
-    Temporary(desktop::Subscription),
+struct ProfileUpdate {
+    profiles: Profiles,
+    index: usize,
+    notice: i32,
+}
+
+impl ProfileUpdate {
+    fn prepare(
+        mut profiles: Profiles,
+        store: Option<&Store>,
+        source: Import,
+        active: Option<usize>,
+    ) -> Result<Self, i32> {
+        let data = source.parse()?;
+        let skipped = !data.skipped.is_empty();
+        let count = data.profiles.len();
+        let first = if let Some(store) = store {
+            let (saved, index) = profiles
+                .import(store, data, active)
+                .map_err(profile_error)?;
+            profiles = saved;
+            index
+        } else {
+            profiles.append(data).map_err(profile_error)?
+        };
+        let notice = if skipped || profiles.labels().len() - first < count {
+            4
+        } else if active.is_some() {
+            19
+        } else {
+            0
+        };
+        Ok(Self {
+            profiles,
+            index: active.unwrap_or(first),
+            notice,
+        })
+    }
 }
 
 fn profile_error(error: ProfileError) -> i32 {
     match error {
         ProfileError::Limit => 13,
+        ProfileError::Duplicate => 17,
+        ProfileError::Changed => 18,
         ProfileError::Vault(_) => 14,
         ProfileError::Recovery => 15,
         ProfileError::Store(_) => 16,
@@ -151,43 +194,36 @@ fn update_profiles(
     store: Arc<Store>,
     import: Option<Import>,
 ) {
-    if ui.get_loading() || ui.get_phase() != 0 {
+    if ui.get_loading() {
         return;
     }
     let temporary = ui.get_mock() || ui.get_safe();
+    let active = (ui.get_phase() != 0).then(|| ui.get_selected() as usize);
+    let profiles = state.borrow().profiles.clone();
     ui.set_loading(true);
     let weak = ui.as_weak();
-    let work = tokio::task::spawn_blocking(move || -> Result<ProfileUpdate, i32> {
-        let Some(source) = import else {
-            return Profiles::load(&store)
-                .map(|p| ProfileUpdate::Saved(p, 0, false))
-                .map_err(profile_error);
-        };
-        let data = source.parse()?;
-        if temporary {
-            return Ok(ProfileUpdate::Temporary(data));
+    let work = tokio::task::spawn_blocking(move || {
+        if let Some(source) = import {
+            ProfileUpdate::prepare(
+                profiles,
+                (!temporary).then_some(store.as_ref()),
+                source,
+                active,
+            )
+        } else {
+            Profiles::load(&store)
+                .map(|profiles| ProfileUpdate {
+                    profiles,
+                    index: 0,
+                    notice: 0,
+                })
+                .map_err(profile_error)
         }
-        let skipped = !data.skipped.is_empty();
-        Profiles::import(&store, data)
-            .map(|(p, i)| ProfileUpdate::Saved(p, i, skipped))
-            .map_err(profile_error)
     });
     if slint::spawn_local(async move {
         let result = work.await.unwrap_or(Err(16));
-        let Some(ui) = weak.upgrade() else { return };
-        ui.set_loading(false);
-        match result {
-            Ok(ProfileUpdate::Temporary(data)) => ui.add(&mut state.borrow_mut().profiles, data),
-            Ok(ProfileUpdate::Saved(profiles, index, skipped)) => {
-                ui.show_profiles(&profiles, index);
-                state.borrow_mut().profiles = profiles;
-                if skipped {
-                    ui.set_failure(4);
-                } else if ui.get_failure() != 9 {
-                    ui.set_failure(0);
-                }
-            }
-            Err(code) => ui.set_failure(code),
+        if let Some(ui) = weak.upgrade() {
+            ui.apply_profiles(&mut state.borrow_mut(), result);
         }
     })
     .is_err()
@@ -482,12 +518,11 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
     }
     let vpn = Rc::new(RefCell::new(Vpn::default()));
     if ui.get_mock() {
-        ui.add(
-            &mut vpn.borrow_mut().profiles,
-            desktop::parse_subscription(
-                "socks://example.org:1080#Helsinki\nsocks://example.net:1080#Tokyo",
-            )?,
-        );
+        let mut state = vpn.borrow_mut();
+        state.profiles.append(desktop::parse_subscription(
+            "socks://example.org:1080#Helsinki\nsocks://example.net:1080#Tokyo",
+        )?)?;
+        ui.show_profiles(&state.profiles, 0);
     }
     if !ui.get_mock() && !ui.get_safe() {
         update_profiles(&ui, vpn.clone(), store.clone(), None);
@@ -500,16 +535,29 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
     let profiles_store = store.clone();
     ui.on_import_source(move |source| {
         let Some(ui) = weak.upgrade() else { return };
-        if ui.get_phase() != 0 || ui.get_loading() {
+        if ui.get_loading() {
             return;
         }
-        match Import::select(source) {
-            Ok(Some(input)) => {
-                update_profiles(&ui, state.clone(), profiles_store.clone(), Some(input))
+        ui.set_loading(true);
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let store = profiles_store.clone();
+        // Let Slint close the popup before opening a native modal dialog.
+        slint::Timer::single_shot(Duration::ZERO, move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let selection = Import::select(source);
+            ui.set_loading(false);
+            match selection {
+                Ok(Some(input)) => {
+                    if !matches!(ui.get_failure(), 9 | 12) {
+                        ui.set_failure(0);
+                    }
+                    update_profiles(&ui, state, store, Some(input))
+                }
+                Ok(None) => (),
+                Err(code) => ui.set_failure(code),
             }
-            Ok(None) => (),
-            Err(code) => ui.set_failure(code),
-        }
+        });
     });
     let weak = ui.as_weak();
     let state = vpn.clone();
@@ -659,6 +707,33 @@ mod tests {
         }
     }
 
+    fn click(ui: &Desktop, x: f32, y: f32) {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let position = slint::LogicalPosition::new(x, y);
+        let button = PointerEventButton::Left;
+        ui.window()
+            .dispatch_event(WindowEvent::PointerMoved { position });
+        ui.window()
+            .dispatch_event(WindowEvent::PointerPressed { position, button });
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(50));
+        ui.window()
+            .dispatch_event(WindowEvent::PointerReleased { position, button });
+    }
+
+    #[test]
+    fn import_errors_do_not_require_native_dialogs() {
+        assert!(matches!(Import::Clipboard("bad".into()).parse(), Err(1)));
+        assert!(matches!(Import::File("".into(), false).parse(), Err(2)));
+        assert!(matches!(
+            Import::File(
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
+                true
+            )
+            .parse(),
+            Err(3)
+        ));
+    }
+
     #[test]
     fn mock_desktop_session() {
         use i_slint_backend_testing::{TestingBackend, TestingBackendOptions};
@@ -676,13 +751,15 @@ mod tests {
         ui.set_windows(true);
         let mut vpn = Vpn::default();
         assert!(!ui.menu().enabled);
-        ui.add(
-            &mut vpn.profiles,
-            desktop::parse_subscription(
-                "socks://example.org:1080#Helsinki\nsocks://example.net:1080#Tokyo",
+        vpn.profiles
+            .append(
+                desktop::parse_subscription(
+                    "socks://example.org:1080#Helsinki\nsocks://example.net:1080#Tokyo",
+                )
+                .unwrap(),
             )
-            .unwrap(),
-        );
+            .unwrap();
+        ui.show_profiles(&vpn.profiles, 0);
         ui.set_selected(1);
         ui.show().unwrap();
 
@@ -729,6 +806,64 @@ mod tests {
             ui.set_theme(if shot < 3 || shot == 6 { 2 } else { 1 });
             snapshot(&ui, shot, width, height);
         }
+        ui.set_page(0);
+        let chosen = Rc::new(std::cell::Cell::new(-1));
+        let selection = chosen.clone();
+        ui.on_import_source(move |i| selection.set(i));
+        for (shot, w, h, x, y, source) in [
+            (20, 820., 580., 776., 99., 0),
+            (21, 380., 580., 348., 309., 1),
+            (22, 420., 640., 388., 339., 2),
+        ] {
+            ui.set_theme(if shot == 20 {
+                2
+            } else if shot == 21 {
+                1
+            } else {
+                0
+            });
+            ui.set_en(shot == 22);
+            ui.set_tinted(shot == 22);
+            snapshot(&ui, shot + 3, w, h);
+            click(&ui, x, y);
+            snapshot(&ui, shot, w, h);
+            click(&ui, x - 75., y + 71. + 36. * source as f32);
+            assert_eq!(chosen.get(), source);
+        }
+        ui.set_en(false);
+        ui.set_tinted(false);
+        ui.set_theme(2);
+        let session = vpn.session.as_ref().unwrap().task.id();
+        for (input, notice, count) in [
+            ("socks://example.com:1080#Test", 19, 3),
+            ("socks://example.com:1080#Test", 17, 3),
+            ("invalid", 1, 3),
+            (
+                "socks://example.com:1080#Test\ninvalid\nsocks://example.org:1234#Other",
+                4,
+                4,
+            ),
+        ] {
+            ui.set_loading(true);
+            assert!(ui.menu().enabled);
+            let result = ProfileUpdate::prepare(
+                vpn.profiles.clone(),
+                None,
+                Import::Clipboard(input.into()),
+                Some(ui.get_selected() as usize),
+            );
+            ui.apply_profiles(&mut vpn, result);
+            vpn.poll(&ui);
+            assert_eq!(ui.get_phase(), 2);
+            assert_eq!(ui.get_selected(), 1);
+            assert_eq!(vpn.profiles.labels().len(), count);
+            assert_eq!(ui.get_failure(), notice);
+            assert_eq!(vpn.session.as_ref().unwrap().task.id(), session);
+            if notice == 19 {
+                snapshot(&ui, 26, 820., 580.);
+            }
+        }
+        ui.set_failure(0);
         ui.invoke_telegram();
         assert!(!ui.get_tg());
         vpn.toggle(&ui, policy, &store);
@@ -750,6 +885,16 @@ mod tests {
         ui.set_theme(2);
         snapshot(&ui, 12, 880., 600.);
         snapshot(&ui, 13, 380., 708.);
+        let result = ProfileUpdate::prepare(
+            vpn.profiles.clone(),
+            None,
+            Import::Clipboard("socks://example.net:1234#Offline".into()),
+            None,
+        );
+        ui.apply_profiles(&mut vpn, result);
+        assert_eq!(ui.get_selected(), 4);
+        assert_eq!(ui.get_failure(), 0);
+        ui.set_selected(1);
         ui.set_failure(7);
         snapshot(&ui, 19, 740., 580.);
         ui.set_failure(0);

@@ -179,7 +179,7 @@ export component Desktop inherits Window {
     in property <string> elapsed;
     in property <string> received;
     in property <string> sent;
-    private property <bool> waiting: phase == 1 || phase == 3 || loading || downloading;
+    private property <bool> waiting: phase == 1 || phase == 3 || downloading;
     private property <bool> failed: phase == 0 && (failure == 5 || failure == 6 || failure == 7 || failure == 12);
     private property <color> danger: dark ? #ff9189 : #aa322a;
     private property <color> pending: dark ? #e5bc77 : #925908;
@@ -214,8 +214,8 @@ export component Desktop inherits Window {
     background: canvas;
     animate background { duration: 160ms; }
     private property <[string]> errors: en ?
-        ["", "Check the link or subscription.", "Cannot read file or clipboard.", "Choose a PNG or JPEG with one QR code.", "Some lines were skipped.", "Install sing-box or Xray in Settings.", "Disabled by development safety lock.", "Connection failed. Check profile and local port.", "Download or checksum verification failed.", "Could not save preferences.", "Telegram proxy unavailable.", "Link copied.", "Proxy recovery required. Run bydlo settings restore-network.", "Profile limit reached.", "Cannot unlock profiles. Check the system keyring.", "Profile recovery required. The original files are unchanged.", "Cannot read or save profiles. Check the data directory."] :
-        ["", "Проверьте ссылку или подписку.", "Файл или буфер обмена недоступен.", "Выберите PNG или JPEG с одним QR-кодом.", "Часть строк пропущена.", "Установите sing-box или Xray в настройках.", "Отключено защитой режима разработки.", "Проверьте профиль и локальный порт.", "Ошибка загрузки или проверки архива.", "Не удалось сохранить настройки.", "Прокси Telegram недоступен.", "Ссылка скопирована.", "Выполните bydlo settings restore-network для восстановления прокси.", "Достигнут лимит профилей.", "Не удалось открыть профили. Проверьте системное хранилище ключей.", "Нужно восстановить профили. Исходные файлы сохранены.", "Не удалось прочитать или записать профили. Проверьте каталог данных."];
+        ["", "Check the link or subscription.", "Cannot read file or clipboard.", "Choose a PNG or JPEG with one QR code.", "Duplicate or invalid entries skipped.", "Install sing-box or Xray in Settings.", "Disabled by development safety lock.", "Connection failed. Check profile and local port.", "Download or checksum verification failed.", "Could not save preferences.", "Telegram proxy unavailable.", "Link copied.", "Proxy recovery required. Run bydlo settings restore-network.", "Profile limit reached.", "Cannot unlock profiles. Check the system keyring.", "Profile recovery required. The original files are unchanged.", "Cannot read or save profiles. Check the data directory.", "These profiles already exist.", "Profiles changed on disk. Reopen the app before importing.", "Profiles added. Selection unchanged."] :
+        ["", "Проверьте ссылку или подписку.", "Файл или буфер обмена недоступен.", "Выберите PNG или JPEG с одним QR-кодом.", "Дубликаты или неверные строки пропущены.", "Установите sing-box или Xray в настройках.", "Отключено защитой режима разработки.", "Проверьте профиль и локальный порт.", "Ошибка загрузки или проверки архива.", "Не удалось сохранить настройки.", "Прокси Telegram недоступен.", "Ссылка скопирована.", "Выполните bydlo settings restore-network для восстановления прокси.", "Достигнут лимит профилей.", "Не удалось открыть профили. Проверьте системное хранилище ключей.", "Нужно восстановить профили. Исходные файлы сохранены.", "Не удалось прочитать или записать профили. Проверьте каталог данных.", "Эти профили уже в списке.", "Профили на диске изменились. Перезапустите приложение перед импортом.", "Профили добавлены. Выбор не изменён."];
     VerticalLayout {
         x: 0px; y: 0px; width: root.width; height: root.height;
         HorizontalLayout {
@@ -271,8 +271,8 @@ export component Desktop inherits Window {
                         foreground: root.ink; ink: root.ring; canvas: root.canvas; glow: root.waiting || root.failed ? root.ring : root.highlight;
                         busy: root.waiting;
                         empty: root.profiles.length == 0;
-                        enabled: root.can-toggle || (self.empty && !root.waiting && root.phase == 0);
-                        label: root.loading ? (root.en ? "Profiles…" : "Профили…") :
+                        enabled: root.can-toggle || (self.empty && !root.loading && !root.waiting && root.phase == 0);
+                        label: root.loading && self.empty ? (root.en ? "Profiles…" : "Профили…") :
                             root.failed ? (root.en ? "Retry" : "Повторить") :
                             root.phase == 3 ? root.status : root.phase == 1 ? (root.en ? "Cancel" : "Отменить") :
                             root.phase == 2 ? (root.en ? "Disconnect" : "Отключить") :
@@ -288,7 +288,7 @@ export component Desktop inherits Window {
                             animate background { duration: 180ms; }
                         }
                         Text {
-                            text: root.loading ? (root.en ? "Updating profiles…" : "Обновление профилей…") :
+                            text: root.loading && root.profiles.length == 0 ? (root.en ? "Updating profiles…" : "Обновление профилей…") :
                                 root.failed ? (root.en ? "Connection error" : "Ошибка подключения") :
                                 root.downloading ? (root.en ? "Downloading component…" : "Загрузка компонента…") :
                                 root.phase == 3 ? (root.en ? "Please wait" : "Подождите") : root.status;
@@ -324,8 +324,57 @@ export component Desktop inherits Window {
                                 color: root.ink; vertical-alignment: center;
                             }
                             Text {
-                                text: root.profiles.length; color: root.muted; font-size: 13px;
+                                text: root.loading ? "…" : root.profiles.length; color: root.muted; font-size: 13px;
                                 vertical-alignment: center; horizontal-alignment: right;
+                            }
+                            add := Command {
+                                width: 32px; height: 32px;
+                                label: root.en ? "Import profiles" : "Импорт профилей";
+                                ink: root.highlight; enabled: !root.loading;
+                                opacity: self.enabled ? 1 : 0.5;
+                                activate => { sources.show(); }
+                                Rectangle { width: 16px; height: 1.5px; background: add.ink; }
+                                Rectangle { width: 1.5px; height: 16px; background: add.ink; }
+                                sources := PopupWindow {
+                                    x: add.width - self.width; y: add.height + 3px;
+                                    width: 212px; height: 148px;
+                                    close-policy: close-on-click-outside;
+                                    forward-focus: keys;
+                                    keys := FocusScope {
+                                        key-pressed(e) => {
+                                            if e.text == Key.Escape {
+                                                sources.close();
+                                                return accept;
+                                            }
+                                            reject
+                                        }
+                                        Rectangle {
+                                            background: root.dark ? root.canvas.brighter(0.45) : #ffffff;
+                                            border-color: root.line; border-width: 1px; border-radius: 6px;
+                                            VerticalLayout {
+                                                padding: 6px;
+                                                Text {
+                                                    height: 28px; x: 10px; width: 186px;
+                                                    text: root.mock || root.safe ? (root.en ? "Import for this session" : "Импорт на время сеанса") :
+                                                        (root.en ? "Import and save" : "Импорт с сохранением");
+                                                    color: root.muted; font-size: 12px; vertical-alignment: center;
+                                                }
+                                                for source[i] in (root.en ? ["Clipboard", "File", "QR image"] : ["Буфер обмена", "Файл", "QR-код"]) : Command {
+                                                    label: source; ink: root.ink; height: 36px;
+                                                    activate => { root.import-source(i); sources.close(); }
+                                                    HorizontalLayout {
+                                                        padding-left: 10px; spacing: 10px;
+                                                        Image {
+                                                            source: [@image-url("../../ui/icons/clipboard.svg"), @image-url("../../ui/icons/file.svg"), @image-url("../../ui/icons/qr.svg")][i];
+                                                            width: 16px; height: 16px; y: 10px; colorize: root.muted;
+                                                        }
+                                                        Text { text: source; color: root.ink; font-size: 14px; vertical-alignment: center; }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                         if root.profiles.length == 0 && !root.loading : Text {
@@ -369,7 +418,7 @@ export component Desktop inherits Window {
                                 }
                             }
                         }
-                        Rectangle { height: 1px; background: root.line; }
+                        if root.phase != 0 || (root.wide && root.profiles.length > 0) : Rectangle { height: 1px; background: root.line; }
                         if root.wide && root.profiles.length > 0 : VerticalLayout {
                             spacing: 8px; padding-top: 4px; padding-bottom: 8px;
                             HorizontalLayout {
@@ -385,19 +434,6 @@ export component Desktop inherits Window {
                                     text: root.retry ? (root.en ? "On" : "Вкл.") : (root.en ? "Off" : "Выкл.");
                                     color: root.ink; font-size: 13px; horizontal-alignment: right;
                                 }
-                            }
-                        }
-                        if root.phase == 0 : Text {
-                            text: root.mock || root.safe ? (root.en ? "Import for this session" : "Импорт на время сеанса") :
-                                (root.en ? "Import and save" : "Импорт с сохранением");
-                            color: root.muted; font-size: 12px; height: 20px; vertical-alignment: center;
-                        }
-                        if root.phase == 0 : HorizontalLayout {
-                            height: 36px; spacing: 4px;
-                            for source[i] in (root.en ? ["Clipboard", "File", "QR image"] : ["Буфер", "Файл", "QR-код"]) : Action {
-                                label: source; enabled: !root.loading; ink: root.ink; show-icon: true; outlined: true; horizontal-stretch: 1;
-                                icon: [@image-url("../../ui/icons/clipboard.svg"), @image-url("../../ui/icons/file.svg"), @image-url("../../ui/icons/qr.svg")][i];
-                                activate => { root.import-source(i); }
                             }
                         }
                         if !root.wide && root.phase == 2 : SessionSummary {
@@ -551,7 +587,7 @@ export component Desktop inherits Window {
         }
         if root.failure != 0 : HorizontalLayout {
             padding-left: root.margin; padding-right: root.margin; spacing: 8px;
-            Text { text: root.errors[root.failure]; wrap: word-wrap; color: root.failure == 11 || root.failure == 4 ? root.ink : root.danger; vertical-alignment: center; horizontal-stretch: 1; font-size: 13px; }
+            Text { text: root.errors[root.failure]; wrap: word-wrap; color: root.failure == 11 || root.failure == 4 || root.failure == 17 || root.failure == 19 ? root.ink : root.danger; vertical-alignment: center; horizontal-stretch: 1; font-size: 13px; }
             Action { label: root.en ? "Dismiss" : "Закрыть"; ink: root.highlight; width: 72px; activate => { root.failure = 0; } }
         }
         if !root.wide : Rectangle {
