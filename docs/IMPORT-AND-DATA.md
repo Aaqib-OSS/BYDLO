@@ -96,8 +96,8 @@ ca, cert, key, tls-auth, tls-crypt. Внешние файлы, плагины, �
   Допустимы `dns`, `presharedkey`, `keepalive`, `allowedips`. По умолчанию AllowedIPs
   включает IPv4 и IPv6 целиком. Спецсимволы в ключах кодируются через percent-encoding.
 - `generate` возвращает JSON в `Secret<String>`. Версии схем берутся из
-  [файла компонентов](../components/components.lock.json). Пока там только версии схем.
-  Сведения об архивах и контрольные суммы относятся к #553.
+  [файла компонентов](../components/components.lock.json), где также указаны
+  архивы движков и их контрольные суммы SHA-256.
 - Для обоих движков предусмотрены VLESS, VMess, Trojan, Shadowsocks, SOCKS и HTTP(S).
   Hysteria 2, TUIC и WireGuard реализованы в генераторе sing-box. Параметры AWG
   требуют отдельного движка. DNS из файла WireGuard не применяется к системе.

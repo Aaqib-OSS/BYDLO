@@ -25,7 +25,7 @@ impl Routing<'static> {
     pub const EXCEPT_RUSSIAN: Self = Self::ExceptRussian(&["ru", "su", "xn--p1ai"]);
 }
 
-#[derive(Debug, Error, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Error, PartialEq, Eq)]
 pub enum Error {
     #[error("unsupported component schema")]
     Schema,

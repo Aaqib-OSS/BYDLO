@@ -1,4 +1,78 @@
 {
-  "sing-box": {"schema": "1.14.9"},
-  "xray": {"schema": "26.11.9"}
+  "sing-box": {
+    "schema": "1.14.9",
+    "source": "https://codeload.github.com/SagerNet/sing-box/tar.gz/refs/tags/v1.14.9",
+    "source_sha256": "0ab5b568826632ee4e38354b269bf30d6737ac20639c48da03d4bc8c191beef3",
+    "license": "GPL-3.0-or-later",
+    "assets": {
+      "windows-x86_64": {
+        "url": "https://github.com/SagerNet/sing-box/releases/download/v1.14.9/sing-box-1.14.9-windows-amd64.zip",
+        "size": 33253213,
+        "sha256": "51fe912f6b357aca1863a747e9e521603c922fdc1557eecbef5f1271186c76f1"
+      },
+      "windows-aarch64": {
+        "url": "https://github.com/SagerNet/sing-box/releases/download/v1.14.9/sing-box-1.14.9-windows-arm64.zip",
+        "size": 29745918,
+        "sha256": "6b7e7f617d02b80d62ea6c8feac940cfa476fd6c3006d75365caa38014a07d2d"
+      },
+      "linux-x86_64": {
+        "url": "https://github.com/SagerNet/sing-box/releases/download/v1.14.9/sing-box-1.14.9-linux-amd64.tar.gz",
+        "size": 32066841,
+        "sha256": "24cadd90f6907ea0c5786a7dd61a3bfc1aa6b6fd0c4455fcf8737b57f6018f33"
+      },
+      "linux-aarch64": {
+        "url": "https://github.com/SagerNet/sing-box/releases/download/v1.14.9/sing-box-1.14.9-linux-arm64.tar.gz",
+        "size": 29467651,
+        "sha256": "4b5430e10694163a03abe0781213a4e1d9120394c21b65edcd6337d1b3a0d505"
+      },
+      "macos-x86_64": {
+        "url": "https://github.com/SagerNet/sing-box/releases/download/v1.14.9/sing-box-1.14.9-darwin-amd64.tar.gz",
+        "size": 31851050,
+        "sha256": "fd04b6a862e146e63d0669d2f94d390e128023a6a0290f25a16f243457d1a4c6"
+      },
+      "macos-aarch64": {
+        "url": "https://github.com/SagerNet/sing-box/releases/download/v1.14.9/sing-box-1.14.9-darwin-arm64.tar.gz",
+        "size": 29489461,
+        "sha256": "eabde74438348b7e4566515eb76a7b575578fd38578189ecbd98586e50c462b5"
+      }
+    }
+  },
+  "xray": {
+    "schema": "26.11.9",
+    "source": "https://codeload.github.com/XTLS/Xray-core/tar.gz/refs/tags/v26.11.9",
+    "source_sha256": "d5a47bed1b85e1cdfe3cb2f88a02e2db7144f0f8bee541d20b84fafa8fdf6c8d",
+    "license": "MPL-2.0",
+    "assets": {
+      "windows-x86_64": {
+        "url": "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-windows-64.zip",
+        "size": 16697596,
+        "sha256": "1262522266337b824f07beb8e1375786b437683b3890105469088f8e17e0a69d"
+      },
+      "windows-aarch64": {
+        "url": "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-windows-arm64-v8a.zip",
+        "size": 15008516,
+        "sha256": "9fdd48ff890e54ffdc37f92df9037c940fe4d4f914755b70cc644b97e9678a83"
+      },
+      "linux-x86_64": {
+        "url": "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip",
+        "size": 16754078,
+        "sha256": "b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82"
+      },
+      "linux-aarch64": {
+        "url": "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-arm64-v8a.zip",
+        "size": 15231921,
+        "sha256": "64ed6858982a7f5eb85d88b811089063bd4f17561f4c8f44e0f1dc8e6f6430be"
+      },
+      "macos-x86_64": {
+        "url": "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-macos-64.zip",
+        "size": 16509590,
+        "sha256": "488963e676e06f5e48547f9dd38116aaca8de4234959b4272ae8f284e658dfd0"
+      },
+      "macos-aarch64": {
+        "url": "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-macos-arm64-v8a.zip",
+        "size": 15319055,
+        "sha256": "233f0c66681cd0726f81a6b2b6ed6a5710869e312047b522e46ed53035bebd26"
+      }
+    }
+  }
 }
