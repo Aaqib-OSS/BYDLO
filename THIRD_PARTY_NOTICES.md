@@ -18,15 +18,18 @@ BYDLO распространяется по лицензии GPL-3.0-or-later.
 Движки и инструменты, которыми будет управлять 0.9, — отдельные upstream-программы, которые BYDLO не переписывает
 ([ADR-0003](docs/adr/0003-engine-delivery.md)): [sing-box](https://github.com/SagerNet/sing-box),
 [Xray-core](https://github.com/XTLS/Xray-core), [amneziawg-go](https://github.com/amnezia-vpn/amneziawg-go),
-[OpenVPN](https://github.com/OpenVPN/openvpn), [Zapret](https://github.com/bol-van/zapret) со стратегиями
+[OpenVPN](https://github.com/OpenVPN/openvpn), [zapret2](https://github.com/bol-van/zapret2) со стратегиями
 [Flowseal](https://github.com/Flowseal/zapret-discord-youtube).
-Для двух необязательных движков версии, ссылки на архивы и SHA-256 зафиксированы
+Для необязательных компонентов версии, ссылки на архивы и SHA-256 зафиксированы
 в [components.lock.json](components/components.lock.json).
 
 | Движок и исходный код | Лицензия |
 |---|---|
 | [sing-box 1.14.9](https://github.com/SagerNet/sing-box/tree/v1.14.9) | [GPL-3.0-or-later](https://github.com/SagerNet/sing-box/blob/v1.14.9/LICENSE) |
 | [Xray-core 26.11.9](https://github.com/XTLS/Xray-core/tree/v26.11.9) | [MPL-2.0](https://github.com/XTLS/Xray-core/blob/v26.11.9/LICENSE) |
+| [zapret2 1.0.7](https://github.com/bol-van/zapret2/tree/v1.0.7) | [MIT](https://github.com/bol-van/zapret2/blob/v1.0.7/docs/LICENSE.txt) |
+| [WinDivert](https://github.com/basil00/WinDivert) в составе zapret2 для Windows | [LGPL-3.0 или GPL-2.0](https://github.com/basil00/WinDivert/blob/master/LICENSE) на выбор |
+| [Стратегии Flowseal 2.0.0](https://github.com/Flowseal/zapret-discord-youtube/tree/2.0.0) | [MIT](https://github.com/Flowseal/zapret-discord-youtube/blob/2.0.0/LICENSE.txt) |
 
 Офлайн-комплект содержит исходники движков в `sources/` и тексты лицензий в `licenses/`.
 В комплекте Xray для Windows также есть [Wintun](https://www.wintun.net/) и его лицензия.

@@ -19,6 +19,12 @@ pub const MAX_FRAME: usize = 1024 * 1024;
 pub enum TunEngine {
     SingBox,
     Xray,
+    /// Reserved for #560. The helper refuses it until a platform backend exists.
+    #[serde(rename = "amneziawg")]
+    AmneziaWg,
+    /// Reserved for #560. The helper refuses it until a platform backend exists.
+    #[serde(rename = "openvpn")]
+    OpenVpn,
 }
 
 /// A generated engine configuration. It may hold credentials, so it has no `Debug` output.
