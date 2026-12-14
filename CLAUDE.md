@@ -124,7 +124,7 @@ Windows, Linux and macOS plus `cargo deny`. Android comes after 0.9.0.
 ## 5. UI rules
 
 - Beauty and simplicity first: three tabs — VPN, Инструменты (Tools), Настройки (Settings); a big connect button on
-  the VPN tab; advanced options hidden under *Advanced*. The UI framework is decided by the prototype (ADR-0002).
+  the VPN tab; advanced options hidden under *Advanced*. The UI framework is Slint (ADR-0002).
 - Themes are local only (light / dark / system, accent, palette); no remote theme catalog.
 - All user-visible strings go through localization, Russian and English. Add both languages.
 
