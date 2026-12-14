@@ -8,7 +8,8 @@
 
 ## Автоматические тесты
 
-Запускаются локально (`./scripts/check.sh`) и в CI (`.github/workflows/rust.yml`) на Windows, Linux и macOS.
+Запускаются локально (`./scripts/check.sh`) и в CI (`.github/workflows/rust.yml`) на Windows и Linux; в PR код для macOS
+проверяется кросс-clippy на Linux, тесты на macOS идут в `main`, ночью и вручную.
 Они **никогда** не запускают движки, не открывают реальные соединения и не меняют систему:
 `BYDLO_SAFE_DEV=1` и Mock-режим включены и локально через `scripts/env.*`, и в CI.
 
