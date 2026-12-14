@@ -92,6 +92,8 @@ jobs:
             echo "BYDLO_E2E_TLS=1"
             echo "BYDLO_E2E_CERT=$dir/cert.pem"
             echo "BYDLO_E2E_KEY=$dir/key.pem"
+            # Xray may prefer Go's bundled roots; make it read the system store with the test CA.
+            echo "GODEBUG=x509usefallbackroots=0"
           } >> "$GITHUB_ENV"
       - name: Loopback connections
         env:
