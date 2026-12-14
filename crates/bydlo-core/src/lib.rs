@@ -10,6 +10,7 @@ pub mod config_import;
 pub mod generate;
 pub mod import;
 pub mod legacy04;
+pub mod openvpn;
 pub mod profile;
 pub mod redaction;
 pub mod tunnel_import;

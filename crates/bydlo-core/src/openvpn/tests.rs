@@ -1,0 +1,224 @@
+use super::*;
+use proptest::prelude::*;
+
+const CA: &str = "<ca>\n-----BEGIN CERTIFICATE-----\nTUlJQ2Zha2VjYQ==\n-----END CERTIFICATE-----\n</ca>\n";
+const CERT: &str = "<cert>\nCertificate:\n    Data: text dump is dropped\n-----BEGIN CERTIFICATE-----\nTUlJQ2Zha2VjZXJ0\n-----END CERTIFICATE-----\n</cert>\n";
+const KEY: &str = "<key>\n-----BEGIN PRIVATE KEY-----\nZmFrZS1wcml2YXRlLWtleQ==\n-----END PRIVATE KEY-----\n</key>\n";
+const TLS_CRYPT: &str = "<tls-crypt>\n#\n# 2048 bit OpenVPN static key\n#\n-----BEGIN OpenVPN Static key V1-----\n0123456789abcdeffedcba9876543210\n-----END OpenVPN Static key V1-----\n</tls-crypt>\n";
+
+fn base() -> String {
+    format!(
+        "# provider export\nclient\ndev tun\nproto udp\nremote vpn.example.org 1194\nremote 192.0.2.10 443 tcp ; fallback\n\
+         nobind\npersist-key\npersist-tun\nremote-cert-tls server\ncipher AES-256-GCM\nauth SHA256\nverb 4\n\
+         {CA}{CERT}{KEY}{TLS_CRYPT}"
+    )
+}
+
+#[test]
+fn canonical_output_matches_snapshot_and_parses_again() {
+    let config = parse(&base()).unwrap();
+    let text = config.render();
+    assert_eq!(
+        text.expose(),
+        &include_str!("openvpn.snap").replace("\r\n", "\n")
+    );
+    let again = parse(text.expose()).unwrap();
+    assert_eq!(again.render().expose(), text.expose());
+    let summary = config.summary();
+    assert_eq!(summary.remotes.len(), 2);
+    assert_eq!(summary.remotes[1].proto, Some(Proto::Tcp));
+    assert!(summary.client_certificate && !summary.login);
+}
+
+#[test]
+fn script_hooks_plugins_and_control_interfaces_are_forbidden() {
+    for line in [
+        "script-security 2",
+        "up /tmp/x.sh",
+        "down x",
+        "route-up x",
+        "route-pre-down x",
+        "ipchange x",
+        "tls-verify x",
+        "auth-user-pass-verify x via-env",
+        "client-connect x",
+        "learn-address x",
+        "plugin openvpn-plugin-auth-pam.so login",
+        "management 127.0.0.1 7505",
+        "management-hold",
+        "management-query-passwords",
+        "config other.ovpn",
+        "cd /etc/openvpn",
+        "daemon",
+        "chroot /",
+        "user nobody",
+        "setenv FORWARD_COMPATIBLE 1",
+        "log /var/log/x",
+        "writepid /run/x",
+        "dev-node MyTap",
+        "windows-driver wintun",
+    ] {
+        assert!(
+            matches!(parse(&format!("{}{line}\n", base())), Err(Error::Forbidden(_))),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn file_references_are_refused_and_inline_material_is_required() {
+    for line in [
+        "ca ca.crt",
+        "cert client.crt",
+        "key client.key",
+        "tls-auth ta.key 1",
+        "tls-crypt tc.key",
+        "tls-crypt-v2 c.key",
+        "pkcs12 c.p12",
+        "auth-user-pass creds.txt",
+        "askpass pass.txt",
+        "crl-verify crl.pem",
+        "secret static.key",
+        "dh dh.pem",
+    ] {
+        assert!(
+            matches!(parse(&format!("{}{line}\n", base())), Err(Error::ExternalFile(_))),
+            "{line}"
+        );
+    }
+    let without_ca = base().replace(CA, "");
+    assert_eq!(parse(&without_ca).err(), Some(Error::Missing("<ca>")));
+    let without_key = base().replace(KEY, "");
+    assert!(matches!(parse(&without_key), Err(Error::Conflict(_))));
+    let no_auth = base().replace(KEY, "").replace(CERT, "");
+    assert!(matches!(parse(&no_auth), Err(Error::Missing(_))));
+    let both = format!("{}<tls-auth>\n-----BEGIN OpenVPN Static key V1-----\nab\n-----END OpenVPN Static key V1-----\n</tls-auth>\n", base());
+    assert!(matches!(parse(&both), Err(Error::Conflict(_))));
+}
+
+#[test]
+fn malformed_or_smuggled_blocks_are_refused() {
+    let cases = [
+        // Directive hidden inside key material.
+        base().replace("ZmFrZS1wcml2YXRlLWtleQ==", "up /bin/sh"),
+        // Unterminated block.
+        format!("{}<ca>\n-----BEGIN CERTIFICATE-----\nYQ==\n", base().replace(CA, "")),
+        // Wrong PEM label for the block.
+        base().replace("BEGIN PRIVATE KEY", "BEGIN CERTIFICATE"),
+        // Encrypted private key needs a passphrase file.
+        base().replace(
+            "ZmFrZS1wcml2YXRlLWtleQ==",
+            "Proc-Type: 4,ENCRYPTED\nZmFrZQ==",
+        ),
+        // Unknown block.
+        format!("{}<connection>\nremote x 1\n</connection>\n", base()),
+        // Duplicate block.
+        format!("{}{CA}", base()),
+        // Text on the tag line.
+        base().replace("<ca>\n", "<ca> plugin x\n"),
+        // Nested tags.
+        base().replace("TUlJQ2Zha2VjYQ==", "</cert>"),
+    ];
+    for case in cases {
+        assert!(parse(&case).is_err(), "{case}");
+    }
+}
+
+#[test]
+fn quoting_controls_and_unknown_directives_are_refused() {
+    for line in [
+        "verify-x509-name \"CN=server\" name",
+        "remote 'vpn.example.org' 1194",
+        "remote vpn.example.org 1194 udp extra",
+        "remote vpn.example.org 0",
+        "remote bad/host 1194",
+        "dev tap",
+        "proto icmp",
+        "cipher BF-CBC",
+        "auth MD5",
+        "route 10.0.0.0 255.0.0.0 $(id)",
+        "dhcp-option DNS not-an-ip",
+        "redirect-gateway def1 unknown",
+        "http-proxy proxy.example.org 8080",
+        "pull-filter ignore route",
+        "--up x",
+        "ifconfig 10.0.0.1 10.0.0.2",
+        "verb 3\u{0}",
+        "remote vpn.example.org 1194\rup x",
+        "remote вход.example 1194",
+    ] {
+        assert!(parse(&format!("{}{line}\n", base())).is_err(), "{line:?}");
+    }
+    assert!(matches!(parse(&base().replace("dev tun\n", "")), Err(Error::Missing("dev tun"))));
+    assert!(matches!(parse(&base().replace("client\n", "")), Err(Error::Missing("client"))));
+    assert!(parse(&"x".repeat(MAX_INPUT + 1)).is_err());
+}
+
+#[test]
+fn default_port_and_proto_apply_to_bare_remotes() {
+    let text = base()
+        .replace("remote vpn.example.org 1194\n", "port 1300\nremote vpn.example.org\n")
+        .replace("proto udp\n", "proto tcp-client\n");
+    let config = parse(&text).unwrap();
+    let summary = config.summary();
+    assert_eq!(summary.remotes[0].port.get(), 1300);
+    assert_eq!(summary.proto, Proto::Tcp);
+    assert!(config.render().expose().contains("remote vpn.example.org 1300\n"));
+}
+
+#[test]
+fn logins_live_only_in_the_secret_and_never_in_errors_or_summary() {
+    let text = base().replace(KEY, "").replace(CERT, "") + "auth-user-pass\n";
+    let mut config = parse(&text).unwrap();
+    assert!(config.needs_credentials());
+    assert!(config.render_windows("BYDLO-OpenVPN").is_err());
+    assert!(config.set_credentials("alice", " padded").is_err());
+    assert!(config.set_credentials("alice", "</auth-user-pass>").is_err());
+    config.set_credentials("alice", "private-password").unwrap();
+    let rendered = config.render();
+    assert!(rendered.expose().contains("<auth-user-pass>\nalice\nprivate-password\n</auth-user-pass>\n"));
+    assert!(!rendered.expose().contains("\nauth-user-pass\n"));
+    let again = parse(rendered.expose()).unwrap();
+    assert!(!again.needs_credentials());
+    assert!(!format!("{:?}", again.summary()).contains("alice"));
+    let bad = rendered.expose().replace("private-password", "private-password\nthird");
+    let error = parse(&bad).err().unwrap().to_string();
+    assert!(!error.contains("private") && !error.contains("alice"));
+}
+
+#[test]
+fn windows_configuration_adds_fixed_settings_only_for_valid_adapters() {
+    let config = parse(&base()).unwrap();
+    let text = config.render_windows("BYDLO-OpenVPN").unwrap();
+    let tail = text.expose().rsplit("</tls-crypt>\n").next().unwrap();
+    assert_eq!(
+        tail,
+        "windows-driver ovpn-dco\ndev-node BYDLO-OpenVPN\nscript-security 1\nverb 3\nauth-retry none\n"
+    );
+    for adapter in ["", "a b", "x\nup y", &"a".repeat(65)] {
+        assert!(config.render_windows(adapter).is_err());
+    }
+    // The helper never accepts its own additions back as input.
+    assert!(parse(text.expose()).is_err());
+}
+
+proptest! {
+    #[test]
+    fn parser_never_panics(input in ".{0,512}") {
+        let _ = parse(&input);
+    }
+
+    #[test]
+    fn appended_lines_never_widen_the_rendered_config(line in "[ -~]{0,80}") {
+        if let Ok(config) = parse(&format!("{}{line}\n", base())) {
+            let text = config.render();
+            let again = parse(text.expose()).unwrap();
+            let rendered = again.render();
+            prop_assert_eq!(rendered.expose(), text.expose());
+            for word in FORBIDDEN {
+                let found = text.expose().lines().any(|l| l.split_ascii_whitespace().next() == Some(*word));
+                prop_assert!(!found);
+            }
+        }
+    }
+}
