@@ -279,8 +279,13 @@ name = "bydlo-helper"
 version = "0.9.0-dev"
 dependencies = [
  "anyhow",
+ "bydlo-core",
  "bydlo-ipc",
  "bydlo-runtime",
+ "getrandom 0.4.4",
+ "process-wrap",
+ "serde",
+ "serde_json",
  "tempfile",
  "tokio",
  "windows-service",
@@ -338,6 +343,8 @@ dependencies = [
  "tokio-tungstenite",
  "ureq",
  "url",
+ "windows-service",
+ "windows-sys 0.61.2",
  "zeroize",
  "zip",
 ]

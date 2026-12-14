@@ -11,6 +11,9 @@ use std::path::Path;
 /// Planning is read-only. All mutations including TUN creation must pass
 /// through Backend::replace so the before-image is durable before each write.
 pub trait Platform: Backend {
+    fn alive(&self) -> bool {
+        true
+    }
     fn plan(
         engine: TunEngine,
         version: &str,
@@ -57,6 +60,9 @@ impl<B: Platform> Network<B> {
     }
 }
 impl<B: Platform> Services for Network<B> {
+    fn alive(&self) -> bool {
+        self.activity == Activity::Tun && self.lease.backend().alive()
+    }
     fn activity(&self) -> Activity {
         self.activity
     }

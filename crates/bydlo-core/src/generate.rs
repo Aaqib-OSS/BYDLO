@@ -1,10 +1,12 @@
 //! Pure engine configuration. No engine execution or system routing here.
+mod device;
 use crate::{
     config_import::Engine,
     profile::{Credentials, ImportedProfile, Protocol, Secret},
     tunnel_import::WireGuard,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+pub use device::windows_tun;
 use serde_json::{Value, json};
 use std::num::NonZeroU16;
 use thiserror::Error;

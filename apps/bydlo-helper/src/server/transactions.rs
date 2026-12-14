@@ -14,6 +14,7 @@ type Snapshot = (Resource, u8);
 struct Fake {
     values: Arc<Mutex<[u8; 4]>>,
     fail_restore: Arc<AtomicBool>,
+    exited: Arc<AtomicBool>,
     partial: bool,
 }
 impl Backend for Fake {
@@ -41,6 +42,9 @@ impl Backend for Fake {
     }
 }
 impl Platform for Fake {
+    fn alive(&self) -> bool {
+        !self.exited.load(Ordering::SeqCst)
+    }
     fn plan(_: TunEngine, _: &str, _: &Config) -> Result<Vec<Snapshot>, Refusal> {
         Ok(vec![(Tun, 1), (Route, 1), (Dns, 1), (Proxy, 1)])
     }
@@ -108,6 +112,33 @@ fn partial_start_never_leaves_a_session_or_secret_in_the_journal() {
     );
 }
 
+#[test]
+fn engine_exit_releases_the_owner_before_the_next_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let os = Fake::default();
+    let mut net = Network::open(dir.path(), os.clone(), policy()).unwrap();
+    let mut owner = Connection::default();
+    owner.handle(&policy(), &mut net, &HELLO);
+    assert_eq!(
+        owner.handle(&policy(), &mut net, &start()).0,
+        Response::Done
+    );
+    os.exited.store(true, Ordering::SeqCst);
+    assert_eq!(
+        owner.handle(&policy(), &mut net, &Request::Status {}).0,
+        Response::Status {
+            activity: Activity::Idle
+        }
+    );
+    assert_eq!(*os.values.lock().unwrap(), [0; 4]);
+    os.exited.store(false, Ordering::SeqCst);
+    let mut next = Connection::default();
+    next.handle(&policy(), &mut net, &HELLO);
+    assert_eq!(next.handle(&policy(), &mut net, &start()).0, Response::Done);
+    owner.disconnect(&mut net);
+    assert_eq!(net.activity(), Activity::Tun);
+    next.disconnect(&mut net);
+}
 #[test]
 fn stale_connection_cannot_stop_a_new_owner() {
     let dir = tempfile::tempdir().unwrap();

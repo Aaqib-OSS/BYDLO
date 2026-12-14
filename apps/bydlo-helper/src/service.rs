@@ -1,5 +1,5 @@
 //! Windows service control: report status to the SCM and stop the server on request.
-use crate::{dispatch::Unavailable, install::WINDOWS_SERVICE, owner::Owner, server};
+use crate::{install::WINDOWS_SERVICE, owner::Owner, server};
 use anyhow::{Context, Result};
 use bydlo_runtime::safety::SafetyPolicy;
 use std::{
@@ -66,8 +66,9 @@ fn service_main(_: Vec<OsString>) {
         .build()
         .map(|runtime| {
             runtime.block_on(async {
+                let network = crate::windows_tun::open(policy)?;
                 tokio::select! {
-                    result = server::serve(owner, policy, Unavailable) => result,
+                    result = server::serve(owner, policy, network) => result,
                     _ = stopped => Ok(()),
                 }
             })

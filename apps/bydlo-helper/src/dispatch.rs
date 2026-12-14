@@ -8,6 +8,9 @@ use bydlo_runtime::{
 
 /// Privileged operations. Every method runs only after the safety policy allowed it.
 pub trait Services {
+    fn alive(&self) -> bool {
+        true
+    }
     fn activity(&self) -> Activity;
     fn start_tun(
         &mut self,
@@ -102,6 +105,9 @@ impl Connection {
                 );
             }
             Request::Status {} => {
+                if self.owns_tun && !services.alive() {
+                    self.disconnect(services);
+                }
                 return (
                     Response::Status {
                         activity: services.activity(),

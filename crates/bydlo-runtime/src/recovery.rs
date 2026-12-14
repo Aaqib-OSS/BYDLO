@@ -108,6 +108,10 @@ impl<B: Backend> Lease<B> {
             backend,
         })
     }
+    /// Read-only liveness checks must not bypass the journal for mutations.
+    pub fn backend(&self) -> &B {
+        &self.backend
+    }
     fn save(&self) -> Result<(), Error> {
         let bytes = serde_json::to_vec(&self.journal).map_err(|_| Error::Invalid)?;
         atomic(&self.path, &bytes).map_err(|_| Error::Storage)
@@ -263,7 +267,25 @@ impl ProxyLease {
 
 /// Settings → Restore network. Never stop an active engine or reset the OS.
 pub fn restore_network(policy: SafetyPolicy) -> Result<Report, Error> {
-    ProxyLease::open(policy)?.restore()
+    let report = ProxyLease::open(policy)?.restore()?;
+    #[cfg(windows)]
+    {
+        use crate::engines::{Error as EngineError, windows_helper};
+        let mut report = report;
+        match std::thread::Builder::new()
+            .spawn(windows_helper::restore)
+            .ok()
+            .and_then(|task| task.join().ok())
+        {
+            Some(Ok(true)) => report.restored.push(Resource::Tun),
+            Some(Ok(false)) => (),
+            Some(Err(EngineError::Busy)) => return Err(Error::Active),
+            _ => report.retry.push(Resource::Tun),
+        }
+        Ok(report)
+    }
+    #[cfg(not(windows))]
+    Ok(report)
 }
 
 #[cfg(test)]
