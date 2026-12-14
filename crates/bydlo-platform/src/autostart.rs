@@ -1,0 +1,275 @@
+//! Start BYDLO at the current user's login. Per-user entries only: never machine-wide
+//! startup entries, services, scheduled tasks or policies.
+//!
+//! The entry formats are plain functions and are tested on every OS. Only the Windows
+//! registry access is OS-specific; tests use [`RunValues`] fakes and temporary directories.
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+/// Name of the login entry on every OS.
+pub const ENTRY_NAME: &str = "BYDLO";
+const LAUNCH_AGENT_LABEL: &str = "org.bydlo.desktop";
+
+/// What the login entry runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaunchCommand {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+}
+
+impl LaunchCommand {
+    fn parts(&self) -> io::Result<Vec<&str>> {
+        let program = self.program.to_str().ok_or(io::ErrorKind::InvalidInput)?;
+        if program.is_empty() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let parts: Vec<&str> = std::iter::once(program)
+            .chain(self.args.iter().map(String::as_str))
+            .collect();
+        if parts.iter().any(|part| part.chars().any(char::is_control)) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        Ok(parts)
+    }
+}
+
+pub trait Autostart {
+    /// Whether BYDLO's login entry exists.
+    fn is_enabled(&self) -> io::Result<bool>;
+    /// Create or replace the login entry.
+    fn enable(&self, command: &LaunchCommand) -> io::Result<()>;
+    /// Remove the login entry. Removing a missing entry succeeds.
+    fn disable(&self) -> io::Result<()>;
+}
+
+fn write_replacing(path: &Path, contents: &str) -> io::Result<()> {
+    let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    fs::create_dir_all(dir)?;
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(".tmp");
+    fs::write(&temp, contents)?;
+    fs::rename(&temp, path).inspect_err(|_| {
+        let _ = fs::remove_file(&temp);
+    })
+}
+
+fn remove_if_present(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
+/// `$XDG_CONFIG_HOME/autostart/bydlo.desktop` (Linux and other freedesktop systems).
+#[derive(Debug)]
+pub struct XdgAutostart {
+    pub dir: PathBuf,
+}
+
+impl XdgAutostart {
+    fn file(&self) -> PathBuf {
+        self.dir.join("bydlo.desktop")
+    }
+}
+
+/// `Exec` value: every part quoted, with the escaping of the Desktop Entry spec applied
+/// first for the quoted argument and then for the string value.
+fn desktop_exec(parts: &[&str]) -> String {
+    parts
+        .iter()
+        .map(|part| {
+            let mut quoted = String::from('"');
+            for c in part.chars() {
+                match c {
+                    '"' | '`' | '$' => quoted.extend(['\\', '\\', c]),
+                    '\\' => quoted.push_str("\\\\\\\\"),
+                    '%' => quoted.push_str("%%"),
+                    _ => quoted.push(c),
+                }
+            }
+            quoted.push('"');
+            quoted
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn desktop_entry(command: &LaunchCommand) -> io::Result<String> {
+    Ok(format!(
+        "[Desktop Entry]\nType=Application\nName={ENTRY_NAME}\nExec={}\nIcon=bydlo\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
+        desktop_exec(&command.parts()?)
+    ))
+}
+
+impl Autostart for XdgAutostart {
+    fn is_enabled(&self) -> io::Result<bool> {
+        self.file().try_exists()
+    }
+    fn enable(&self, command: &LaunchCommand) -> io::Result<()> {
+        write_replacing(&self.file(), &desktop_entry(command)?)
+    }
+    fn disable(&self) -> io::Result<()> {
+        remove_if_present(&self.file())
+    }
+}
+
+/// `~/Library/LaunchAgents/org.bydlo.desktop.plist` (macOS), loaded by launchd at login.
+#[derive(Debug)]
+pub struct LaunchAgent {
+    pub dir: PathBuf,
+}
+
+impl LaunchAgent {
+    fn file(&self) -> PathBuf {
+        self.dir.join(format!("{LAUNCH_AGENT_LABEL}.plist"))
+    }
+}
+
+fn xml_text(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            _ => escaped.push(c),
+        }
+    }
+    escaped
+}
+
+fn launch_agent_plist(command: &LaunchCommand) -> io::Result<String> {
+    let arguments: String = command
+        .parts()?
+        .iter()
+        .map(|part| format!("\t\t<string>{}</string>\n", xml_text(part)))
+        .collect();
+    Ok(format!(
+        concat!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+            "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" ",
+            "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n",
+            "<plist version=\"1.0\">\n<dict>\n",
+            "\t<key>Label</key>\n\t<string>{label}</string>\n",
+            "\t<key>ProgramArguments</key>\n\t<array>\n{arguments}\t</array>\n",
+            "\t<key>RunAtLoad</key>\n\t<true/>\n",
+            "\t<key>ProcessType</key>\n\t<string>Interactive</string>\n",
+            "</dict>\n</plist>\n"
+        ),
+        label = LAUNCH_AGENT_LABEL,
+        arguments = arguments,
+    ))
+}
+
+impl Autostart for LaunchAgent {
+    fn is_enabled(&self) -> io::Result<bool> {
+        self.file().try_exists()
+    }
+    fn enable(&self, command: &LaunchCommand) -> io::Result<()> {
+        write_replacing(&self.file(), &launch_agent_plist(command)?)
+    }
+    fn disable(&self) -> io::Result<()> {
+        remove_if_present(&self.file())
+    }
+}
+
+/// Values of `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
+pub trait RunValues {
+    fn get(&self, name: &str) -> io::Result<Option<String>>;
+    fn set(&self, name: &str, value: &str) -> io::Result<()>;
+    /// Deleting a missing value succeeds.
+    fn delete(&self, name: &str) -> io::Result<()>;
+}
+
+/// The Windows `Run` entry. An entry disabled in Task Manager still counts as present.
+#[derive(Debug)]
+pub struct RunKey<R> {
+    pub values: R,
+}
+
+/// One argument quoted so that `CommandLineToArgvW` returns it unchanged.
+fn windows_argument(arg: &str) -> String {
+    let mut quoted = String::from('"');
+    let mut backslashes = 0;
+    for c in arg.chars() {
+        match c {
+            '\\' => backslashes += 1,
+            '"' => {
+                quoted.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
+                quoted.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                quoted.extend(std::iter::repeat_n('\\', backslashes));
+                quoted.push(c);
+                backslashes = 0;
+            }
+        }
+    }
+    quoted.extend(std::iter::repeat_n('\\', backslashes * 2));
+    quoted.push('"');
+    quoted
+}
+
+fn windows_command_line(command: &LaunchCommand) -> io::Result<String> {
+    let parts = command.parts()?;
+    // The program name is parsed without escapes, so it may not contain quotes.
+    if parts[0].contains('"') {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut line = format!("\"{}\"", parts[0]);
+    for arg in &parts[1..] {
+        line.push(' ');
+        line.push_str(&windows_argument(arg));
+    }
+    Ok(line)
+}
+
+impl<R: RunValues> Autostart for RunKey<R> {
+    fn is_enabled(&self) -> io::Result<bool> {
+        Ok(self.values.get(ENTRY_NAME)?.is_some())
+    }
+    fn enable(&self, command: &LaunchCommand) -> io::Result<()> {
+        self.values.set(ENTRY_NAME, &windows_command_line(command)?)
+    }
+    fn disable(&self) -> io::Result<()> {
+        self.values.delete(ENTRY_NAME)
+    }
+}
+
+#[cfg(windows)]
+mod registry;
+#[cfg(windows)]
+pub use registry::CurrentUserRun;
+
+/// The login entry of the current user on this OS.
+#[cfg(windows)]
+pub fn current_user() -> Option<impl Autostart> {
+    Some(RunKey {
+        values: CurrentUserRun,
+    })
+}
+
+/// The login entry of the current user on this OS.
+#[cfg(target_os = "macos")]
+pub fn current_user() -> Option<impl Autostart> {
+    let home = directories::BaseDirs::new()?.home_dir().to_owned();
+    Some(LaunchAgent {
+        dir: home.join("Library").join("LaunchAgents"),
+    })
+}
+
+/// The login entry of the current user on this OS.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn current_user() -> Option<impl Autostart> {
+    let config = directories::BaseDirs::new()?.config_dir().to_owned();
+    Some(XdgAutostart {
+        dir: config.join("autostart"),
+    })
+}
+
+#[cfg(test)]
+mod tests;
