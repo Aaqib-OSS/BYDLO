@@ -9,7 +9,7 @@
 //! re-executes the current executable as the proxy guardian.
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bydlo_core::{
-    config_import::Engine as Kind,
+    engine::Engine as Kind,
     generate::{self, Mode, Routing},
     import::parse_link,
 };

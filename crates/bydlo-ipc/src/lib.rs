@@ -24,7 +24,8 @@ pub const UNIX_SOCKET: &str = "/var/run/bydlo-helper.sock";
 #[cfg(not(target_os = "macos"))]
 pub const UNIX_SOCKET: &str = "/run/bydlo-helper.sock";
 
-/// Engines the helper may start for device mode.
+/// Engines the helper may start for device mode: a closed subset of the component catalog.
+/// Wire names equal the catalog identifiers (checked by a runtime test).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TunEngine {

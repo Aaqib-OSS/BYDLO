@@ -1,6 +1,7 @@
 //! One UTF-8 test case per process for stdin-based fuzzers.
 use bydlo_core::{
-    config_import::{Engine, custom_json},
+    engine::Engine,
+    config_import::{custom_json},
     generate::{Mode, Routing, generate},
     import::parse_link,
 };

@@ -39,7 +39,7 @@ impl Runner for Fake {
                 });
             }
         };
-        assert_eq!(req.version, generate::schema(kind).unwrap());
+        assert_eq!(req.version, kind.schema());
         assert!(req.config.expose().contains("\"tun\""));
         Ok(Child {
             stops: self.stops.clone(),

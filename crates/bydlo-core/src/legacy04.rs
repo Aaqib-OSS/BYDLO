@@ -5,7 +5,7 @@
 //! [`crate::import::parse_link`], so migrated profiles pass exactly the validation of a
 //! fresh import. Anything 0.9 does not support is reported, never silently dropped.
 use crate::{
-    config_import::Engine,
+    engine::Engine,
     generate::{self, Mode, Routing},
     import::parse_link,
     profile::{ImportedProfile, Secret},

@@ -437,3 +437,16 @@ fn walk(root: &Path) -> Vec<String> {
     }
     out
 }
+
+#[test]
+fn helper_wire_names_match_catalog_identifiers() {
+    use bydlo_ipc::TunEngine;
+    for (engine, id) in [
+        (TunEngine::SingBox, Id::SingBox),
+        (TunEngine::Xray, Id::Xray),
+        (TunEngine::AmneziaWg, Id::AmneziaWg),
+        (TunEngine::OpenVpn, Id::OpenVpn),
+    ] {
+        assert_eq!(serde_json::to_value(engine).unwrap(), id.as_str());
+    }
+}

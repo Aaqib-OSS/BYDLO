@@ -14,7 +14,7 @@ use crate::{
     safety::{EngineMode, GuardedAction, SafetyError, SafetyPolicy, ensure_process_allows},
 };
 use bydlo_core::{
-    config_import::Engine as Kind,
+    engine::Engine as Kind,
     generate::{self, Mode, Routing},
     openvpn,
     profile::{Credentials, ImportedProfile, Protocol, Secret},

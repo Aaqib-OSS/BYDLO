@@ -278,7 +278,7 @@ fn encrypted_profiles_are_bound_to_their_original_destination() {
     saved.profile.name = Some("Renamed".into());
     let restored = vault.unlock_profile(&saved).unwrap();
     let config = bydlo_core::generate::generate(
-        bydlo_core::config_import::Engine::SingBox,
+        bydlo_core::engine::Engine::SingBox,
         &restored,
         bydlo_core::generate::Mode::Tun,
         bydlo_core::generate::Routing::All,

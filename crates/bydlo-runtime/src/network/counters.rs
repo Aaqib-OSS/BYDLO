@@ -1,7 +1,7 @@
 //! Local engine IPC. Only a running desktop session can create this client.
 //! No DNS, redirects, system proxy, remote URLs, credentials in logs or persistent history.
 use crate::safety::{GuardedAction, SafetyPolicy};
-use bydlo_core::{config_import::Engine, profile::Secret};
+use bydlo_core::{engine::Engine, profile::Secret};
 use prost::Message;
 use serde::Deserialize;
 use serde_json::json;

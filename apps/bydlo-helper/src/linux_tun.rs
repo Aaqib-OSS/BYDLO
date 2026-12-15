@@ -11,7 +11,7 @@ use crate::{
     linux_net::{self, Address, Cidr, DnsMode, Family, Net, Policy, System},
     network::Platform,
 };
-use bydlo_core::{config_import::Engine, generate, profile::Secret};
+use bydlo_core::{engine::Engine, generate, profile::Secret};
 use bydlo_ipc::{Config, Refusal, TunEngine};
 use bydlo_runtime::{
     recovery::{Backend, Resource},

@@ -1,5 +1,6 @@
 use bydlo_core::{
-    config_import::{Engine, clash, custom_json},
+    engine::Engine,
+    config_import::{clash, custom_json},
     import::parse_qr_image,
     tunnel_import::wireguard_link,
 };

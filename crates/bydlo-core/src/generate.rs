@@ -2,7 +2,7 @@
 mod amneziawg;
 mod device;
 use crate::{
-    config_import::Engine,
+    engine::Engine,
     profile::{Credentials, ImportedProfile, Protocol, Secret},
     tunnel_import::WireGuard,
 };
@@ -43,20 +43,6 @@ pub enum Error {
     Rules,
 }
 type Result<T> = std::result::Result<T, Error>;
-pub fn schema(engine: Engine) -> Result<String> {
-    let lock: Value =
-        serde_json::from_str(include_str!("../../../components/components.lock.json"))
-            .map_err(|_| Error::Schema)?;
-    let (key, supported) = match engine {
-        Engine::SingBox => ("sing-box", "1.14.9"),
-        Engine::Xray => ("xray", "26.11.9"),
-    };
-    lock[key]["schema"]
-        .as_str()
-        .filter(|s| *s == supported)
-        .map(str::to_owned)
-        .ok_or(Error::Schema)
-}
 
 const LOCAL: &[&str] = &[
     "10.0.0.0/8",
@@ -70,7 +56,6 @@ const LOCAL: &[&str] = &[
     "fe80::/10",
 ];
 fn base(engine: Engine, mode: Mode, routing: Routing<'_>) -> Result<Value> {
-    schema(engine)?;
     let mut doc = match engine {
         Engine::SingBox => {
             let inbound = match mode {
