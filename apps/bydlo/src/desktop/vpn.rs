@@ -1,0 +1,193 @@
+use super::{
+    Desktop, Notice, Phase,
+    import::{Import, PendingLogin, update_profiles},
+};
+use bydlo_runtime::{
+    desktop::{self, Profiles, Session, SessionStats},
+    engines::{Error, State},
+    safety::SafetyPolicy,
+    storage::Store,
+};
+use slint::ComponentHandle;
+use std::{cell::RefCell, rc::Rc, sync::Arc};
+use tokio::runtime::Runtime;
+
+pub(super) fn bind(ui: &Desktop, policy: SafetyPolicy, state: Rc<RefCell<Vpn>>, store: Arc<Store>) {
+    openvpn_actions(ui, policy, state.clone(), store.clone());
+    let weak = ui.as_weak();
+    ui.on_toggle(move || {
+        if let Some(ui) = weak.upgrade() {
+            state.borrow_mut().toggle(&ui, policy, &store);
+        }
+    });
+}
+
+#[derive(Default)]
+pub(super) struct Vpn {
+    pub(super) profiles: Profiles,
+    pub(super) session: Option<Session>,
+    pub(super) previous: Option<SessionStats>,
+    pub(super) login: Option<PendingLogin>,
+}
+
+impl Vpn {
+    pub(super) fn stop(&mut self, runtime: &Runtime) {
+        if let Some(mut session) = self.session.take() {
+            session.stop();
+            let _ = runtime.block_on(session.task);
+        }
+    }
+
+    pub(super) fn toggle(&mut self, ui: &Desktop, policy: SafetyPolicy, store: &Store) {
+        if !ui.get_can_toggle() {
+            return;
+        }
+        if let Some(session) = self.session.as_mut() {
+            session.stop();
+            ui.set_phase(Phase::Stopping);
+            return;
+        }
+        ui.set_notice(Notice::None);
+        if ui.get_safe() && !ui.get_mock() {
+            ui.set_notice(Notice::SafetyLock);
+            return;
+        }
+        self.session = self
+            .profiles
+            .connect(ui.get_selected() as usize, policy, ui.prefs(), store);
+        if self.session.is_some() {
+            ui.set_phase(Phase::Connecting);
+        }
+    }
+
+    pub(super) fn poll(&mut self, ui: &Desktop) {
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        if session.task.is_finished() {
+            let result = tokio::runtime::Handle::current().block_on(&mut session.task);
+            self.session = None;
+            self.previous = None;
+            ui.set_phase(Phase::Idle);
+            let error = match result {
+                Ok(Ok(())) => return,
+                Ok(Err(Error::Missing(_))) => Notice::EngineMissing,
+                Ok(Err(Error::Safety(_))) => Notice::SafetyLock,
+                Ok(Err(Error::Proxy)) => Notice::ProxyRecoveryRequired,
+                Ok(Err(Error::DriverRequired)) => Notice::DriverRequired,
+                Ok(Err(Error::Unsupported)) => Notice::OpenvpnUnsupported,
+                Ok(Err(Error::OpenVpnMissing)) => Notice::OpenvpnMissing,
+                Ok(Err(Error::HelperRequired)) => Notice::HelperRequired,
+                _ => Notice::ConnectionFailed,
+            };
+            ui.set_notice(error);
+        } else {
+            let phase = match session.state() {
+                State::Running => Phase::Connected,
+                State::Stopping => Phase::Stopping,
+                _ => Phase::Connecting,
+            };
+            if phase != ui.get_phase() {
+                ui.set_phase(phase);
+            }
+            if phase != Phase::Connected {
+                self.previous = None;
+                return;
+            }
+            let stats = session.stats();
+            if self
+                .previous
+                .is_none_or(|prev| prev.seconds != stats.seconds)
+            {
+                let t = stats.seconds;
+                ui.set_elapsed(format!("{:02}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60).into());
+            }
+            if self.previous.is_none_or(|prev| prev.bytes != stats.bytes) {
+                ui.set_received(format_bytes(stats.bytes.map(|v| v.0)).into());
+                ui.set_sent(format_bytes(stats.bytes.map(|v| v.1)).into());
+            }
+            self.previous = Some(stats);
+        }
+    }
+}
+
+/// Login for an imported OpenVPN file and the consented DCO driver setup.
+fn openvpn_actions(ui: &Desktop, policy: SafetyPolicy, vpn: Rc<RefCell<Vpn>>, store: Arc<Store>) {
+    let weak = ui.as_weak();
+    let state = vpn.clone();
+    ui.on_login_submit(move |user, password| {
+        let Some(ui) = weak.upgrade() else { return };
+        let Some((mut config, name)) = state.borrow_mut().login.take() else {
+            return;
+        };
+        if config.set_credentials(&user, &password).is_err() {
+            ui.set_notice(Notice::InvalidLogin);
+            return;
+        }
+        match desktop::openvpn_import(*config, name) {
+            Ok(data) => {
+                update_profiles(&ui, state.clone(), store.clone(), Some(Import::Ready(data)))
+            }
+            Err(_) => ui.set_notice(Notice::OpenvpnRejected),
+        }
+    });
+    ui.on_login_cancel(move || {
+        vpn.borrow_mut().login.take();
+    });
+    let weak = ui.as_weak();
+    ui.on_install_driver(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        if ui.get_driver_busy() || ui.get_phase() != Phase::Idle {
+            return;
+        }
+        ui.set_driver_busy(true);
+        ui.set_notice(Notice::None);
+        let weak = weak.clone();
+        tokio::task::spawn_blocking(move || {
+            let notice = match bydlo_runtime::engines::install_openvpn_driver(policy) {
+                Ok(()) => Notice::DriverInstalled,
+                Err(Error::Safety(_)) => Notice::SafetyLock,
+                Err(Error::Unsupported) => Notice::OpenvpnUnsupported,
+                Err(Error::OpenVpnMissing) => Notice::OpenvpnMissing,
+                Err(Error::HelperRequired) => Notice::HelperRequired,
+                Err(_) => Notice::DriverInstallFailed,
+            };
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.set_driver_busy(false);
+                ui.set_notice(notice);
+            });
+        });
+    });
+}
+
+fn format_bytes(value: Option<u64>) -> String {
+    let Some(bytes) = value else {
+        return "—".into();
+    };
+    let mut size = bytes as f64;
+    let mut unit = "B";
+    for next in ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB"] {
+        if size < 1024.0 {
+            break;
+        }
+        unit = next;
+        size /= 1024.0;
+    }
+    if unit == "B" {
+        format!("{bytes} B")
+    } else {
+        format!("{size:.1} {unit}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unavailable_traffic_is_distinct_from_zero() {
+        assert_eq!(format_bytes(None), "—");
+        assert_eq!(format_bytes(Some(0)), "0 B");
+        assert_eq!(format_bytes(Some(1536)), "1.5 KiB");
+        assert_eq!(format_bytes(Some(1048576)), "1.0 MiB");
+    }
+}
