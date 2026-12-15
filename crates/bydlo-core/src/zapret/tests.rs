@@ -114,7 +114,8 @@ fn linux_rules_and_profiles_agree() {
             let nft = plan.nft.as_ref().unwrap();
             assert!(nft.create.starts_with("create table inet bydlo_zapret\n"));
             assert!(nft.create.contains("meta mark & 0x40000000 != 0 return"));
-            assert_eq!(nft.remove, "delete table inet bydlo_zapret\n");
+            assert_eq!(nft.remove, NFT_REMOVE);
+            assert!(NFT_REMOVE.contains(&format!("delete table inet {TABLE}\n")));
             assert_eq!(&plan.args[..2], ["--qnum=21770", "--fwmark=0x40000000"]);
             let profiles: Vec<_> = plan.args.split(|a| a == "--new").collect();
             assert_eq!(profiles.len(), 2);

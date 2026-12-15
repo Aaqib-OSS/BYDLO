@@ -471,12 +471,17 @@ fn tools(ui: &Desktop, policy: SafetyPolicy, journal: Journal) -> Rc<RefCell<Opt
 /// Zapret runs in the helper. Returns the poll step for the UI timer.
 fn zapret(ui: &Desktop) -> Box<dyn Fn(&Desktop)> {
     use bydlo_runtime::zapret::Platform;
-    let strategies = Platform::Windows.strategies();
+    let platform = if cfg!(windows) {
+        Platform::Windows
+    } else {
+        Platform::Linux
+    };
+    let strategies = platform.strategies();
     let labels: Vec<slint::SharedString> = strategies.iter().map(|s| s.label().into()).collect();
     ui.set_zap_strategies(Rc::new(slint::VecModel::from(labels)).into());
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     let slot = Rc::new(RefCell::new(None::<bydlo_runtime::zapret::ZapretSession>));
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     let state = slot.clone();
     let weak = ui.as_weak();
     ui.on_zapret(move || {
@@ -486,17 +491,20 @@ fn zapret(ui: &Desktop) -> Box<dyn Fn(&Desktop)> {
         if mock {
             ui.set_zap(!ui.get_zap());
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         if !mock {
-            use bydlo_runtime::zapret::{GameFilter, Settings, Strategy, ZapretSession};
+            use bydlo_runtime::zapret::{GameFilter, Settings, ZapretSession};
             if ui.get_zap_busy() {
                 return;
             }
+            let picked = usize::try_from(ui.get_zap_strategy())
+                .ok()
+                .and_then(|i| strategies.get(i));
+            let Some(&strategy) = picked.or(strategies.first()) else {
+                return;
+            };
             let settings = Settings {
-                strategy: usize::try_from(ui.get_zap_strategy())
-                    .ok()
-                    .and_then(|i| strategies.get(i).copied())
-                    .unwrap_or(Strategy::GENERAL),
+                strategy,
                 game_filter: match ui.get_zap_game() {
                     1 => GameFilter::Tcp,
                     2 => GameFilter::Udp,
@@ -538,7 +546,7 @@ fn zapret(ui: &Desktop) -> Box<dyn Fn(&Desktop)> {
             }
         }
     });
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     return Box::new(move |ui: &Desktop| {
         if slot.borrow().as_ref().is_some_and(|s| s.is_finished()) {
             slot.borrow_mut().take();
@@ -546,7 +554,7 @@ fn zapret(ui: &Desktop) -> Box<dyn Fn(&Desktop)> {
             ui.set_failure(28);
         }
     });
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     Box::new(|_: &Desktop| {})
 }
 
@@ -705,6 +713,7 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
     ui.set_mock(policy.engine_mode() == EngineMode::Mock);
     ui.set_safe(policy.is_safe_dev());
     ui.set_windows(cfg!(windows));
+    ui.set_zap_supported(cfg!(any(windows, target_os = "linux")));
     let mut prefs = Preferences::load(&store).ok();
     if let Some(p) = &prefs {
         ui.configure(p);

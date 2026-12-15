@@ -11,6 +11,8 @@
 
 #[cfg(target_os = "linux")]
 mod linux_host;
+#[cfg(target_os = "linux")]
+mod linux_zapret_host;
 #[cfg(windows)]
 mod windows_awg;
 #[cfg(windows)]
@@ -75,10 +77,15 @@ fn execute(command: Command, policy: SafetyPolicy) -> Result<()> {
 #[cfg(target_os = "linux")]
 fn serve(owner: Owner, policy: SafetyPolicy) -> Result<()> {
     let network = linux_host::open(policy).context("cannot open the helper journal")?;
+    // `open` verified the root-owned helper directory and created the state directory.
+    let exe = std::env::current_exe().context("cannot locate the helper binary")?;
+    let dir = exe.parent().context("helper binary has no directory")?;
+    let zapret = linux_zapret_host::open(policy, dir.to_owned(), linux_host::STATE_DIR.into());
+    let services = bydlo_helper::zapret::WithZapret::new(network, zapret);
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
-        .block_on(server::serve(owner, policy, network))
+        .block_on(server::serve(owner, policy, services))
         .context("helper server stopped")
 }
 
