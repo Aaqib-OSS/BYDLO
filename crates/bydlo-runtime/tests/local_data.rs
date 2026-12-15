@@ -6,7 +6,7 @@ use bydlo_core::{
 use bydlo_platform::{KeyStore, KeyringUnavailable};
 use bydlo_runtime::{
     network::{Client, Purpose, RequestError, Transport, Trigger},
-    storage::{Loaded, SavedProfile, State, Store, StoreError},
+    storage::{Accent, Language, Loaded, SavedProfile, Settings, State, Store, StoreError, Theme},
     vault::{Vault, VaultError},
 };
 use std::{
@@ -28,14 +28,14 @@ fn migrate_and_recover_without_overwriting_original() {
     let Loaded::Current(mut state) = store.load().unwrap() else {
         panic!()
     };
-    assert_eq!(state.settings.language.as_deref(), Some("ru"));
+    assert_eq!(state.settings.language, Some(Language::Ru));
     assert!(!state.settings.auto_update_subscriptions);
-    state.settings.language = Some("en".into());
+    state.settings.language = Some(Language::En);
     store.save(&state).unwrap();
     assert!(matches!(store.load(),Ok(Loaded::Current(s)) if s==state));
     fs::write(&path, "broken").unwrap();
     assert!(
-        matches!(store.load(),Ok(Loaded::Recovered(s)) if s.settings.language.as_deref()==Some("ru"))
+        matches!(store.load(),Ok(Loaded::Recovered(s)) if s.settings.language==Some(Language::Ru))
     );
     assert!(matches!(store.save(&state), Err(StoreError::Damaged)));
     assert_eq!(fs::read_to_string(&path).unwrap(), "broken");
@@ -48,6 +48,85 @@ fn migrate_and_recover_without_overwriting_original() {
             .any(|e| fs::read(e.path()).unwrap() == b"broken")
     );
 }
+#[test]
+fn desktop_import_without_state_is_one_time_and_keeps_valid_fields() {
+    for (flag, language) in [(true, Language::En), (false, Language::Ru)] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().into());
+        let path = dir.path().join("desktop.json");
+        fs::write(
+            &path,
+            format!(r#"{{"english":{flag},"theme":3,"accent":2,"tinted":true}}"#),
+        )
+        .unwrap();
+        let settings = store.settings().unwrap();
+        assert_eq!(settings.language, Some(language));
+        assert_eq!(settings.theme, Theme::System);
+        assert_eq!(settings.accent, Accent::Copper);
+        assert!(settings.tinted);
+        fs::write(path, r#"{"theme":1}"#).unwrap();
+        assert_eq!(store.settings().unwrap(), settings);
+    }
+}
+
+#[test]
+fn v2_and_desktop_merge_without_losing_profiles_or_subscription_settings() {
+    for desktop in [
+        r#"{"language":"en","theme":2,"accent":1,"tray":true,"retry":true,"bypass":true,"system_proxy":true}"#,
+        "broken",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().into());
+        let path = dir.path().join("state.json");
+        let profile = parse_link("socks://example.org:1080").unwrap().profile;
+        let old = serde_json::json!({"version":2,"state":{
+            "settings":{"language":"ru","auto_update_subscriptions":true},
+            "profiles":[{"id":"one","profile":profile}]
+        }});
+        fs::write(&path, old.to_string()).unwrap();
+        fs::write(dir.path().join("desktop.json"), desktop).unwrap();
+        let settings = store.settings().unwrap();
+        assert!(settings.auto_update_subscriptions);
+        if desktop == "broken" {
+            assert_eq!(settings.language, Some(Language::Ru));
+            assert_eq!(settings.theme, Theme::System);
+        } else {
+            assert_eq!(settings.language, Some(Language::En));
+            assert_eq!(settings.theme, Theme::Dark);
+            assert_eq!(settings.accent, Accent::Jade);
+            assert!(settings.tray && settings.retry && settings.bypass && settings.system_proxy);
+        }
+        let doc: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(doc["version"], 3);
+        assert_eq!(
+            fs::read_to_string(dir.path().join("state.bak")).unwrap(),
+            old.to_string()
+        );
+        store
+            .save_desktop(Settings {
+                theme: Theme::Light,
+                ..Settings::default()
+            })
+            .unwrap();
+        let Loaded::Current(state) = store.load().unwrap() else {
+            panic!()
+        };
+        assert_eq!(state.settings.theme, Theme::Light);
+        assert!(state.settings.auto_update_subscriptions);
+        assert_eq!(
+            state.profiles,
+            [SavedProfile {
+                id: "one".into(),
+                profile
+            }]
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("desktop.json")).unwrap(),
+            desktop
+        );
+    }
+}
+
 #[test]
 fn newer_state_with_changed_layout_blocks_recovery_and_save() {
     let dir = tempfile::tempdir().unwrap();

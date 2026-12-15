@@ -1,11 +1,11 @@
 use crate::tray::{self, Action, MenuState};
 use bydlo_runtime::{
     components::{Component, Engine, Id, Package},
-    desktop::{self, Preferences, ProfileError, Profiles, Session, SessionStats, openvpn},
+    desktop::{self, ProfileError, Profiles, Session, SessionStats, openvpn},
     engines::{Error, State},
     network::Client,
     safety::{EngineMode, SafetyPolicy},
-    storage::Store,
+    storage::{Accent, Language as AppLanguage, Settings, Store, StoreError, Theme},
     tg_ws::TgWsProxy,
 };
 use slint::{CloseRequestResponse, ComponentHandle};
@@ -32,22 +32,31 @@ mod generated {
 use generated::{Desktop, Language, Notice, Phase, ProfileRow};
 
 impl Desktop {
-    fn prefs(&self) -> Preferences {
-        Preferences {
-            language: match self.get_language() {
-                Language::Ru => desktop::Language::Ru,
-                Language::En => desktop::Language::En,
+    fn prefs(&self) -> Settings {
+        Settings {
+            language: Some(match self.get_language() {
+                Language::Ru => AppLanguage::Ru,
+                Language::En => AppLanguage::En,
+            }),
+            theme: match self.get_theme() {
+                1 => Theme::Light,
+                2 => Theme::Dark,
+                _ => Theme::System,
             },
-            theme: self.get_theme(),
-            accent: self.get_accent(),
+            accent: match self.get_accent() {
+                1 => Accent::Jade,
+                2 => Accent::Copper,
+                _ => Accent::Iris,
+            },
             tinted: self.get_tinted(),
             tray: self.get_minimize(),
             retry: self.get_retry(),
             bypass: self.get_except_ru(),
             system_proxy: self.get_system_proxy(),
+            ..Settings::default()
         }
     }
-    fn configure(&self, p: &Preferences) -> Result<(), slint::SelectBundledTranslationError> {
+    fn configure(&self, p: &Settings) -> Result<(), slint::SelectBundledTranslationError> {
         self.set_app_version(
             concat!(
                 env!("CARGO_PKG_VERSION_MAJOR"),
@@ -60,9 +69,9 @@ impl Desktop {
         if let Ok(package) = Package::current(Id::OpenVpn) {
             self.set_openvpn_version(package.version().into());
         }
-        self.apply_language(match p.language {
-            desktop::Language::Ru => Language::Ru,
-            desktop::Language::En => Language::En,
+        self.apply_language(match p.language.unwrap_or_default() {
+            AppLanguage::Ru => Language::Ru,
+            AppLanguage::En => Language::En,
         })?;
         let weak = self.as_weak();
         self.on_select_language(move |language| {
@@ -72,8 +81,8 @@ impl Desktop {
                 ui.set_notice(Notice::LanguageSwitchFailed);
             }
         });
-        self.set_theme(p.theme);
-        self.set_accent(p.accent);
+        self.set_theme(p.theme as i32);
+        self.set_accent(p.accent as i32);
         self.set_tinted(p.tinted);
         self.set_minimize(p.tray);
         self.set_retry(p.retry);
@@ -758,8 +767,8 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
     ui.set_safe(policy.is_safe_dev());
     ui.set_windows(cfg!(windows));
     ui.set_zap_supported(cfg!(any(windows, target_os = "linux")));
-    let mut prefs = Preferences::load(&store).ok();
-    ui.configure(prefs.as_ref().unwrap_or(&Preferences::default()))?;
+    let prefs = store.settings().ok();
+    ui.configure(prefs.as_ref().unwrap_or(&Settings::default()))?;
     if prefs.is_none() {
         ui.set_notice(Notice::PreferencesSaveFailed);
     }
@@ -840,8 +849,9 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
     let telegram = tg.clone();
     let timer = slint::Timer::default();
     let writable = prefs.is_some();
+    let mut prefs = ui.prefs();
     let writes = Rc::new(RefCell::new(
-        None::<tokio::task::JoinHandle<std::io::Result<()>>>,
+        None::<tokio::task::JoinHandle<Result<(), StoreError>>>,
     ));
     let pending = writes.clone();
     timer.start(
@@ -877,10 +887,12 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
             {
                 ui.set_notice(Notice::PreferencesSaveFailed);
             }
-            if writable && saving.is_none() && prefs.as_ref() != Some(&current) {
-                prefs = Some(current.clone());
+            if writable && saving.is_none() && prefs != current {
+                prefs = current.clone();
                 let store = data.clone();
-                *saving = Some(tokio::task::spawn_blocking(move || current.save(&store)));
+                *saving = Some(tokio::task::spawn_blocking(move || {
+                    store.save_desktop(current)
+                }));
             }
             if let Some(text) = journal.take_update() {
                 ui.set_journal(text.into());
@@ -901,7 +913,7 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
         let _ = runtime.block_on(task);
     }
     if writable {
-        ui.prefs().save(&store)?;
+        store.save_desktop(ui.prefs())?;
     }
     result?;
     Ok(())
@@ -1041,16 +1053,25 @@ mod tests {
         let _guard = runtime.enter();
         let policy = SafetyPolicy::from_sources(|_| None, ["--mock"]);
         let ui = Desktop::new().unwrap();
-        ui.configure(&Preferences::default()).unwrap();
+        let imported = Settings {
+            language: Some(AppLanguage::En),
+            theme: Theme::Dark,
+            accent: Accent::Jade,
+            ..Settings::default()
+        };
+        ui.configure(&imported).unwrap();
+        assert_eq!(ui.get_status(), "Disconnected");
+        assert_eq!(ui.prefs(), imported);
+        ui.configure(&Settings::default()).unwrap();
         assert_eq!(ui.get_status(), "Отключено");
         assert_eq!(ui.menu().labels, ["Открыть", "Подключить", "Выйти"]);
         ui.invoke_select_language(Language::En);
         assert_eq!(ui.get_status(), "Disconnected");
-        assert_eq!(ui.prefs().language, desktop::Language::En);
+        assert_eq!(ui.prefs().language, Some(AppLanguage::En));
         assert_eq!(ui.menu().labels, ["Open", "Connect", "Quit"]);
         ui.invoke_select_language(Language::Ru);
         assert_eq!(ui.get_status(), "Отключено");
-        assert_eq!(ui.prefs().language, desktop::Language::Ru);
+        assert_eq!(ui.prefs().language, Some(AppLanguage::Ru));
         ui.set_mock(true);
         ui.set_windows(true);
         let mut vpn = Vpn::default();

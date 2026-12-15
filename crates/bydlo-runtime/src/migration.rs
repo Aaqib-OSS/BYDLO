@@ -2,7 +2,7 @@
 //! only read. A marker in the 0.9 data directory stops later runs, so profiles the user
 //! deletes in 0.9 do not come back.
 use crate::{
-    storage::{Loaded, State, Store, StoreError, atomic},
+    storage::{Language, Loaded, State, Store, StoreError, atomic},
     vault::{Vault, VaultError},
 };
 use bydlo_core::legacy04::{self, DocumentError, SkipReason};
@@ -146,7 +146,7 @@ pub fn migrate<K: KeyStore>(
         && let Some(settings) = read_optional(&legacy.join("settings.json"))?
     {
         report.language = legacy04::language(&settings);
-        state.settings.language.clone_from(&report.language);
+        state.settings.language = report.language.as_deref().and_then(Language::from_code);
     }
     store.save(&state)?;
     if !report.retry_possible() {

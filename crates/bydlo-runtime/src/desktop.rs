@@ -3,7 +3,7 @@ use crate::{
     components::Engine as Kind,
     engines::{self, Connection, Engine},
     safety::SafetyPolicy,
-    storage::{Loaded, Store, StoreError, atomic, writer_lock},
+    storage::{Loaded, Settings, Store, StoreError, writer_lock},
     vault::{Vault, VaultError},
 };
 pub use bydlo_core::import::{Subscription, parse_qr_image, parse_subscription};
@@ -34,9 +34,7 @@ use bydlo_core::{
     generate::{Mode, Routing},
     profile::{ImportedProfile, Protocol},
 };
-use serde::{Deserialize, Serialize};
 use std::{
-    io,
     net::{Ipv4Addr, SocketAddrV4},
     num::NonZeroU16,
     sync::Arc,
@@ -46,63 +44,6 @@ use tokio::sync::{oneshot, watch};
 
 pub const LOCAL_PROXY: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 10808);
 
-#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Language {
-    #[default]
-    Ru,
-    En,
-}
-
-// Earlier desktop.json files stored the language as an "english" flag.
-fn read_language<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Language, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Stored {
-        Code(Language),
-        Legacy(bool),
-    }
-    Ok(match Stored::deserialize(input)? {
-        Stored::Code(language) => language,
-        Stored::Legacy(true) => Language::En,
-        Stored::Legacy(false) => Language::Ru,
-    })
-}
-
-#[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Preferences {
-    #[serde(alias = "english", deserialize_with = "read_language")]
-    pub language: Language,
-    pub theme: i32,
-    pub accent: i32,
-    pub tinted: bool,
-    pub tray: bool,
-    pub retry: bool,
-    pub bypass: bool,
-    pub system_proxy: bool,
-}
-impl Preferences {
-    pub fn load(store: &Store) -> io::Result<Self> {
-        match std::fs::read(store.directory().join("desktop.json")) {
-            Ok(bytes) => {
-                let prefs: Self = serde_json::from_slice(&bytes)?;
-                if !(0..=2).contains(&prefs.theme) || !(0..=2).contains(&prefs.accent) {
-                    return Err(io::ErrorKind::InvalidData.into());
-                }
-                Ok(prefs)
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(e) => Err(e),
-        }
-    }
-    pub fn save(&self, store: &Store) -> io::Result<()> {
-        atomic(
-            &store.directory().join("desktop.json"),
-            &serde_json::to_vec(self)?,
-        )
-    }
-}
 pub const MAX_PROFILES: usize = 2048;
 
 #[derive(Debug, thiserror::Error)]
@@ -188,7 +129,7 @@ impl Profiles {
         pinned: Option<(usize, &ImportedProfile)>,
     ) -> Result<(Self, usize), ProfileError> {
         let _guard = writer_lock(store.directory()).map_err(StoreError::Io)?;
-        let Loaded::Current(mut state) = store.load()? else {
+        let Loaded::Current(mut state) = store.load_locked()? else {
             return Err(ProfileError::Recovery);
         };
         let index = state.profiles.len();
@@ -260,7 +201,7 @@ impl Profiles {
         &self,
         index: usize,
         policy: SafetyPolicy,
-        prefs: Preferences,
+        prefs: Settings,
         store: &Store,
     ) -> Option<Session> {
         let profile = self.0.get(index)?.clone();
@@ -423,29 +364,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn preferences_roundtrip_and_future_schema() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::at(dir.path().into());
-        let prefs = Preferences {
-            language: Language::En,
-            theme: 2,
-            tinted: true,
-            ..Default::default()
-        };
-        prefs.save(&store).unwrap();
-        assert_eq!(Preferences::load(&store).unwrap(), prefs);
-        for (flag, language) in [(true, Language::En), (false, Language::Ru)] {
-            std::fs::write(
-                dir.path().join("desktop.json"),
-                format!(r#"{{"english":{flag}}}"#),
-            )
-            .unwrap();
-            assert_eq!(Preferences::load(&store).unwrap().language, language);
-        }
-        std::fs::write(dir.path().join("desktop.json"), r#"{"theme":3}"#).unwrap();
-        assert!(Preferences::load(&store).is_err());
-    }
     #[tokio::test]
     async fn imported_credentials_never_reach_labels_and_mock_disconnects() {
         let mut profiles = Profiles::default();
@@ -457,12 +375,7 @@ mod tests {
         );
         let policy = SafetyPolicy::from_sources(|_| None, ["--mock"]);
         let mut session = profiles
-            .connect(
-                0,
-                policy,
-                Preferences::default(),
-                &Store::at("unused".into()),
-            )
+            .connect(0, policy, Settings::default(), &Store::at("unused".into()))
             .unwrap();
         session
             .state
