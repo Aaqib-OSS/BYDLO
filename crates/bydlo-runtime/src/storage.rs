@@ -8,12 +8,90 @@ use std::{
 };
 use thiserror::Error;
 
-#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    #[default]
+    Ru,
+    En,
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Accent {
+    #[default]
+    Iris,
+    Jade,
+    Copper,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
-    pub language: Option<String>,
+    /// None keeps the default distinct from an explicit choice before 0.4 migration.
+    pub language: Option<Language>,
     pub auto_update_subscriptions: bool,
+    pub theme: Theme,
+    pub accent: Accent,
+    pub tinted: bool,
+    pub tray: bool,
+    pub retry: bool,
+    pub bypass: bool,
+    pub system_proxy: bool,
 }
+
+impl Settings {
+    fn import_desktop(&mut self, bytes: &[u8]) {
+        // Read fields independently so a bad index cannot discard other choices.
+        let Ok(old) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+            return;
+        };
+        self.language = old["language"]
+            .as_str()
+            .and_then(Language::from_code)
+            .or_else(|| {
+                old["english"]
+                    .as_bool()
+                    .map(|en| if en { Language::En } else { Language::Ru })
+            })
+            .or(self.language);
+        self.theme = match old["theme"].as_u64() {
+            Some(1) => Theme::Light,
+            Some(2) => Theme::Dark,
+            _ => Theme::System,
+        };
+        self.accent = match old["accent"].as_u64() {
+            Some(1) => Accent::Jade,
+            Some(2) => Accent::Copper,
+            _ => Accent::Iris,
+        };
+        self.tinted = old["tinted"].as_bool().unwrap_or_default();
+        self.tray = old["tray"].as_bool().unwrap_or_default();
+        self.retry = old["retry"].as_bool().unwrap_or_default();
+        self.bypass = old["bypass"].as_bool().unwrap_or_default();
+        self.system_proxy = old["system_proxy"].as_bool().unwrap_or_default();
+    }
+}
+
+impl Language {
+    pub(crate) fn from_code(code: &str) -> Option<Self> {
+        match code {
+            "ru" => Some(Self::Ru),
+            "en" => Some(Self::En),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SavedProfile {
@@ -85,9 +163,14 @@ struct Document<T> {
     state: T,
 }
 
-const CURRENT_VERSION: u64 = 2;
+const CURRENT_VERSION: u64 = 3;
 
-fn decode(bytes: &[u8]) -> Result<State, StoreError> {
+enum Snapshot {
+    Ready(Loaded),
+    Upgrade(State),
+}
+
+fn decode(bytes: &[u8]) -> Result<Document<State>, StoreError> {
     let doc: Document<serde_json::Value> = serde_json::from_slice(bytes).map_err(|_| {
         // A future schema may change the envelope itself. Check its version
         // before offering recovery, keeping known schemas strict.
@@ -100,26 +183,58 @@ fn decode(bytes: &[u8]) -> Result<State, StoreError> {
             _ => StoreError::Damaged,
         }
     })?;
-    match doc.version {
-        1 => {
-            #[derive(Deserialize)]
-            #[serde(deny_unknown_fields)]
-            struct Legacy {
-                language: Option<String>,
-                profiles: Vec<SavedProfile>,
-            }
-            let old: Legacy = serde_json::from_value(doc.state).map_err(|_| StoreError::Damaged)?;
-            Ok(State {
-                settings: Settings {
-                    language: old.language,
-                    ..Settings::default()
-                },
-                profiles: old.profiles,
-            })
-        }
-        CURRENT_VERSION => serde_json::from_value(doc.state).map_err(|_| StoreError::Damaged),
-        v => Err(StoreError::Version(v)),
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct V1 {
+        language: Option<String>,
+        profiles: Vec<SavedProfile>,
     }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct V2 {
+        settings: V2Settings,
+        profiles: Vec<SavedProfile>,
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct V2Settings {
+        language: Option<String>,
+        auto_update_subscriptions: bool,
+    }
+    let (language, auto_update_subscriptions, profiles) = match doc.version {
+        1 => {
+            let old: V1 = serde_json::from_value(doc.state).map_err(|_| StoreError::Damaged)?;
+            (old.language, false, old.profiles)
+        }
+        2 => {
+            let old: V2 = serde_json::from_value(doc.state).map_err(|_| StoreError::Damaged)?;
+            (
+                old.settings.language,
+                old.settings.auto_update_subscriptions,
+                old.profiles,
+            )
+        }
+        CURRENT_VERSION => {
+            return serde_json::from_value(doc.state)
+                .map(|state| Document {
+                    version: doc.version,
+                    state,
+                })
+                .map_err(|_| StoreError::Damaged);
+        }
+        v => return Err(StoreError::Version(v)),
+    };
+    Ok(Document {
+        version: doc.version,
+        state: State {
+            settings: Settings {
+                language: language.as_deref().and_then(Language::from_code),
+                auto_update_subscriptions,
+                ..Settings::default()
+            },
+            profiles,
+        },
+    })
 }
 impl Store {
     pub fn local() -> Result<Self, StoreError> {
@@ -140,22 +255,80 @@ impl Store {
         self.dir.join("state.bak")
     }
     pub fn load(&self) -> Result<Loaded, StoreError> {
+        match self.snapshot()? {
+            Snapshot::Ready(loaded) => Ok(loaded),
+            Snapshot::Upgrade(_) => {
+                // Re-read under the lock in case another writer upgraded first.
+                let _lock = writer_lock(&self.dir)?;
+                self.load_locked()
+            }
+        }
+    }
+
+    fn snapshot(&self) -> Result<Snapshot, StoreError> {
         match fs::read(self.path()) {
-            Ok(b) => match decode(&b) {
-                Ok(state) => return Ok(Loaded::Current(state)),
+            Ok(bytes) => match decode(&bytes) {
+                Ok(doc) if doc.version == CURRENT_VERSION => {
+                    return Ok(Snapshot::Ready(Loaded::Current(doc.state)));
+                }
+                Ok(doc) => return Ok(Snapshot::Upgrade(doc.state)),
                 Err(StoreError::Damaged) => {}
                 Err(e) => return Err(e),
             },
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 if !self.backup().try_exists()? {
-                    return Ok(Loaded::Current(State::default()));
+                    return if self.dir.join("desktop.json").try_exists()? {
+                        Ok(Snapshot::Upgrade(State::default()))
+                    } else {
+                        Ok(Snapshot::Ready(Loaded::Current(State::default())))
+                    };
                 }
             }
             Err(e) => return Err(e.into()),
         }
         let bytes = fs::read(self.backup()).map_err(|_| StoreError::Damaged)?;
-        decode(&bytes).map(Loaded::Recovered)
+        Ok(Snapshot::Ready(Loaded::Recovered(decode(&bytes)?.state)))
     }
+
+    pub(crate) fn load_locked(&self) -> Result<Loaded, StoreError> {
+        let mut state = match self.snapshot()? {
+            Snapshot::Ready(loaded) => return Ok(loaded),
+            Snapshot::Upgrade(state) => state,
+        };
+        // Publishing v3 marks the import complete. Leave the original file untouched.
+        match fs::read(self.dir.join("desktop.json")) {
+            Ok(bytes) => state.settings.import_desktop(&bytes),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        self.save_locked(&state)?;
+        Ok(Loaded::Current(state))
+    }
+
+    pub fn settings(&self) -> Result<Settings, StoreError> {
+        match self.load()? {
+            Loaded::Current(state) => Ok(state.settings),
+            Loaded::Recovered(_) => Err(StoreError::Damaged),
+        }
+    }
+
+    /// Keep profiles and subscription settings written after the window opened.
+    pub fn save_desktop(&self, mut settings: Settings) -> Result<(), StoreError> {
+        let _lock = writer_lock(&self.dir)?;
+        let Loaded::Current(mut state) = self.load_locked()? else {
+            return Err(StoreError::Damaged);
+        };
+        settings.auto_update_subscriptions = state.settings.auto_update_subscriptions;
+        if state.settings.language.is_none() && settings.language == Some(Language::Ru) {
+            settings.language = None;
+        }
+        if state.settings != settings {
+            state.settings = settings;
+            self.save_locked(&state)?;
+        }
+        Ok(())
+    }
+
     pub fn save(&self, state: &State) -> Result<(), StoreError> {
         let _lock = writer_lock(&self.dir)?;
         self.save_locked(state)
@@ -186,7 +359,7 @@ impl Store {
     /// Call after the user accepts recovery. Never overwrite an unknown newer schema.
     pub fn restore_backup(&self) -> Result<(), StoreError> {
         let _lock = writer_lock(&self.dir)?;
-        if !matches!(self.load()?, Loaded::Recovered(_)) {
+        if !matches!(self.snapshot()?, Snapshot::Ready(Loaded::Recovered(_))) {
             return Err(StoreError::Damaged);
         }
         let bytes = fs::read(self.backup())?;

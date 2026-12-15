@@ -45,7 +45,7 @@ fn legacy_dir() -> tempfile::TempDir {
         format!(r#"{{"Version":1,"Profiles":[{profiles}],"Subscriptions":[{{}}]}}"#),
     )
     .unwrap();
-    fs::write(dir.path().join("settings.json"), r#"{"Language":"ru"}"#).unwrap();
+    fs::write(dir.path().join("settings.json"), r#"{"Language":"en"}"#).unwrap();
     dir
 }
 
@@ -85,7 +85,7 @@ fn profiles_and_language_are_copied_and_the_rest_reported() {
     let report = migrate(&store, &vault, legacy.path(), &secrets(false)).unwrap();
     assert_eq!(report.migrated, 3);
     assert_eq!(report.subscriptions, 1);
-    assert_eq!(report.language.as_deref(), Some("ru"));
+    assert_eq!(report.language.as_deref(), Some("en"));
     assert_eq!(
         report.skipped,
         [Skipped {
@@ -97,7 +97,7 @@ fn profiles_and_language_are_copied_and_the_rest_reported() {
         panic!("recovered");
     };
     assert_eq!(state.profiles.len(), 3);
-    assert_eq!(state.settings.language.as_deref(), Some("ru"));
+    assert_eq!(store.settings().unwrap().language, Some(Language::En));
     let unlocked = vault.unlock_profile(&state.profiles[0]).unwrap();
     assert_eq!(unlocked.profile.host, "example.org");
 
@@ -110,6 +110,19 @@ fn profiles_and_language_are_copied_and_the_rest_reported() {
         migrate(&store, &vault, legacy.path(), &secrets(false)),
         Err(MigrationError::AlreadyDone)
     ));
+}
+
+#[test]
+fn desktop_language_takes_precedence_over_legacy_04() {
+    let legacy = legacy_dir();
+    let data = tempfile::tempdir().unwrap();
+    let store = Store::at(data.path().into());
+    fs::write(data.path().join("desktop.json"), r#"{"english":false}"#).unwrap();
+    let keys = Keys::default();
+    let vault = Vault::new(&store, &keys);
+    let report = migrate(&store, &vault, legacy.path(), &secrets(false)).unwrap();
+    assert_eq!(report.language, None);
+    assert_eq!(store.settings().unwrap().language, Some(Language::Ru));
 }
 
 #[test]
