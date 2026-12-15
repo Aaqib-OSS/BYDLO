@@ -1,4 +1,5 @@
 //! Transactional helper operations. The transport authenticates the owner first.
+pub mod awg;
 pub mod dispatch;
 // Linux device mode. Compiled on Windows too, so its fake-backed tests run on every
 // CI host; only the Linux binary wires it to the real system.

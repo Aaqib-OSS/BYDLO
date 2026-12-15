@@ -110,5 +110,33 @@
         "sha256": "d684dd566ff286a4c4fc5615e06455058859f01e98142e2853468a9509ac3d70"
       }
     }
+  },
+  "amneziawg": {
+    "version": "3.1.20261116",
+    "source": "https://codeload.github.com/amnezia-vpn/amneziawg-go/tar.gz/08fe3d33bbb116be09a6183d02609311b8b0c9e8",
+    "source_sha256": "e33d8a62928222592df23b75356d79e0ea6b590943cbe3a4cfcdf9c357bb416e",
+    "license": "MIT",
+    "assets": {
+      "windows-x86_64": {
+        "url": "https://github.com/endercodezz/BYDLO/releases/download/amneziawg-go-v3.1.20261116/amneziawg-go-3.1.20261116-windows-x86_64.tar.gz",
+        "size": 1664777,
+        "sha256": "462a916c136462cc6e9777ff9a55fad8ad94253677a31e61756a52ec51c742de"
+      },
+      "windows-aarch64": {
+        "url": "https://github.com/endercodezz/BYDLO/releases/download/amneziawg-go-v3.1.20261116/amneziawg-go-3.1.20261116-windows-aarch64.tar.gz",
+        "size": 1430035,
+        "sha256": "0fe367a95ca19742632dba9ce005fa785c30a27478243ea86a9388b666625faa"
+      },
+      "linux-x86_64": {
+        "url": "https://github.com/endercodezz/BYDLO/releases/download/amneziawg-go-v3.1.20261116/amneziawg-go-3.1.20261116-linux-x86_64.tar.gz",
+        "size": 1448297,
+        "sha256": "bc13316a266082b0b1737bd7a5eba6136deb6c5f2cccb0721b8adb37a2536517"
+      },
+      "linux-aarch64": {
+        "url": "https://github.com/endercodezz/BYDLO/releases/download/amneziawg-go-v3.1.20261116/amneziawg-go-3.1.20261116-linux-aarch64.tar.gz",
+        "size": 1329533,
+        "sha256": "3c3c0fb51a2d2ca4252195dcae62dfce239330cf589ffb858c40aa2ff0045714"
+      }
+    }
   }
 }

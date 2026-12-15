@@ -1,7 +1,12 @@
 //! Windows device sessions use one disposable, randomly named adapter per job.
 //! Never change the configuration of an existing interface or kill a stored PID.
+use crate::windows_awg::WindowsAwg;
 use bydlo_core::{generate, profile::Secret};
-use bydlo_helper::network::{Network, Platform};
+use bydlo_helper::awg::Os as _;
+use bydlo_helper::{
+    awg::{self, Awg, Step},
+    network::{Network, Platform},
+};
 use bydlo_ipc::{Config, Refusal, TunEngine};
 use bydlo_runtime::{
     components::{Component, Engine},
@@ -44,7 +49,19 @@ pub(super) fn open(policy: SafetyPolicy) -> io::Result<Network<Windows>> {
             _ => (),
         }
     }
-    Network::open(&state, Windows { dir, running: None }, policy).map_err(io::Error::other)
+    let awg = Awg {
+        os: WindowsAwg::new(dir.clone()),
+    };
+    Network::open(
+        &state,
+        Windows {
+            dir,
+            running: None,
+            awg,
+        },
+        policy,
+    )
+    .map_err(io::Error::other)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -61,6 +78,14 @@ impl PartialEq for Adapter {
     }
 }
 impl Eq for Adapter {}
+
+/// One journal entry. Untagged so sing-box entries keep their original shape.
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(super) enum Change {
+    SingBox(Adapter),
+    Awg(Step),
+}
 struct Running {
     session: u64,
     child: Box<dyn ChildWrapper>,
@@ -69,18 +94,17 @@ struct Running {
 pub(super) struct Windows {
     dir: PathBuf,
     running: Option<Running>,
+    awg: Awg<WindowsAwg>,
 }
 
 #[allow(unsafe_code)]
 fn present(session: u64) -> io::Result<bool> {
+    // Same adapter name as AmneziaWG sessions, so neither engine reuses the other's adapter.
     use windows_sys::Win32::{
         Foundation::{ERROR_INVALID_PARAMETER, ERROR_NOT_FOUND, ERROR_SUCCESS},
         NetworkManagement::{IpHelper::ConvertInterfaceAliasToLuid, Ndis::NET_LUID_LH},
     };
-    let alias: Vec<_> = format!("BYDLO-{session:016x}")
-        .encode_utf16()
-        .chain([0])
-        .collect();
+    let alias: Vec<_> = awg::adapter(session).encode_utf16().chain([0]).collect();
     let mut luid = NET_LUID_LH::default();
     // SAFETY: alias is NUL terminated, luid is a valid out parameter. No mutation.
     match unsafe { ConvertInterfaceAliasToLuid(alias.as_ptr(), &mut luid) } {
@@ -91,6 +115,9 @@ fn present(session: u64) -> io::Result<bool> {
 }
 impl Platform for Windows {
     fn alive(&self) -> bool {
+        if self.awg.os.running() {
+            return self.awg.alive();
+        }
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::{
             Foundation::WAIT_TIMEOUT, System::Threading::WaitForSingleObject,
@@ -106,9 +133,19 @@ impl Platform for Windows {
         let running = unsafe { WaitForSingleObject(child.as_raw_handle(), 0) } == WAIT_TIMEOUT;
         running && matches!(present(job.session), Ok(true))
     }
-    fn plan(engine: TunEngine, version: &str, config: &Config) -> Result<Vec<Adapter>, Refusal> {
-        if engine != TunEngine::SingBox {
-            return Err(Refusal::Unsupported);
+    fn plan(
+        &self,
+        engine: TunEngine,
+        version: &str,
+        config: &Config,
+    ) -> Result<Vec<Change>, Refusal> {
+        match engine {
+            TunEngine::SingBox => (),
+            TunEngine::AmneziaWg => {
+                let steps = self.awg.plan(engine, version, config)?;
+                return Ok(steps.into_iter().map(Change::Awg).collect());
+            }
+            _ => return Err(Refusal::Unsupported),
         }
         let component = Component::current(Engine::SingBox).map_err(|_| Refusal::Component)?;
         if version != component.version() {
@@ -117,29 +154,52 @@ impl Platform for Windows {
         let session = getrandom::u64().map_err(|_| Refusal::Failed)?;
         let checked =
             generate::windows_tun(&config.0, session).map_err(|_| Refusal::InvalidConfig)?;
-        Ok(vec![Adapter {
+        Ok(vec![Change::SingBox(Adapter {
             session,
             up: true,
             config: RefCell::new(Some(checked)),
-        }])
+        })])
     }
 }
 impl Backend for Windows {
-    type Snapshot = Adapter;
-    fn resource(_: &Adapter) -> Resource {
-        Resource::Tun
+    type Snapshot = Change;
+    fn resource(change: &Change) -> Resource {
+        match change {
+            Change::SingBox(_) => Resource::Tun,
+            Change::Awg(step) => Awg::<WindowsAwg>::resource(step),
+        }
     }
-    fn capture(&self, target: &Adapter) -> io::Result<Adapter> {
-        if self.running.is_some() || present(target.session)? {
+    fn capture(&self, target: &Change) -> io::Result<Change> {
+        let target = match target {
+            Change::SingBox(adapter) => adapter,
+            Change::Awg(step) => {
+                if self.running.is_some() {
+                    return Err(io::ErrorKind::AlreadyExists.into());
+                }
+                return self.awg.capture(step).map(Change::Awg);
+            }
+        };
+        if self.running.is_some() || self.awg.os.running() || present(target.session)? {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
-        Ok(Adapter {
+        Ok(Change::SingBox(Adapter {
             session: target.session,
             up: false,
             config: RefCell::default(),
-        })
+        }))
     }
-    fn replace(&mut self, expected: &Adapter, desired: &Adapter) -> io::Result<bool> {
+    fn replace(&mut self, expected: &Change, desired: &Change) -> io::Result<bool> {
+        match (expected, desired) {
+            (Change::SingBox(expected), Change::SingBox(desired)) => {
+                self.replace_sing_box(expected, desired)
+            }
+            (Change::Awg(expected), Change::Awg(desired)) => self.awg.replace(expected, desired),
+            _ => Err(io::ErrorKind::InvalidData.into()),
+        }
+    }
+}
+impl Windows {
+    fn replace_sing_box(&mut self, expected: &Adapter, desired: &Adapter) -> io::Result<bool> {
         SafetyPolicy::from_process()
             .ensure_allowed(GuardedAction::PrivilegedOperation)
             .map_err(io::Error::other)?;
@@ -181,8 +241,6 @@ impl Backend for Windows {
         }
         Ok(true)
     }
-}
-impl Windows {
     fn start(&mut self, session: u64, config: Secret<String>) -> io::Result<()> {
         SafetyPolicy::from_process()
             .ensure_allowed(GuardedAction::StartEngine)
@@ -250,18 +308,32 @@ mod tests {
         .unwrap();
         let request = Config(config.expose().clone());
         let version = generate::schema(Engine::SingBox).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let windows = Windows {
+            dir: dir.path().into(),
+            running: None,
+            awg: Awg {
+                os: WindowsAwg::new(dir.path().into()),
+            },
+        };
         assert!(matches!(
-            Windows::plan(TunEngine::Xray, &version, &request),
+            windows.plan(TunEngine::Xray, &version, &request),
             Err(Refusal::Unsupported)
         ));
         assert!(matches!(
-            Windows::plan(TunEngine::SingBox, "wrong", &request),
+            windows.plan(TunEngine::SingBox, "wrong", &request),
             Err(Refusal::VersionMismatch)
         ));
-        let plan = Windows::plan(TunEngine::SingBox, &version, &request).unwrap();
+        let plan = windows
+            .plan(TunEngine::SingBox, &version, &request)
+            .unwrap();
         let bytes = serde_json::to_string(&plan).unwrap();
         assert!(!bytes.contains("fake-secret"));
-        let restored: Vec<Adapter> = serde_json::from_str(&bytes).unwrap();
-        assert!(restored[0].config.borrow().is_none());
+        // Journals written before AmneziaWG existed still parse as sing-box entries.
+        let restored: Vec<Change> = serde_json::from_str(&bytes).unwrap();
+        assert!(matches!(&restored[0], Change::SingBox(a) if a.config.borrow().is_none()));
+        let step: Change =
+            serde_json::from_str(r#"{"awg":"device","session":1,"up":true}"#).unwrap();
+        assert!(matches!(step, Change::Awg(Step::Device { .. })));
     }
 }

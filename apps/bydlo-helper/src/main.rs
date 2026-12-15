@@ -12,6 +12,8 @@
 #[cfg(target_os = "linux")]
 mod linux_host;
 #[cfg(windows)]
+mod windows_awg;
+#[cfg(windows)]
 mod windows_tun;
 #[cfg(windows)]
 mod windows_zapret;

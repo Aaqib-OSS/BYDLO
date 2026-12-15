@@ -60,6 +60,11 @@ DNS меняется только через systemd-resolved (для интер
 Xray в TUN на Windows не поддерживается: у Xray нет автоматической маршрутизации,
 а helper на Windows пока не управляет маршрутами и DNS. WireGuard и macOS в TUN не реализованы.
 
+AmneziaWG ([ADR-0011](adr/0011-amneziawg.md)): компонент — воспроизводимая сборка upstream
+`amneziawg-go` для Windows и Linux (x86_64 и aarch64). Helper на Windows умеет запускать его через
+журнал отката, но интерфейс ещё не подключён, архивы ещё не опубликованы, ручной проверки не было.
+На Linux helper пока отвечает «не поддерживается»: нужна общая платформа Linux TUN. macOS — не реализовано.
+
 Android — после 0.9.0.
 
 ## BYDLO 0.4
