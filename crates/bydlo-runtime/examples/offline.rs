@@ -1,6 +1,6 @@
 //! Offline release assembly from pre-fetched, pinned inputs. Never starts an engine.
 use bydlo_core::engine::Engine;
-use bydlo_runtime::components::{Component, Id, Package};
+use bydlo_runtime::components::{Id, Package};
 use flate2::{Compression, write::GzEncoder};
 use sha2::{Digest, Sha256};
 use std::{env, fs, io, path::PathBuf};
@@ -63,7 +63,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         (Engine::Xray, "Xray-core-source.tar.gz"),
     ] {
         let id = engine.as_str();
-        let c = Component::current(engine)?;
+        let c = Package::current(engine.into())?;
         let bytes = fs::read(inputs.join(c.filename()))?;
         // Validate the same bytes we ship and extract the upstream license.
         let archive = stage.path().join(c.filename());

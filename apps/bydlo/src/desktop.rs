@@ -374,7 +374,7 @@ fn components(ui: &Desktop, policy: SafetyPolicy, store: &Store, journal: Journa
     let data = store.directory().to_owned();
     for kind in [Engine::SingBox, Engine::Xray] {
         let installed = Component::current(kind)
-            .and_then(|c| c.resolve(&data, None))
+            .and_then(|c| c.package().resolve(&data, None))
             .is_ok();
         if kind == Engine::Xray {
             ui.set_installed_xr(installed);

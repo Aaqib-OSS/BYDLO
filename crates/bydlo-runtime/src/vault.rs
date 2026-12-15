@@ -1,14 +1,15 @@
 //! Authenticated envelope. The operating system only stores the 32-byte key.
-use crate::storage::{Store, atomic};
-use bydlo_core::profile::Secret;
+use crate::storage::{SavedProfile, Store, atomic};
+use bydlo_core::profile::{Credentials, ImportedProfile, Profile, Secret};
 use bydlo_platform::{KeyStore, OsKeyring};
 use chacha20poly1305::{
     KeyInit, XChaCha20Poly1305, XNonce,
     aead::{Aead, OsRng, Payload, rand_core::RngCore},
 };
-use std::{fs, io, path::PathBuf};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, fs, io, path::PathBuf};
 use thiserror::Error;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 const MAGIC: &[u8] = b"BYDLO-vault-1";
 const NONCE: usize = 24;
@@ -105,12 +106,6 @@ impl<K: KeyStore> Vault<K> {
     }
 }
 
-use crate::storage::SavedProfile;
-use bydlo_core::profile::{Credentials, ImportedProfile, Profile};
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use zeroize::Zeroize;
-
 // Private wire format. Never enable serde on Secret or Credentials themselves.
 #[derive(Deserialize, Serialize)]
 enum Auth {
@@ -206,6 +201,14 @@ impl<K: KeyStore> Vault<K> {
         let data = self.read()?;
         serde_json::from_slice(data.expose()).map_err(|_| VaultError::Invalid)
     }
+    fn profiles_or_default(&self) -> Result<Profiles, VaultError> {
+        if self.path.try_exists().map_err(|_| VaultError::Io)? {
+            self.profiles()
+        } else {
+            Ok(Profiles::default())
+        }
+    }
+
     pub(crate) fn unlock_all(
         &self,
         saved: &[SavedProfile],
@@ -231,11 +234,7 @@ impl<K: KeyStore> Vault<K> {
         &self,
         inputs: &[ImportedProfile],
     ) -> Result<Vec<SavedProfile>, VaultError> {
-        let mut data = if self.path.try_exists().map_err(|_| VaultError::Io)? {
-            self.profiles()?
-        } else {
-            Profiles::default()
-        };
+        let mut data = self.profiles_or_default()?;
         let mut saved = Vec::with_capacity(inputs.len());
         for input in inputs {
             let mut id = [0; 16];
@@ -264,11 +263,7 @@ impl<K: KeyStore> Vault<K> {
     ) -> Result<SavedProfile, VaultError> {
         let _lock = crate::storage::writer_lock(self.path.parent().ok_or(VaultError::Io)?)
             .map_err(|_| VaultError::Io)?;
-        let mut data = if self.path.try_exists().map_err(|_| VaultError::Io)? {
-            self.profiles()?
-        } else {
-            Profiles::default()
-        };
+        let mut data = self.profiles_or_default()?;
         let saved = data.insert(id, &input)?;
         self.save_records(&data)?;
         Ok(saved)

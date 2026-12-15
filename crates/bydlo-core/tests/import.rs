@@ -3,7 +3,7 @@ use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
 use bydlo_core::{
-    import::{ImportError as E, parse_link, parse_qr_text, parse_subscription},
+    import::{ImportError as E, parse_link, parse_subscription},
     profile::{Credentials, Protocol},
 };
 use proptest::prelude::*;
@@ -83,7 +83,7 @@ fn shadowsocks_variants() -> Result<(), E> {
 #[test]
 fn invalid_inputs() {
     assert!(matches!(parse_subscription(" \n"), Err(E::Empty)));
-    assert!(matches!(parse_qr_text(""), Err(E::Empty)));
+    assert!(matches!(parse_subscription(""), Err(E::Empty)));
     assert!(matches!(
         parse_link("other://example.net"),
         Err(E::UnknownScheme)
@@ -135,12 +135,11 @@ fn utf8_bom_preserves_first_profile_and_line_numbers() -> Result<(), E> {
         STANDARD.encode(&plain),
         format!("\u{feff}{}", STANDARD.encode(&plain)),
     ] {
-        for result in [parse_subscription(&body)?, parse_qr_text(&body)?] {
-            assert_eq!(result.profiles.len(), 2);
-            assert_eq!(result.profiles[0].profile.port.get(), 443);
-            assert_eq!(result.skipped.len(), 1);
-            assert_eq!(result.skipped[0].number, 3);
-        }
+        let result = parse_subscription(&body)?;
+        assert_eq!(result.profiles.len(), 2);
+        assert_eq!(result.profiles[0].profile.port.get(), 443);
+        assert_eq!(result.skipped.len(), 1);
+        assert_eq!(result.skipped[0].number, 3);
     }
     Ok(())
 }
@@ -149,21 +148,20 @@ fn utf8_bom_preserves_first_profile_and_line_numbers() -> Result<(), E> {
 fn mixed_subscription_keeps_valid_links_and_reports_decoded_positions() -> Result<(), E> {
     let plain = "hy2://ok@example.net:443\r\nwireguard://fake-secret@example.net:1\r\n\r\nvmess://eA==\r\nbroken\r\ntrojan://ok@example.com:80";
     for body in [plain.to_owned(), STANDARD.encode(plain)] {
-        for result in [parse_subscription(&body)?, parse_qr_text(&body)?] {
-            let ports: Vec<_> = result
-                .profiles
-                .iter()
-                .map(|p| p.profile.port.get())
-                .collect();
-            assert_eq!(ports, [443, 80]);
-            assert!(!format!("{:?}", result.skipped).contains("fake-secret"));
-            let errors: Vec<_> = result
-                .skipped
-                .into_iter()
-                .map(|s| (s.number, s.error))
-                .collect();
-            assert_eq!(errors, [(2, E::UnknownScheme), (4, E::Json), (5, E::Link)]);
-        }
+        let result = parse_subscription(&body)?;
+        let ports: Vec<_> = result
+            .profiles
+            .iter()
+            .map(|p| p.profile.port.get())
+            .collect();
+        assert_eq!(ports, [443, 80]);
+        assert!(!format!("{:?}", result.skipped).contains("fake-secret"));
+        let errors: Vec<_> = result
+            .skipped
+            .into_iter()
+            .map(|s| (s.number, s.error))
+            .collect();
+        assert_eq!(errors, [(2, E::UnknownScheme), (4, E::Json), (5, E::Link)]);
     }
     Ok(())
 }
@@ -173,7 +171,7 @@ fn unsupported_subscription_reports_first_nonblank_line() {
     let body = "\nwireguard://example.com\nother://example.net";
     for result in [
         parse_subscription(body),
-        parse_qr_text(&STANDARD.encode(body)),
+        parse_subscription(&STANDARD.encode(body)),
     ] {
         assert!(
             matches!(result, Err(E::Line { number: 2, source }) if *source == E::UnknownScheme)
@@ -183,7 +181,7 @@ fn unsupported_subscription_reports_first_nonblank_line() {
 
 proptest! {
     #[test]
-    fn subscription_and_qr_round_trip(port in 1u16..=65535, index in 0usize..7) {
+    fn subscription_round_trip(port in 1u16..=65535, index in 0usize..7) {
         let links=examples(port);
         let link=&links[index];
         let Ok(p)=parse_link(link) else{return Err(TestCaseError::fail("link rejected"))};
@@ -191,12 +189,10 @@ proptest! {
         prop_assert!(matches!((&p.profile.protocol,index),
             (Protocol::Vless,0)|(Protocol::Vmess{..},1)|(Protocol::Trojan,2)|(Protocol::Shadowsocks{..},3)|(Protocol::Hysteria2,4|5)|(Protocol::Tuic,6)), "wrong protocol");
         for body in [link.clone(),STANDARD.encode(link),URL_SAFE_NO_PAD.encode(link)]{
-            for result in [parse_subscription(&body),parse_qr_text(&body)]{
-                let Ok(values)=result else{return Err(TestCaseError::fail("body rejected"))};
-                prop_assert!(values.skipped.is_empty());
-                prop_assert_eq!(values.profiles.len(),1);
-                prop_assert_eq!(&values.profiles[0].profile,&p.profile);
-            }
+            let Ok(values)=parse_subscription(&body) else{return Err(TestCaseError::fail("body rejected"))};
+            prop_assert!(values.skipped.is_empty());
+            prop_assert_eq!(values.profiles.len(),1);
+            prop_assert_eq!(&values.profiles[0].profile,&p.profile);
         }
     }
 
@@ -216,7 +212,6 @@ proptest! {
             let _=parse_link(&format!("{prefix}://{text}"));
         }
         let _=parse_subscription(&text);
-        let _=parse_qr_text(&text);
     }
 }
 
@@ -226,7 +221,7 @@ fn wrapped_subscription_preserves_order() -> Result<(), E> {
     let encoded = STANDARD.encode(&body);
     let wrapped = format!("{}\r\n{}", &encoded[..64], &encoded[64..]);
     let profiles = |text: &str| {
-        parse_qr_text(text).map(|items| {
+        parse_subscription(text).map(|items| {
             items
                 .profiles
                 .into_iter()

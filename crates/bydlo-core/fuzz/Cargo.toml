@@ -25,13 +25,6 @@ doc = false
 bench = false
 
 [[bin]]
-name = "qr_text"
-path = "fuzz_targets/qr_text.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "wireguard"
 path = "fuzz_targets/wireguard.rs"
 test = false

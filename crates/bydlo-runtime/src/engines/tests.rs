@@ -106,7 +106,8 @@ async fn restart_stops_tree_and_supports_both_engines() {
     s.start(&c).await.unwrap();
     assert_eq!(s.start(&c).await, Err(Error::Busy));
     c.selection = Some((Kind::Xray, Some(Path::new("Cargo.toml"))));
-    s.restart(&c).await.unwrap();
+    s.stop().await.unwrap();
+    s.start(&c).await.unwrap();
     assert_eq!(*s.state().borrow(), State::Running);
     s.stop().await.unwrap();
     s.stop().await.unwrap();
@@ -189,7 +190,7 @@ async fn tun_requires_managed_component_and_never_uses_local_runner() {
             .path()
             .join("components")
             .join(name)
-            .join(component.sha256());
+            .join(component.package().sha256());
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(
             root.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)),
