@@ -16,6 +16,7 @@
 | [0009](0009-tg-ws-proxy.md) | Расширение TgWsProxy, LAN, PROXY v1 и резервные транспорты | Принято |
 | [0010](0010-zapret2.md) | Zapret на ядре zapret2 | Принято |
 | [0011](0011-amneziawg.md) | AmneziaWG: воспроизводимая сборка amneziawg-go и UAPI из helper | Принято |
+| [0012](0012-android.md) | Android в 0.9.0 | Принято |
 
 ## Как писать ADR
 

@@ -21,7 +21,7 @@ OpenVPN), [Zapret](https://github.com/Flowseal/zapret-discord-youtube) и
 - **Privacy by Design и Local First:** никакой телеметрии и фоновых запросов, журнал всех внешних запросов,
   секреты зашифрованы ключом из системного хранилища.
 - **Движки как компоненты:** ни один не обязателен, каждый проверяется по SHA-256; есть полностью офлайн-комплект.
-- **Windows, Linux и macOS**, позже Android.
+- **Windows, Linux, macOS и Android** ([ADR-0012](docs/adr/0012-android.md)).
 
 Почему так и что убрано — в [аудите](docs/REIMAGINED-0.9.md); принятые решения — в [ADR](docs/adr/README.md);
 задачи — в [дорожной карте](docs/ROADMAP.md) и [эпике #538](https://github.com/endercodezz/BYDLO/issues/538).
