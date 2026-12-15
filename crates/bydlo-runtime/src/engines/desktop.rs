@@ -148,7 +148,7 @@ fn valid_version(component: &Component, bytes: &[u8]) -> bool {
     };
     text.strip_prefix(prefix)
         .and_then(|v| v.split_ascii_whitespace().next())
-        == Some(component.version())
+        == Some(component.package().version())
 }
 fn arguments(kind: Kind) -> &'static [&'static str] {
     match kind {

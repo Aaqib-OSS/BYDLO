@@ -107,22 +107,11 @@ pub struct Package {
     platform: String,
 }
 
-/// A proxy engine package. Dereferences to its [`Package`].
+/// A proxy engine and its [`Package`].
 #[derive(Debug)]
 pub struct Component {
     engine: Engine,
     package: Package,
-}
-impl std::ops::Deref for Component {
-    type Target = Package;
-    fn deref(&self) -> &Package {
-        &self.package
-    }
-}
-impl std::ops::DerefMut for Component {
-    fn deref_mut(&mut self) -> &mut Package {
-        &mut self.package
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,6 +142,18 @@ impl Component {
             package: Package::for_target(engine.into(), platform)?,
         })
     }
+    pub fn package(&self) -> &Package {
+        &self.package
+    }
+    pub fn download<T: Transport>(
+        &self,
+        data: &Path,
+        client: &mut Client<T>,
+        settings: &Settings,
+    ) -> Result<Binary, Error> {
+        self.package.download(data, client, settings)
+    }
+
     pub fn engine(&self) -> Engine {
         self.engine
     }

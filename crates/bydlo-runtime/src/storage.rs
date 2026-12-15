@@ -128,13 +128,18 @@ pub enum Loaded {
 
 /// Serialize read-modify-replace operations, including initial key creation.
 pub(crate) fn writer_lock(dir: &Path) -> io::Result<fs::File> {
-    fs::create_dir_all(dir)?;
+    Ok(exclusive_lock(dir, "writer.lock")?)
+}
+
+pub(crate) fn exclusive_lock(dir: &Path, name: &str) -> Result<fs::File, fs::TryLockError> {
+    fs::create_dir_all(dir).map_err(fs::TryLockError::Error)?;
     let file = fs::File::options()
         .create(true)
         .truncate(false)
         .read(true)
         .write(true)
-        .open(dir.join("writer.lock"))?;
+        .open(dir.join(name))
+        .map_err(fs::TryLockError::Error)?;
     file.try_lock()?;
     Ok(file)
 }

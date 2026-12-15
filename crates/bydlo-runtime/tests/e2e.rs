@@ -14,7 +14,7 @@ use bydlo_core::{
     import::parse_link,
 };
 use bydlo_runtime::{
-    components::Component,
+    components::Package,
     engines::{self, Connection, Engine as _},
     safety::SafetyPolicy,
 };
@@ -367,7 +367,7 @@ async fn xray_debug(
 }
 
 fn install(data: &Path, inputs: &Path, kind: Kind) -> Result<PathBuf, String> {
-    let component = Component::current(kind).map_err(|e| e.to_string())?;
+    let component = Package::current(kind.into()).map_err(|e| e.to_string())?;
     component
         .install_file(data, &inputs.join(component.filename()))
         .map(|binary| binary.path().to_owned())

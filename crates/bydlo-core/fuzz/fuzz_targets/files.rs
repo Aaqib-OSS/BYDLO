@@ -9,7 +9,7 @@ fn main() {
     let mut data = Vec::new();
     if std::io::stdin()
         .lock()
-        .take(8 * 1024 * 1024)
+        .take(bydlo_core::limits::IMPORT_BYTES as u64)
         .read_to_end(&mut data)
         .is_err()
     {

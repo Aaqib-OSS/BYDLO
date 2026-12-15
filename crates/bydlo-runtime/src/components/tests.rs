@@ -13,8 +13,8 @@ fn zip(files: &[(&str, &str)]) -> Vec<u8> {
     }
     writer.finish().unwrap().into_inner()
 }
-fn fixture(bytes: &[u8]) -> Component {
-    let mut c = Component::for_target(Engine::Xray, "windows-x86_64".into()).unwrap();
+fn fixture(bytes: &[u8]) -> Package {
+    let mut c = Package::for_target(Id::Xray, "windows-x86_64".into()).unwrap();
     c.asset.sha256 = format!("{:x}", Sha256::digest(bytes));
     c.asset.size = bytes.len() as u64;
     c
@@ -122,9 +122,53 @@ fn redirect_must_be_https_and_journal_omits_signed_url() {
     assert!(!format!("{:?}", client.journal()).contains("secret"));
 }
 #[test]
+fn component_and_proxy_domains_share_one_request_log() {
+    use crate::tg_ws::{DOMAINS_URL, domain_source};
+    use std::sync::{Arc, Mutex};
+
+    struct FakeDownload(Vec<u8>);
+    impl Transport for FakeDownload {
+        fn get(&mut self, url: &Url) -> Result<Vec<u8>, RequestError> {
+            if url.as_str() == DOMAINS_URL {
+                return Ok(b"one.example.net\ntwo.example.net\nthree.example.net".to_vec());
+            }
+            assert_eq!(url.host_str(), Some("github.com"));
+            Ok(self.0.clone())
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = zip(&[("xray.exe", "test")]);
+    let component = fixture(&bytes);
+    let client = Client::new(FakeDownload(bytes));
+    let log = client.request_log();
+    let shared = Arc::new(Mutex::new(client));
+    component
+        .download(
+            dir.path(),
+            &mut shared.lock().unwrap(),
+            &Settings::default(),
+        )
+        .unwrap();
+    let refresh = domain_source(shared.clone());
+    refresh().unwrap();
+    let (revision, entries) = log.snapshot_since(0).unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].purpose, Purpose::Component);
+    assert_eq!(entries[0].host, "github.com");
+    assert_eq!(entries[1].purpose, Purpose::ProxyDomains);
+    assert_eq!(
+        entries[1].host,
+        Url::parse(DOMAINS_URL).unwrap().host_str().unwrap()
+    );
+    assert_eq!(entries, shared.lock().unwrap().journal());
+    assert!(log.snapshot_since(revision).is_none());
+}
+
+#[test]
 fn tar_installs_only_regular_members() {
     for link in [false, true] {
-        let mut c = Component::for_target(Engine::SingBox, "linux-aarch64".into()).unwrap();
+        let mut c = Package::for_target(Id::SingBox, "linux-aarch64".into()).unwrap();
         let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
             Vec::new(),
             flate2::Compression::fast(),
@@ -153,7 +197,8 @@ fn desktop_catalog_is_complete() {
     for os in ["linux", "windows", "macos"] {
         for arch in ["x86_64", "aarch64"] {
             for engine in [Engine::SingBox, Engine::Xray] {
-                let c = Component::for_target(engine, format!("{os}-{arch}")).unwrap();
+                let component = Component::for_target(engine, format!("{os}-{arch}")).unwrap();
+                let c = component.package();
                 assert!(c.url().starts_with("https://github.com/"));
                 assert!(c.url().contains(&format!("/v{}/", c.version())));
                 assert!(

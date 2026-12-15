@@ -131,7 +131,7 @@ impl Connection<'_> {
                 error = Error::Missing(kind);
                 continue;
             };
-            let Ok(binary) = component.resolve(self.data, custom) else {
+            let Ok(binary) = component.package().resolve(self.data, custom) else {
                 if self.selection.is_some() {
                     error = Error::Missing(kind)
                 }
@@ -168,15 +168,6 @@ pub trait Engine: Send {
         connection: &Connection<'_>,
     ) -> impl Future<Output = Result<(), Error>> + Send;
     fn stop(&mut self) -> impl Future<Output = Result<(), Error>> + Send;
-    fn restart(
-        &mut self,
-        connection: &Connection<'_>,
-    ) -> impl Future<Output = Result<(), Error>> + Send {
-        async move {
-            self.stop().await?;
-            self.start(connection).await
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -312,7 +303,7 @@ impl<R: Runner> Supervisor<R> {
                         .launch_tun(
                             TunRequest {
                                 engine: tun_engine(plan.component.engine()),
-                                version: plan.component.version().to_owned(),
+                                version: plan.component.package().version().to_owned(),
                                 config: plan.config,
                             },
                             logs,
@@ -445,11 +436,7 @@ pub fn session(policy: SafetyPolicy) -> impl Engine {
     session_with_options(policy, false).0
 }
 
-/// Explicit opt-in for the Windows user proxy. Requires the mixed HTTP/SOCKS
-/// listener. Never point WinINet at a SOCKS-only listener.
-pub fn session_with_system_proxy(policy: SafetyPolicy) -> impl Engine {
-    session_with_options(policy, true).0
-}
+/// System proxy requires the mixed HTTP/SOCKS listener on Windows.
 pub(crate) fn session_with_options(
     policy: SafetyPolicy,
     system_proxy: bool,

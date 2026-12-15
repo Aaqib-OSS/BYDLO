@@ -269,8 +269,7 @@ impl TgWsProxy {
                 _ = &mut shutdown => break,
                 _ = timer.tick(), if refresh.is_some() && refreshes.is_empty() => {
                     if let Some(source) = refresh.clone() {
-                        let log = router.log.clone();
-                        refreshes.spawn(async move { config::refresh(source, &*log).await });
+                        refreshes.spawn(config::refresh(source));
                     }
                 }
                 Some(done) = refreshes.join_next(), if !refreshes.is_empty() => match done {

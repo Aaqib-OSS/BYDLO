@@ -86,8 +86,12 @@ pub struct Document {
     pub chains: usize,
 }
 
+fn without_bom(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
+}
+
 pub fn parse_document(bytes: &[u8]) -> Result<Document, DocumentError> {
-    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let bytes = without_bom(bytes);
     let raw: RawDocument = serde_json::from_slice(bytes).map_err(|_| DocumentError::Damaged)?;
     if raw.version > DOCUMENT_VERSION {
         return Err(DocumentError::NewerVersion);
@@ -115,8 +119,7 @@ pub fn language(settings: &[u8]) -> Option<String> {
     struct Settings {
         language: Option<String>,
     }
-    let settings = settings.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(settings);
-    let language = serde_json::from_slice::<Settings>(settings)
+    let language = serde_json::from_slice::<Settings>(without_bom(settings))
         .ok()?
         .language?;
     matches!(language.as_str(), "ru" | "en").then_some(language)
@@ -141,11 +144,15 @@ fn get<'a>(map: &'a BTreeMap<String, String>, key: &str) -> Option<&'a str> {
 }
 
 impl LegacyProfile {
-    fn endpoint(&self) -> Result<String, SkipReason> {
-        let port = u16::try_from(self.port)
+    fn valid_port(&self) -> Result<u16, SkipReason> {
+        u16::try_from(self.port)
             .ok()
             .filter(|p| *p != 0)
-            .ok_or(SkipReason::Invalid)?;
+            .ok_or(SkipReason::Invalid)
+    }
+
+    fn endpoint(&self) -> Result<String, SkipReason> {
+        let port = self.valid_port()?;
         let host = self.host.trim();
         if host.is_empty() {
             return Err(SkipReason::Invalid);
@@ -187,10 +194,7 @@ impl LegacyProfile {
 
     fn vmess_link(&self, secrets: &BTreeMap<String, String>) -> Result<String, SkipReason> {
         let id = get(secrets, "uuid").ok_or(SkipReason::Secrets)?;
-        let port = u16::try_from(self.port)
-            .ok()
-            .filter(|p| *p != 0)
-            .ok_or(SkipReason::Invalid)?;
+        let port = self.valid_port()?;
         let mut json = serde_json::Map::new();
         let mut put = |key: &str, value: Option<&str>| {
             if let Some(value) = value {

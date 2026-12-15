@@ -61,15 +61,7 @@ fn local(ip: Ipv4Addr) -> bool {
 fn domain(name: &str) -> bool {
     name.len() <= 245
         && name.contains('.')
-        && name.split('.').all(|label| {
-            !label.is_empty()
-                && label.len() <= 63
-                && !label.starts_with('-')
-                && !label.ends_with('-')
-                && label
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        })
+        && bydlo_core::valid_domain(name)
         && name
             .rsplit('.')
             .next()
@@ -204,8 +196,7 @@ pub fn domain_source<T: Transport + Send + 'static>(client: Arc<Mutex<Client<T>>
     })
 }
 
-pub(super) async fn refresh(source: DomainSource, log: &super::Journal) -> Result<Vec<String>> {
-    log("raw.githubusercontent.com");
+pub(super) async fn refresh(source: DomainSource) -> Result<Vec<String>> {
     let bytes = tokio::task::spawn_blocking(move || source())
         .await
         .map_err(|_| Error::Domains)?
