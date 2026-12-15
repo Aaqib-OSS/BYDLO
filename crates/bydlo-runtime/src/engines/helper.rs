@@ -32,7 +32,7 @@ async fn connect() -> Result<Option<Pipe>, Error> {
         service_manager::{ServiceManager, ServiceManagerAccess},
     };
     use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
-    SafetyPolicy::from_process().ensure_allowed(GuardedAction::PrivilegedOperation)?;
+    ensure_process_allows(GuardedAction::PrivilegedOperation)?;
     let scm = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
         .map_err(|_| Error::HelperRequired)?;
     let service = match scm.open_service(bydlo_ipc::WINDOWS_SERVICE, ServiceAccess::QUERY_STATUS) {
@@ -61,7 +61,7 @@ async fn connect() -> Result<Option<Pipe>, Error> {
 #[cfg(target_os = "linux")]
 async fn connect() -> Result<Option<Pipe>, Error> {
     use bydlo_ipc::UNIX_SOCKET as SOCKET;
-    SafetyPolicy::from_process().ensure_allowed(GuardedAction::PrivilegedOperation)?;
+    ensure_process_allows(GuardedAction::PrivilegedOperation)?;
     match std::path::Path::new(SOCKET).symlink_metadata() {
         Ok(meta) => {
             use std::os::unix::fs::FileTypeExt;
@@ -293,7 +293,7 @@ pub struct ZapretSession {
 #[cfg(windows)]
 impl ZapretSession {
     pub async fn start(settings: crate::zapret::Settings) -> Result<Self, Error> {
-        SafetyPolicy::from_process().ensure_allowed(GuardedAction::StartEngine)?;
+        ensure_process_allows(GuardedAction::StartEngine)?;
         let mut pipe = handshake().await?.ok_or(Error::HelperRequired)?;
         match exchange(&mut pipe, Request::StartZapret { settings }).await? {
             Response::Done => (),

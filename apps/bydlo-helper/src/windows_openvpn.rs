@@ -8,9 +8,9 @@ use bydlo_core::{openvpn, profile::Secret};
 use bydlo_ipc::{Config, Refusal};
 use bydlo_runtime::{
     components::{Id, Package},
-    safety::{GuardedAction, SafetyPolicy},
+    safety::{GuardedAction, ensure_process_allows},
 };
-use process_wrap::std::{ChildWrapper, CommandWrap, CreationFlags, JobObject, KillOnDrop};
+use process_wrap::std::{ChildWrapper, CommandWrap};
 use std::{
     ffi::OsStr,
     io::{self, BufRead, BufReader, Write},
@@ -22,7 +22,6 @@ use std::{
 
 /// The only adapter BYDLO creates for OpenVPN. Existing adapters are never reconfigured.
 pub(super) const ADAPTER: &str = "BYDLO-OpenVPN";
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const READY: &str = "Initialization Sequence Completed";
 
 /// Read-only validation of a session request. `installed` reports the dedicated adapter.
@@ -75,9 +74,7 @@ pub(super) fn start(
     dir: &Path,
     config: Secret<String>,
 ) -> io::Result<(Box<dyn ChildWrapper>, tempfile::TempDir)> {
-    SafetyPolicy::from_process()
-        .ensure_allowed(GuardedAction::StartEngine)
-        .map_err(io::Error::other)?;
+    ensure_process_allows(GuardedAction::StartEngine)?;
     let files = extract(dir)?;
     // The configuration holds keys. It lives in the fresh protected directory only until the
     // engine has read it, and the tempdir removes everything when the session ends.
@@ -91,9 +88,7 @@ pub(super) fn start(
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
     });
-    cmd.wrap(CreationFlags(CREATE_NO_WINDOW))
-        .wrap(JobObject)
-        .wrap(KillOnDrop);
+    crate::windows_process::hide(&mut cmd);
     let mut child = cmd.spawn()?;
     let stdout = child.stdout().take().ok_or(io::ErrorKind::BrokenPipe)?;
     // Drain the output for the whole session so the engine never blocks on a full pipe.
@@ -205,7 +200,7 @@ fn run(program: &Path, args: &[&OsStr], cwd: &Path, limit: Duration) -> io::Resu
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
+        .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
         .spawn()?;
     let deadline = Instant::now() + limit;
     loop {
@@ -224,9 +219,7 @@ fn run(program: &Path, args: &[&OsStr], cwd: &Path, limit: Duration) -> io::Resu
 /// Stage the signed DCO driver and create the dedicated adapter. Called only from the
 /// journal after the user consented in the app. A reboot request counts as a failure.
 pub(super) fn install(dir: &Path) -> io::Result<()> {
-    SafetyPolicy::from_process()
-        .ensure_allowed(GuardedAction::PrivilegedOperation)
-        .map_err(io::Error::other)?;
+    ensure_process_allows(GuardedAction::PrivilegedOperation)?;
     let files = extract(dir)?;
     let inf = files.root.join(driver_inf(windows_build()?));
     let pnputil = system_directory()?.join("pnputil.exe");
@@ -251,9 +244,7 @@ pub(super) fn install(dir: &Path) -> io::Result<()> {
 
 /// Remove the dedicated adapter. The staged driver package stays in the driver store.
 pub(super) fn remove(dir: &Path) -> io::Result<()> {
-    SafetyPolicy::from_process()
-        .ensure_allowed(GuardedAction::PrivilegedOperation)
-        .map_err(io::Error::other)?;
+    ensure_process_allows(GuardedAction::PrivilegedOperation)?;
     let files = extract(dir)?;
     let tapctl = files.root.join("tapctl.exe");
     let args = ["delete", ADAPTER].map(OsStr::new);

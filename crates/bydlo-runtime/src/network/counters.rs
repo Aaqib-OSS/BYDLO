@@ -45,9 +45,10 @@ impl CounterClient {
         engine: Engine,
         config: &mut Secret<String>,
     ) -> Option<Self> {
-        for guard in [policy, SafetyPolicy::from_process()] {
-            guard.ensure_allowed(GuardedAction::StartEngine).ok()?;
-        }
+        policy
+            .with_process()
+            .ensure_allowed(GuardedAction::StartEngine)
+            .ok()?;
         let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .await
             .ok()?;

@@ -12,9 +12,9 @@ use bydlo_core::{
 use bydlo_helper::awg::{Bypass, Os};
 use bydlo_runtime::{
     components::{Id, Package},
-    safety::{GuardedAction, SafetyPolicy},
+    safety::{GuardedAction, ensure_process_allows},
 };
-use process_wrap::std::{ChildWrapper, CommandWrap, CreationFlags, JobObject, KillOnDrop};
+use process_wrap::std::{ChildWrapper, CommandWrap};
 use std::{
     io::{self, Read, Write},
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
@@ -51,11 +51,6 @@ impl WindowsAwg {
     }
 }
 
-fn guard(action: GuardedAction) -> io::Result<()> {
-    SafetyPolicy::from_process()
-        .ensure_allowed(action)
-        .map_err(io::Error::other)
-}
 fn check(code: WIN32_ERROR) -> io::Result<()> {
     if code == NO_ERROR {
         Ok(())
@@ -258,12 +253,12 @@ impl Os for WindowsAwg {
         }
     }
     fn add_route(&mut self, route: &Bypass) -> io::Result<()> {
-        guard(GuardedAction::PrivilegedOperation)?;
+        ensure_process_allows(GuardedAction::PrivilegedOperation)?;
         // SAFETY: row is fully initialized.
         check(unsafe { CreateIpForwardEntry2(&bypass_row(route)) })
     }
     fn delete_route(&mut self, route: &Bypass) -> io::Result<()> {
-        guard(GuardedAction::PrivilegedOperation)?;
+        ensure_process_allows(GuardedAction::PrivilegedOperation)?;
         // SAFETY: row is fully initialized and names exactly the journaled route.
         check(unsafe { DeleteIpForwardEntry2(&bypass_row(route)) })
     }
@@ -271,8 +266,8 @@ impl Os for WindowsAwg {
         Ok(luid(name)?.is_some())
     }
     fn start(&mut self, name: &str) -> io::Result<()> {
-        guard(GuardedAction::PrivilegedOperation)?;
-        guard(GuardedAction::StartEngine)?;
+        ensure_process_allows(GuardedAction::PrivilegedOperation)?;
+        ensure_process_allows(GuardedAction::StartEngine)?;
         if self.running.is_some() || luid(name)?.is_some() {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
@@ -291,9 +286,7 @@ impl Os for WindowsAwg {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
         });
-        cmd.wrap(CreationFlags(0x08000000))
-            .wrap(JobObject)
-            .wrap(KillOnDrop);
+        crate::windows_process::hide(&mut cmd);
         let child = cmd.spawn()?;
         self.running = Some(Running {
             name: name.to_owned(),
@@ -315,7 +308,7 @@ impl Os for WindowsAwg {
         }
     }
     fn set(&mut self, name: &str, uapi: &Secret<String>) -> io::Result<()> {
-        guard(GuardedAction::PrivilegedOperation)?;
+        ensure_process_allows(GuardedAction::PrivilegedOperation)?;
         let mut pipe = self.pipe(name)?;
         let request = format!("set=1\n{}\n", uapi.expose());
         let (done, result) = mpsc::channel();
@@ -344,7 +337,7 @@ impl Os for WindowsAwg {
         Ok(())
     }
     fn configure(&mut self, name: &str, device: &AmneziaWg) -> io::Result<()> {
-        guard(GuardedAction::PrivilegedOperation)?;
+        ensure_process_allows(GuardedAction::PrivilegedOperation)?;
         if self.running.as_ref().is_none_or(|job| job.name != name) {
             return Err(io::ErrorKind::NotFound.into());
         }
@@ -385,7 +378,7 @@ impl Os for WindowsAwg {
         Self::dns(luid, &device.dns, true)
     }
     fn stop(&mut self, name: &str) -> io::Result<()> {
-        guard(GuardedAction::PrivilegedOperation)?;
+        ensure_process_allows(GuardedAction::PrivilegedOperation)?;
         // Only a live handle proves ownership. After a service crash the kernel closes the
         // job and Wintun removes the adapter; wait for that, never kill a stored PID.
         if let Some(job) = self.running.as_mut() {

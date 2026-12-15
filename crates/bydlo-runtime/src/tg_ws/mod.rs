@@ -27,7 +27,7 @@ pub struct Stats {
     pub bytes_down: AtomicU64,
 }
 
-use crate::safety::{GuardedAction, SafetyError, SafetyPolicy};
+use crate::safety::{GuardedAction, SafetyError, SafetyPolicy, ensure_process_allows};
 use bydlo_core::profile::Secret;
 use futures_util::{SinkExt, StreamExt};
 use protocol::{LIMIT, Session};
@@ -211,7 +211,7 @@ impl TgWsProxy {
         secret: Secret<Zeroizing<[u8; 16]>>,
     ) -> Result<Self> {
         // Like `network::Client::online`: a caller-supplied policy cannot lift the process lock.
-        SafetyPolicy::from_process().ensure_allowed(GuardedAction::StartEngine)?;
+        ensure_process_allows(GuardedAction::StartEngine)?;
         let listener = TcpListener::bind(local_address(policy, &config)?).await?;
         Ok(Self {
             listener,

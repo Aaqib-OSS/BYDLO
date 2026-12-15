@@ -4,10 +4,10 @@
 //! helper restart can unload only a driver this helper loaded and remove its files.
 use bydlo_runtime::{
     components::{Id, Package},
-    safety::{GuardedAction, SafetyPolicy},
+    safety::{GuardedAction, SafetyPolicy, ensure_process_allows},
     zapret::{Backend, Driver, Nft, Plan, Platform, Session},
 };
-use process_wrap::std::{ChildWrapper, CommandWrap, CreationFlags, JobObject, KillOnDrop};
+use process_wrap::std::{ChildWrapper, CommandWrap};
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
@@ -63,12 +63,6 @@ pub(super) struct Zapret {
     state: PathBuf,
     staged: Option<Staged>,
     child: Option<Box<dyn ChildWrapper>>,
-}
-
-fn guard(action: GuardedAction) -> io::Result<()> {
-    SafetyPolicy::from_process()
-        .ensure_allowed(action)
-        .map_err(io::Error::other)
 }
 
 fn valid_name(name: &str) -> bool {
@@ -226,7 +220,7 @@ impl Backend for Zapret {
     }
 
     fn prepare(&mut self, plan: &Plan) -> io::Result<Driver> {
-        guard(GuardedAction::PrivilegedOperation)?;
+        ensure_process_allows(GuardedAction::PrivilegedOperation)?;
         if self.staged.is_some() || self.child.is_some() {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
@@ -266,7 +260,7 @@ impl Backend for Zapret {
     }
 
     fn spawn(&mut self, plan: &Plan) -> io::Result<()> {
-        guard(GuardedAction::StartEngine)?;
+        ensure_process_allows(GuardedAction::StartEngine)?;
         let staged = self.staged.as_ref().ok_or(io::ErrorKind::NotFound)?;
         if staged.executable.file_name() != Some(plan.executable().as_ref()) {
             return Err(io::ErrorKind::InvalidInput.into());
@@ -280,9 +274,7 @@ impl Backend for Zapret {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
         });
-        cmd.wrap(CreationFlags(0x08000000))
-            .wrap(JobObject)
-            .wrap(KillOnDrop);
+        crate::windows_process::hide(&mut cmd);
         let child = self.child.insert(cmd.spawn()?);
         let deadline = Instant::now() + READY;
         while Instant::now() < deadline {
@@ -321,7 +313,7 @@ impl Backend for Zapret {
     }
 
     fn unload_owned_driver(&mut self) -> io::Result<()> {
-        guard(GuardedAction::PrivilegedOperation)?;
+        ensure_process_allows(GuardedAction::PrivilegedOperation)?;
         match &self.staged {
             Some(staged) => unload_owned(&staged.dir),
             None => Ok(()),

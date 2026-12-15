@@ -132,11 +132,8 @@ pub struct Https(ureq::Agent);
 impl Client<Https> {
     pub fn online(policy: SafetyPolicy) -> Result<Self, RequestError> {
         use ureq::tls::{TlsConfig, TlsProvider};
-        let process = SafetyPolicy::from_process();
-        if [policy, process]
-            .iter()
-            .any(|p| p.is_safe_dev() || p.engine_mode() == EngineMode::Mock)
-        {
+        let policy = policy.with_process();
+        if policy.is_safe_dev() || policy.engine_mode() == EngineMode::Mock {
             return Err(RequestError::Disabled);
         }
         let config = ureq::Agent::config_builder()

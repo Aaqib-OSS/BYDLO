@@ -49,7 +49,7 @@ impl Runner for Guardian {
         plan: Plan,
         logs: broadcast::Sender<Event>,
     ) -> Result<Remote, Error> {
-        SafetyPolicy::from_process().ensure_allowed(GuardedAction::StartEngine)?;
+        ensure_process_allows(GuardedAction::StartEngine)?;
         let Mode::Proxy(port) = plan.mode else {
             return Err(Error::HelperRequired);
         };
@@ -64,7 +64,7 @@ impl Runner for Guardian {
         #[cfg(unix)]
         cmd.process_group(0);
         #[cfg(windows)]
-        cmd.creation_flags(0x08000000);
+        cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
         // Do not kill the guardian on drop: it must outlive us to finish cleanup.
         let mut child = cmd
             .arg("--proxy-guardian")
@@ -313,10 +313,7 @@ pub(super) async fn supervise<R: Runner>(
 /// Private entry point of the desktop binary. Never handled by bydlo-helper.
 #[doc(hidden)]
 pub fn run_guardian(args: Vec<OsString>) -> ExitCode {
-    if SafetyPolicy::from_process()
-        .ensure_allowed(GuardedAction::StartEngine)
-        .is_err()
-    {
+    if ensure_process_allows(GuardedAction::StartEngine).is_err() {
         return ExitCode::FAILURE;
     }
     let Ok((plan, system_proxy)) = read_plan(&args, std::io::stdin()) else {
