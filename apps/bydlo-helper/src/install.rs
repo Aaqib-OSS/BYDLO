@@ -3,8 +3,6 @@
 use crate::owner::Owner;
 use std::{io, path::Path};
 
-#[cfg(any(windows, test))]
-pub(crate) const WINDOWS_SERVICE: &str = "BYDLOHelper";
 #[cfg(any(target_os = "macos", test))]
 const LAUNCHD_LABEL: &str = "org.bydlo.helper";
 
@@ -101,7 +99,7 @@ pub(crate) fn install(exe: &Path, owner: &Owner) -> io::Result<()> {
 pub(crate) fn uninstall() -> io::Result<()> {
     let _ = run("systemctl", &["disable", "--now", "bydlo-helper.service"]);
     remove_if_present(Path::new(UNIT_PATH))?;
-    remove_if_present(Path::new(crate::server::SOCKET))?;
+    remove_if_present(Path::new(bydlo_ipc::UNIX_SOCKET))?;
     run("systemctl", &["daemon-reload"])
 }
 
@@ -122,7 +120,7 @@ pub(crate) fn uninstall() -> io::Result<()> {
         &["bootout", &format!("system/{LAUNCHD_LABEL}")],
     );
     remove_if_present(Path::new(PLIST_PATH))?;
-    remove_if_present(Path::new(crate::server::SOCKET))
+    remove_if_present(Path::new(bydlo_ipc::UNIX_SOCKET))
 }
 
 #[cfg(unix)]
@@ -164,7 +162,7 @@ pub(crate) fn install(exe: &Path, owner: &Owner) -> io::Result<()> {
     )
     .map_err(io::Error::other)?;
     let info = ServiceInfo {
-        name: OsString::from(WINDOWS_SERVICE),
+        name: OsString::from(bydlo_ipc::WINDOWS_SERVICE),
         display_name: OsString::from("BYDLO Helper"),
         service_type: ServiceType::OWN_PROCESS,
         start_type: ServiceStartType::AutoStart,
@@ -192,7 +190,7 @@ pub(crate) fn uninstall() -> io::Result<()> {
     let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
         .map_err(io::Error::other)?;
     let Ok(service) = manager.open_service(
-        WINDOWS_SERVICE,
+        bydlo_ipc::WINDOWS_SERVICE,
         ServiceAccess::QUERY_STATUS | ServiceAccess::STOP | ServiceAccess::DELETE,
     ) else {
         return Ok(());
@@ -277,10 +275,5 @@ mod tests {
                 "{bad}"
             );
         }
-    }
-
-    #[test]
-    fn windows_service_name_is_stable() {
-        assert_eq!(WINDOWS_SERVICE, "BYDLOHelper");
     }
 }

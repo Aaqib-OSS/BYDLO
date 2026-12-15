@@ -1,6 +1,7 @@
 //! Windows service control: report status to the SCM and stop the server on request.
-use crate::{install::WINDOWS_SERVICE, owner::Owner, server};
+use crate::{owner::Owner, server};
 use anyhow::{Context, Result};
+use bydlo_ipc::WINDOWS_SERVICE;
 use bydlo_runtime::safety::SafetyPolicy;
 use std::{
     ffi::OsString,

@@ -119,3 +119,11 @@ fn responses_round_trip() {
         );
     }
 }
+
+#[test]
+fn helper_endpoints_are_stable() {
+    // Installed helpers and apps of the same release must agree on these names.
+    assert_eq!(WINDOWS_SERVICE, "BYDLOHelper");
+    assert_eq!(WINDOWS_PIPE, r"\\.\pipe\bydlo-helper");
+    assert!(UNIX_SOCKET.ends_with("/bydlo-helper.sock"));
+}
