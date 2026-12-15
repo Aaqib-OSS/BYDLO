@@ -7,7 +7,7 @@ use std::sync::{
 
 #[derive(Default)]
 struct Fake {
-    tun: Option<Kind>,
+    tun: Option<bydlo_ipc::TunEngine>,
     starts: usize,
     stops: Arc<AtomicUsize>,
     hang_start: bool,
@@ -27,7 +27,19 @@ impl Runner for Fake {
         _: broadcast::Sender<Event>,
     ) -> Result<Child, Error> {
         self.tun = Some(req.engine);
-        assert_eq!(req.version, generate::schema(req.engine).unwrap());
+        let kind = match req.engine {
+            bydlo_ipc::TunEngine::SingBox => Kind::SingBox,
+            bydlo_ipc::TunEngine::Xray => Kind::Xray,
+            _ => {
+                assert!(req.config.expose().starts_with("client\ndev tun\n"));
+                return Ok(Child {
+                    stops: self.stops.clone(),
+                    hang: false,
+                    crash: false,
+                });
+            }
+        };
+        assert_eq!(req.version, generate::schema(kind).unwrap());
         assert!(req.config.expose().contains("\"tun\""));
         Ok(Child {
             stops: self.stops.clone(),
@@ -185,7 +197,7 @@ async fn tun_requires_managed_component_and_never_uses_local_runner() {
         )
         .unwrap();
         s.start(&c).await.unwrap();
-        assert_eq!(s.runner.tun, Some(kind));
+        assert_eq!(s.runner.tun, Some(tun_engine(kind)));
         assert_eq!(s.runner.starts, 0);
         s.stop().await.unwrap();
     }
@@ -466,4 +478,45 @@ async fn each_reconnect_waits_for_guardian_cleanup_and_aborts_on_rollback_error(
         assert_eq!(proxy.stops.load(Ordering::SeqCst), expected);
         assert_eq!(proxy.enabled.load(Ordering::SeqCst), usize::from(fail));
     }
+}
+
+#[tokio::test]
+async fn openvpn_profiles_go_to_the_helper_as_validated_canonical_text() {
+    let text = "client\ndev tun\nremote vpn.example.org 1194\n<ca>\n-----BEGIN CERTIFICATE-----\nYWJj\n-----END CERTIFICATE-----\n</ca>\n<auth-user-pass>\nalice\nfake-secret\n</auth-user-pass>\n";
+    let p = bydlo_core::openvpn::parse(text)
+        .unwrap()
+        .into_profile(None)
+        .unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let c = request(&p, tmp.path());
+    let mut s = Supervisor::new(SafetyPolicy::default(), Fake::default());
+    let result = s.start(&c).await;
+    if cfg!(windows) {
+        result.unwrap();
+        assert_eq!(s.runner.tun, Some(bydlo_ipc::TunEngine::OpenVpn));
+        assert_eq!(s.runner.starts, 0);
+        s.stop().await.unwrap();
+    } else {
+        assert_eq!(result, Err(Error::Unsupported));
+        assert_eq!(s.runner.tun, None);
+    }
+    // A tampered stored config never reaches a runner.
+    let mut bad = bydlo_core::openvpn::parse(text)
+        .unwrap()
+        .into_profile(None)
+        .unwrap();
+    bad.credentials = Credentials::OpenVpn(Secret::new(format!("{text}script-security 2\nup x\n")));
+    let mut s = Supervisor::new(SafetyPolicy::default(), Fake::default());
+    assert!(matches!(
+        s.start(&request(&bad, tmp.path())).await,
+        Err(Error::Config(_))
+    ));
+    assert_eq!(s.runner.tun, None);
+    // Safe-dev refuses before anything else.
+    let locked = SafetyPolicy::from_sources(
+        |name| (name == "BYDLO_SAFE_DEV").then(|| "1".into()),
+        std::iter::empty::<std::ffi::OsString>(),
+    );
+    let mut s = Supervisor::new(locked, Fake::default());
+    assert!(matches!(s.start(&c).await, Err(Error::Safety(_))));
 }

@@ -10,13 +10,14 @@ mod tests;
 
 use crate::network::counters::{CounterClient, Meter};
 use crate::{
-    components::{Binary, Component},
+    components::{Binary, Component, Id, Package},
     safety::{EngineMode, GuardedAction, SafetyError, SafetyPolicy},
 };
 use bydlo_core::{
     config_import::Engine as Kind,
     generate::{self, Mode, Routing},
-    profile::{ImportedProfile, Secret},
+    openvpn,
+    profile::{Credentials, ImportedProfile, Protocol, Secret},
     redaction::Event,
 };
 use std::{num::NonZeroU16, path::Path, time::Duration};
@@ -60,6 +61,12 @@ pub enum Error {
     PortUnavailable,
     #[error("engine exited unexpectedly")]
     Exited,
+    #[error("OpenVPN is not available on this platform yet")]
+    Unsupported,
+    #[error("install the OpenVPN component for the helper")]
+    OpenVpnMissing,
+    #[error("install the OpenVPN DCO driver first")]
+    DriverRequired,
     #[error("engine startup timed out")]
     StartTimeout,
     #[error("engine shutdown timed out")]
@@ -78,11 +85,38 @@ pub struct Connection<'a> {
 /// Only a component ID and generated config may cross the privileged boundary (#558).
 #[allow(missing_debug_implementations)]
 pub struct TunRequest {
-    pub engine: Kind,
+    pub engine: bydlo_ipc::TunEngine,
     pub version: String,
     pub config: Secret<String>,
 }
+fn tun_engine(kind: Kind) -> bydlo_ipc::TunEngine {
+    match kind {
+        Kind::SingBox => bydlo_ipc::TunEngine::SingBox,
+        Kind::Xray => bydlo_ipc::TunEngine::Xray,
+    }
+}
 impl Connection<'_> {
+    /// OpenVPN always runs in device mode through the helper. The stored text is parsed
+    /// again so a modified state file cannot reach the engine with extra directives.
+    fn openvpn(&self) -> Result<Option<TunRequest>, Error> {
+        let protocol = matches!(self.profile.profile.protocol, Protocol::OpenVpn);
+        let config = match &self.profile.credentials {
+            Credentials::OpenVpn(text) if protocol => text,
+            _ if protocol => return Err(Error::Config(generate::Error::Credentials)),
+            _ => return Ok(None),
+        };
+        let config = openvpn::parse(config.expose())
+            .map_err(|_| Error::Config(generate::Error::Protocol))?;
+        if config.needs_credentials() {
+            return Err(Error::Config(generate::Error::Credentials));
+        }
+        let package = Package::current(Id::OpenVpn).map_err(|_| Error::Unsupported)?;
+        Ok(Some(TunRequest {
+            engine: bydlo_ipc::TunEngine::OpenVpn,
+            version: package.version().to_owned(),
+            config: config.render(),
+        }))
+    }
     fn prepare(&self) -> Result<Plan, Error> {
         let mut error = Error::Missing(Kind::SingBox);
         let choices = match self.selection {
@@ -250,9 +284,17 @@ impl<R: Runner> Supervisor<R> {
     }
     async fn launch(&mut self, connection: &Connection<'_>) -> Result<(), Error> {
         self.policy.ensure_allowed(GuardedAction::StartEngine)?;
-        if matches!(connection.mode, Mode::Tun) {
+        let openvpn = connection.openvpn()?;
+        if matches!(connection.mode, Mode::Tun) || openvpn.is_some() {
             self.policy
                 .ensure_allowed(GuardedAction::PrivilegedOperation)?;
+        }
+        if let Some(request) = openvpn {
+            let logs = self.streams.logs.clone();
+            let child = timeout(self.start_limit, self.runner.launch_tun(request, logs))
+                .await
+                .map_err(|_| Error::StartTimeout)??;
+            return self.supervise(child, None);
         }
         let mut plan = connection.prepare()?;
         let meter = self.streams.meter.clone();
@@ -262,14 +304,14 @@ impl<R: Runner> Supervisor<R> {
             None
         };
         let logs = self.streams.logs.clone();
-        let mut child = timeout(self.start_limit, async {
+        let child = timeout(self.start_limit, async {
             match plan.mode {
                 Mode::Proxy(_) => self.runner.launch(plan, logs).await,
                 Mode::Tun => {
                     self.runner
                         .launch_tun(
                             TunRequest {
-                                engine: plan.component.engine(),
+                                engine: tun_engine(plan.component.engine()),
                                 version: plan.component.version().to_owned(),
                                 config: plan.config,
                             },
@@ -281,6 +323,14 @@ impl<R: Runner> Supervisor<R> {
         })
         .await
         .map_err(|_| Error::StartTimeout)??;
+        self.supervise(child, counters)
+    }
+    fn supervise(
+        &mut self,
+        mut child: R::Child,
+        counters: Option<CounterClient>,
+    ) -> Result<(), Error> {
+        let meter = self.streams.meter.clone();
         let (tx, rx) = oneshot::channel();
         let state = self.streams.state.clone();
         let logs = self.streams.logs.clone();
@@ -373,6 +423,22 @@ impl<R: Runner> Engine for Supervisor<R> {
 
 #[cfg(any(windows, target_os = "linux"))]
 pub(crate) mod helper;
+
+/// Explicit, consented OpenVPN DCO driver setup. The helper journals it and rolls back a
+/// partial installation. Refused in Mock Mode, under the safety lock and off Windows.
+pub fn install_openvpn_driver(policy: SafetyPolicy) -> Result<(), Error> {
+    for p in [policy, SafetyPolicy::from_process()] {
+        p.ensure_allowed(GuardedAction::PrivilegedOperation)?;
+    }
+    #[cfg(windows)]
+    {
+        helper::install_driver()
+    }
+    #[cfg(not(windows))]
+    {
+        Err(Error::Unsupported)
+    }
+}
 
 /// Session factory. Mock selection happens before resolving a component or reading a profile.
 pub fn session(policy: SafetyPolicy) -> impl Engine {

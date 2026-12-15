@@ -93,6 +93,9 @@ struct Layout {
     files: Vec<(String, String)>,
     /// Flat directories: archive directory, destination directory, required extension.
     dirs: Vec<(&'static str, &'static str, &'static str)>,
+    /// Windows Installer packages: the embedded cabinet stream that holds the files.
+    /// Cabinet members are named by the package's file keys, never by paths.
+    cabinet: Option<&'static str>,
 }
 
 /// One verified archive of the embedded catalog.
@@ -237,6 +240,7 @@ impl Package {
                     executable,
                     files,
                     dirs: Vec::new(),
+                    cabinet: None,
                 }
             }
             Id::Zapret2 => {
@@ -261,6 +265,7 @@ impl Package {
                     executable: executable.into(),
                     files,
                     dirs: vec![("lua", "lua", ".lua")],
+                    cabinet: None,
                 }
             }
             Id::FlowsealZapret => Layout {
@@ -273,7 +278,54 @@ impl Package {
                     ("lists", "lists", ".txt"),
                     ("lua", "lua", ".lua"),
                 ],
+                cabinet: None,
             },
+            Id::OpenVpn => {
+                // Official MSI, never run: only the console engine, its libraries, tapctl
+                // and the signed DCO drivers are taken. No GUI, services or scripts.
+                let arch = match self.platform.as_str() {
+                    "windows-x86_64" => "x64",
+                    "windows-aarch64" => "arm64",
+                    _ => return Err(Error::Unsupported),
+                };
+                const DCO: &str = "1057B5BE_89F7_469C_A3FD_D6662CD1D229";
+                let mut files: Vec<(String, String)> = [
+                    ("bin.openvpn.exe", "openvpn.exe"),
+                    ("libpkcs11_helper_1.dll", "libpkcs11-helper-1.dll"),
+                    ("vcruntime140.dll", "vcruntime140.dll"),
+                    ("tapctl.exe", "tapctl.exe"),
+                    ("license.txt", "LICENSE.txt"),
+                ]
+                .iter()
+                .map(|(from, to)| (from.to_string(), to.to_string()))
+                .collect();
+                for lib in ["libcrypto", "libssl"] {
+                    files.push((format!("{lib}_3_{arch}.dll"), format!("{lib}-3-{arch}.dll")));
+                }
+                // nx20 targets Windows 10, nx21 Windows 11. The helper picks one by build.
+                for (key, inf, dir) in [
+                    ("nx20", "ovpndco", "win10"),
+                    ("nx21", "ovpndco_nx21", "win11"),
+                ] {
+                    files.push((
+                        format!("{inf}.inf.{DCO}"),
+                        format!("dco/{dir}/ovpn-dco.inf"),
+                    ));
+                    for ext in ["cat", "sys"] {
+                        files.push((
+                            format!("ovpndco_{key}.{ext}.{DCO}"),
+                            format!("dco/{dir}/ovpn-dco.{ext}"),
+                        ));
+                    }
+                }
+                Layout {
+                    prefix: String::new(),
+                    executable: "openvpn.exe".into(),
+                    files,
+                    dirs: Vec::new(),
+                    cabinet: Some("openvpn.cab"),
+                }
+            }
             // Reproducible BYDLO build of upstream amneziawg-go (ADR-0011), with Wintun on Windows.
             Id::AmneziaWg => {
                 let executable = format!("amneziawg-go{exe}");
@@ -287,9 +339,9 @@ impl Package {
                     executable,
                     files,
                     dirs: Vec::new(),
+                    cabinet: None,
                 }
             }
-            Id::OpenVpn => return Err(Error::Unsupported),
         })
     }
     fn directory(&self, data: &Path) -> Result<PathBuf, Error> {
@@ -418,7 +470,29 @@ impl Package {
             }
             Ok(())
         };
-        if self.filename().ends_with(".zip") {
+        if let Some(stream) = layout.cabinet {
+            if !self.filename().ends_with(".msi") {
+                return Err(Error::Archive);
+            }
+            let mut package = msi::Package::open(Cursor::new(bytes)).map_err(|_| Error::Archive)?;
+            let mut cabinet = Vec::new();
+            package
+                .read_stream(stream)
+                .map_err(|_| Error::Archive)?
+                .take(MAX_EXPANDED)
+                .read_to_end(&mut cabinet)?;
+            let mut cabinet =
+                cab::Cabinet::new(Cursor::new(cabinet)).map_err(|_| Error::Archive)?;
+            let names: Vec<String> = cabinet
+                .folder_entries()
+                .flat_map(|folder| folder.file_entries().map(|file| file.name().to_owned()))
+                .filter(|name| destination(&layout, name.as_bytes()).is_some())
+                .collect();
+            for name in names {
+                let mut reader = cabinet.read_file(&name).map_err(|_| Error::Archive)?;
+                copy(name.as_bytes(), true, &mut reader)?;
+            }
+        } else if self.filename().ends_with(".zip") {
             let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| Error::Archive)?;
             for index in 0..zip.len() {
                 let mut entry = zip.by_index(index).map_err(|_| Error::Archive)?;

@@ -45,6 +45,11 @@ jobs:
               asset = release["assets"][f"{os}-{arch}"]
               fetch(asset["url"], asset["sha256"], asset["url"].split("/")[-1])
               fetch(release["source"], release["source_sha256"], source)
+          openvpn = catalog["openvpn"]
+          asset = openvpn["assets"].get(f"{os}-{arch}")
+          if asset:
+              fetch(asset["url"], asset["sha256"], asset["url"].split("/")[-1])
+              fetch(openvpn["source"], openvpn["source_sha256"], "openvpn-source.tar.gz")
           PY
       - name: Assemble offline bundle
         run: |

@@ -1,0 +1,31 @@
+client
+dev tun
+proto udp
+remote vpn.example.org 1194
+remote 192.0.2.10 443 tcp-client
+nobind
+persist-key
+persist-tun
+remote-cert-tls server
+cipher AES-256-GCM
+auth SHA256
+<ca>
+-----BEGIN CERTIFICATE-----
+TUlJQ2Zha2VjYQ==
+-----END CERTIFICATE-----
+</ca>
+<cert>
+-----BEGIN CERTIFICATE-----
+TUlJQ2Zha2VjZXJ0
+-----END CERTIFICATE-----
+</cert>
+<key>
+-----BEGIN PRIVATE KEY-----
+ZmFrZS1wcml2YXRlLWtleQ==
+-----END PRIVATE KEY-----
+</key>
+<tls-crypt>
+-----BEGIN OpenVPN Static key V1-----
+0123456789abcdeffedcba9876543210
+-----END OpenVPN Static key V1-----
+</tls-crypt>

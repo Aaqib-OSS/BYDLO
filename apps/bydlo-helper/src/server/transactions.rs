@@ -48,6 +48,12 @@ impl Platform for Fake {
     fn plan(&self, _: TunEngine, _: &str, _: &Config) -> Result<Vec<Snapshot>, Refusal> {
         Ok(vec![(Tun, 1), (Route, 1), (Dns, 1), (Proxy, 1)])
     }
+    fn plan_driver(engine: TunEngine) -> Result<Vec<Snapshot>, Refusal> {
+        match engine {
+            TunEngine::OpenVpn => Ok(vec![(Tun, 2), (Dns, 1)]),
+            _ => Err(Refusal::Unsupported),
+        }
+    }
 }
 const HELLO: Request = Request::Hello {
     protocol: PROTOCOL_VERSION,
@@ -197,6 +203,53 @@ async fn channel_loss_or_cancel_rolls_back_even_without_stop() {
         assert_eq!(net.lock().unwrap().activity(), Activity::Idle);
         assert_eq!(*os.values.lock().unwrap(), [0; 4]);
     }
+}
+
+#[test]
+fn driver_install_is_permanent_and_a_partial_one_rolls_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let os = Fake {
+        partial: true,
+        ..Default::default()
+    };
+    let mut net = Network::open(dir.path(), os.clone(), policy()).unwrap();
+    let mut c = Connection::default();
+    c.handle(&policy(), &mut net, &HELLO);
+    let install = |engine| Request::InstallDriver { engine };
+    assert_eq!(
+        c.handle(&policy(), &mut net, &install(TunEngine::SingBox))
+            .0,
+        Response::Refused {
+            reason: Refusal::Unsupported
+        }
+    );
+    assert_eq!(
+        c.handle(&policy(), &mut net, &install(TunEngine::OpenVpn))
+            .0,
+        Response::Refused {
+            reason: Refusal::Failed
+        }
+    );
+    assert_eq!(*os.values.lock().unwrap(), [0; 4]);
+    assert_eq!(net.activity(), Activity::Idle);
+    drop(net);
+    let os = Fake::default();
+    let mut net = Network::open(dir.path(), os.clone(), policy()).unwrap();
+    let mut c = Connection::default();
+    c.handle(&policy(), &mut net, &HELLO);
+    assert_eq!(
+        c.handle(&policy(), &mut net, &install(TunEngine::OpenVpn))
+            .0,
+        Response::Done
+    );
+    // Neither recovery nor a later session undoes the installed driver.
+    net.restore_network().unwrap();
+    assert_eq!(c.handle(&policy(), &mut net, &start()).0, Response::Done);
+    c.disconnect(&mut net);
+    assert_eq!(*os.values.lock().unwrap(), [0, 1, 0, 2]);
+    drop(net);
+    Network::open(dir.path(), os.clone(), policy()).unwrap();
+    assert_eq!(*os.values.lock().unwrap(), [0, 1, 0, 2]);
 }
 
 #[test]

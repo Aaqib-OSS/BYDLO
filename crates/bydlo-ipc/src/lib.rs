@@ -22,7 +22,7 @@ pub enum TunEngine {
     /// Reserved for #560. The helper refuses it until a platform backend exists.
     #[serde(rename = "amneziawg")]
     AmneziaWg,
-    /// Reserved for #560. The helper refuses it until a platform backend exists.
+    /// OpenVPN 2.7 with DCO on Windows. Other platforms refuse it.
     #[serde(rename = "openvpn")]
     OpenVpn,
 }
@@ -55,6 +55,11 @@ pub enum Request {
         config: Config,
     },
     StopTun {},
+    /// One-time driver setup for an engine, after explicit consent in the app. Only
+    /// OpenVPN DCO on Windows exists; every other engine and platform refuses it.
+    InstallDriver {
+        engine: TunEngine,
+    },
     StartZapret {
         settings: ZapretSettings,
     },
@@ -85,6 +90,8 @@ pub enum Refusal {
     InvalidConfig,
     #[error("operation not supported on this platform")]
     Unsupported,
+    #[error("the engine driver is not installed")]
+    Driver,
     #[error("operation failed")]
     Failed,
 }

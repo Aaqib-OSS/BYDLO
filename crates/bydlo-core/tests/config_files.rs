@@ -1,7 +1,7 @@
 use bydlo_core::{
     config_import::{Engine, Warning, clash, custom_json},
     profile::Credentials,
-    tunnel_import::{openvpn, wireguard},
+    tunnel_import::wireguard,
 };
 
 #[test]
@@ -101,30 +101,6 @@ fn parses_wg_and_awg() {
     }
     assert!(wireguard(&format!("{base}{peer}").replace("/32", "/33")).is_err());
 }
-#[test]
-fn ovpn_never_accepts_arbitrary_options() {
-    let base = "client\ndev tun\nremote vpn.example.org 443 tcp\nremote-cert-tls server\n<ca>\nYWJj\n</ca>\n";
-    assert!(openvpn(base).is_ok());
-    for line in [
-        "script-security 2",
-        "up foo",
-        "down foo",
-        "plugin foo",
-        "config x",
-        "--plugin x",
-        "ca path",
-        "auth-user-pass file",
-        "management localhost 1234",
-        "remote x 80 udp extra",
-        "<key>\nup cmd\n</key>",
-        "<ca>",
-        "<ca>\n</ca> plugin x",
-        "verb 3\0up",
-    ] {
-        assert!(openvpn(&format!("{base}{line}")).is_err(), "{line}");
-    }
-}
-
 #[test]
 fn clash_websocket_reports_unknown_options_and_skips_malformed_headers() {
     let list = clash(r#"

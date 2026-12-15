@@ -82,12 +82,13 @@ async fn connect() -> Result<Option<Pipe>, Error> {
 }
 
 /// Engines the platform's helper can run in device mode.
-fn tun_engine(kind: Kind) -> Option<TunEngine> {
-    match kind {
-        Kind::SingBox => Some(TunEngine::SingBox),
+/// Engines the helper on this platform can run in device mode.
+fn allowed(engine: TunEngine) -> bool {
+    match engine {
+        TunEngine::SingBox => true,
         // Xray has no automatic routing; only the Linux helper routes for it.
-        Kind::Xray if cfg!(target_os = "linux") => Some(TunEngine::Xray),
-        Kind::Xray => None,
+        TunEngine::Xray => cfg!(target_os = "linux"),
+        TunEngine::OpenVpn | TunEngine::AmneziaWg => cfg!(windows),
     }
 }
 async fn exchange(pipe: &mut Pipe, req: Request) -> Result<Response, Error> {
@@ -154,6 +155,35 @@ pub(crate) fn restore() -> Result<bool, Error> {
         .map_err(|_| Error::Process)?
     })
 }
+/// One consented driver setup on a dedicated thread, like [`restore`].
+#[cfg(windows)]
+pub(crate) fn install_driver() -> Result<(), Error> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| Error::Process)?;
+    rt.block_on(async {
+        // Extraction, pnputil and tapctl are bounded by the helper; allow for all three.
+        timeout(Duration::from_secs(240), async {
+            let mut pipe = handshake().await?.ok_or(Error::HelperRequired)?;
+            let request = Request::InstallDriver {
+                engine: TunEngine::OpenVpn,
+            };
+            match exchange(&mut pipe, request).await? {
+                Response::Done => Ok(()),
+                Response::Refused {
+                    reason: bydlo_ipc::Refusal::Busy,
+                } => Err(Error::Busy),
+                Response::Refused {
+                    reason: bydlo_ipc::Refusal::Component,
+                } => Err(Error::OpenVpnMissing),
+                _ => Err(Error::Process),
+            }
+        })
+        .await
+        .map_err(|_| Error::Process)?
+    })
+}
 /// Poll the helper while `active` holds and send `halt` on stop.
 async fn monitor(
     mut pipe: Pipe,
@@ -198,10 +228,12 @@ impl Runner for Host {
         request: TunRequest,
         _: broadcast::Sender<Event>,
     ) -> Result<Child, Error> {
-        let engine = tun_engine(request.engine).ok_or(Error::HelperRequired)?;
+        if !allowed(request.engine) {
+            return Err(Error::HelperRequired);
+        }
         let mut pipe = handshake().await?.ok_or(Error::HelperRequired)?;
         let start = Request::StartTun {
-            engine,
+            engine: request.engine,
             version: request.version,
             config: Config(request.config.expose().clone()),
         };
@@ -212,7 +244,16 @@ impl Runner for Host {
             } => return Err(Error::Busy),
             Response::Refused {
                 reason: bydlo_ipc::Refusal::Component,
-            } => return Err(Error::Missing(request.engine)),
+            } => {
+                return Err(match request.engine {
+                    TunEngine::OpenVpn => Error::OpenVpnMissing,
+                    TunEngine::Xray => Error::Missing(Kind::Xray),
+                    _ => Error::Missing(Kind::SingBox),
+                });
+            }
+            Response::Refused {
+                reason: bydlo_ipc::Refusal::Driver,
+            } => return Err(Error::DriverRequired),
             _ => return Err(Error::Process),
         }
         let (stop, rx) = oneshot::channel();

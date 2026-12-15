@@ -20,6 +20,10 @@ pub trait Platform: Backend {
         version: &str,
         config: &Config,
     ) -> Result<Vec<Self::Snapshot>, Refusal>;
+    /// Changes for a one-time driver installation. Unsupported unless a platform has one.
+    fn plan_driver(_engine: TunEngine) -> Result<Vec<Self::Snapshot>, Refusal> {
+        Err(Refusal::Unsupported)
+    }
 }
 
 #[allow(missing_debug_implementations)]
@@ -96,6 +100,28 @@ impl<B: Platform> Services for Network<B> {
             return Err(Refusal::NotRunning);
         }
         self.recover()
+    }
+    fn install_driver(&mut self, engine: TunEngine) -> Result<(), Refusal> {
+        self.policy
+            .ensure_allowed(GuardedAction::PrivilegedOperation)
+            .map_err(|_| Refusal::Safety)?;
+        if self.activity != Activity::Idle {
+            return Err(Refusal::Busy);
+        }
+        let targets = B::plan_driver(engine)?;
+        self.activity = Activity::Recovering;
+        // A partial installation rolls back through the journal like a session.
+        if self.lease.apply(targets).is_err() {
+            let _ = self.recover();
+            return Err(Refusal::Failed);
+        }
+        // A completed installation is permanent: stop and recovery must keep it.
+        if self.lease.commit().is_err() {
+            let _ = self.recover();
+            return Err(Refusal::Failed);
+        }
+        self.activity = Activity::Idle;
+        Ok(())
     }
     fn restore_network(&mut self) -> Result<(), Refusal> {
         if self.activity == Activity::Tun {

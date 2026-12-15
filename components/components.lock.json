@@ -98,6 +98,24 @@
       }
     }
   },
+  "openvpn": {
+    "version": "2.7.10",
+    "source": "https://github.com/OpenVPN/openvpn/releases/download/v2.7.10/openvpn-2.7.10.tar.gz",
+    "source_sha256": "0584613ade97a5ab67bf3e7b99feaaf6a70d50f8a2600a66cc32ed2458d64d63",
+    "license": "GPL-2.0-only",
+    "assets": {
+      "windows-x86_64": {
+        "url": "https://build.openvpn.net/downloads/releases/OpenVPN-2.7.10-I001-amd64.msi",
+        "size": 5906432,
+        "sha256": "77b20c83628280422ca04d8979ff61e5871592283231b258eec63afd1e8f3bc3"
+      },
+      "windows-aarch64": {
+        "url": "https://build.openvpn.net/downloads/releases/OpenVPN-2.7.10-I001-arm64.msi",
+        "size": 6254592,
+        "sha256": "07c8aa83d9c0d682b23ec4e5b3e3aa1ca71759b17eef54ea786b21ba95131926"
+      }
+    }
+  },
   "flowseal-zapret": {
     "version": "2.0.0",
     "source": "https://github.com/Flowseal/zapret-discord-youtube/releases/download/2.0.0/zapret-discord-youtube-2.0.0.zip",

@@ -1,6 +1,6 @@
 //! Offline release assembly from pre-fetched, pinned inputs. Never starts an engine.
 use bydlo_core::config_import::Engine;
-use bydlo_runtime::components::Component;
+use bydlo_runtime::components::{Component, Id, Package};
 use flate2::{Compression, write::GzEncoder};
 use sha2::{Digest, Sha256};
 use std::{env, fs, io, path::PathBuf};
@@ -92,6 +92,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let bytes = fs::read(inputs.join(source))?;
         if format!("{:x}", Sha256::digest(&bytes))
             != lock[id]["source_sha256"]
+                .as_str()
+                .ok_or("missing source digest")?
+        {
+            return Err("source SHA-256 mismatch".into());
+        }
+        append(&mut out, &format!("sources/{source}"), &bytes, 0o644)?;
+    }
+    // Tools with a package for this host only. OpenVPN is GPL-2.0: ship its source too.
+    if let Ok(p) = Package::current(Id::OpenVpn) {
+        let bytes = fs::read(inputs.join(p.filename()))?;
+        let archive = stage.path().join(p.filename());
+        fs::write(&archive, &bytes)?;
+        let binary = p.install_file(stage.path(), &archive)?;
+        let folder = binary.path().parent().ok_or("missing directory")?;
+        append(
+            &mut out,
+            &format!("components/{}", p.filename()),
+            &bytes,
+            0o644,
+        )?;
+        append(
+            &mut out,
+            "licenses/openvpn.txt",
+            &fs::read(folder.join("LICENSE.txt"))?,
+            0o644,
+        )?;
+        let source = "openvpn-source.tar.gz";
+        let bytes = fs::read(inputs.join(source))?;
+        if format!("{:x}", Sha256::digest(&bytes))
+            != lock["openvpn"]["source_sha256"]
                 .as_str()
                 .ok_or("missing source digest")?
         {

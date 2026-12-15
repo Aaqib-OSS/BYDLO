@@ -55,7 +55,9 @@
 
 Для локальной сборки заранее подготовьте зависимости Cargo и поместите в `.tmp/inputs`
 оба архива платформы с оригинальными именами и два архива из полей `source` каталога
-под именами `sing-box-source.tar.gz` и `Xray-core-source.tar.gz`. Ниже приведены команды для Windows.
+под именами `sing-box-source.tar.gz` и `Xray-core-source.tar.gz`. На Windows также нужны MSI OpenVPN
+из `components.lock.json` с оригинальным именем и исходник `openvpn-source.tar.gz`. MSI не запускается:
+сборщик только проверяет SHA-256 и извлекает лицензию. Ниже приведены команды для Windows.
 
 ```powershell
 . ./scripts/env.ps1

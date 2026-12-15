@@ -30,6 +30,8 @@ pub enum Protocol {
     },
     Hysteria2,
     Tuic,
+    /// Device-mode tunnel. Host and port name the first remote; the rest is in the credentials.
+    OpenVpn,
 }
 
 /// Only explicit access can reveal a value.
@@ -68,6 +70,8 @@ pub enum Credentials {
         uuid: Secret<Uuid>,
         password: Secret<String>,
     },
+    /// Canonical configuration from [`crate::openvpn::Config::render`], keys and login included.
+    OpenVpn(Secret<String>),
 }
 
 #[allow(missing_debug_implementations)] // ADR-0005

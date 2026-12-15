@@ -1,4 +1,4 @@
-import { ComboBox, ListView, ScrollView, Palette } from "std-widgets.slint";
+import { ComboBox, LineEdit, ListView, ScrollView, Palette } from "std-widgets.slint";
 
 export struct ProfileRow {
     name: string,
@@ -193,7 +193,13 @@ export component Desktop inherits Window {
     in property <bool> installed-xr;
     in property <bool> downloading;
     in property <string> journal;
+    in-out property <bool> login-open;
+    in property <bool> driver-busy;
+    private property <bool> consent-open;
     callback toggle();
+    callback login-submit(string, string);
+    callback login-cancel();
+    callback install-driver();
     callback telegram();
     callback zapret();
     callback copy-link();
@@ -219,8 +225,8 @@ export component Desktop inherits Window {
     background: canvas;
     animate background { duration: 160ms; }
     private property <[string]> errors: en ?
-        ["", "Check the link or subscription.", "Cannot read file or clipboard.", "Choose a PNG or JPEG with one QR code.", "Duplicate or invalid entries skipped.", "Install sing-box or Xray in Settings.", "Disabled by development safety lock.", "Connection failed. Check profile and local port.", "Download or checksum verification failed.", "Could not save preferences.", "Telegram proxy unavailable.", "Link copied.", "Proxy recovery required. Run bydlo settings restore-network.", "Profile limit reached.", "Cannot unlock profiles. Check the system keyring.", "Profile recovery required. The original files are unchanged.", "Cannot read or save profiles. Check the data directory.", "These profiles already exist.", "Profiles changed on disk. Reopen the app before importing.", "Profiles added. Selection unchanged.", "Zapret did not start. Install the helper and turn off device mode."] :
-        ["", "Проверьте ссылку или подписку.", "Файл или буфер обмена недоступен.", "Выберите PNG или JPEG с одним QR-кодом.", "Дубликаты или неверные строки пропущены.", "Установите sing-box или Xray в настройках.", "Отключено защитой режима разработки.", "Проверьте профиль и локальный порт.", "Ошибка загрузки или проверки архива.", "Не удалось сохранить настройки.", "Прокси Telegram недоступен.", "Ссылка скопирована.", "Выполните bydlo settings restore-network для восстановления прокси.", "Достигнут лимит профилей.", "Не удалось открыть профили. Проверьте системное хранилище ключей.", "Нужно восстановить профили. Исходные файлы сохранены.", "Не удалось прочитать или записать профили. Проверьте каталог данных.", "Эти профили уже в списке.", "Профили на диске изменились. Перезапустите приложение перед импортом.", "Профили добавлены. Выбор не изменён.", "Zapret не запустился. Установите helper и выключите режим устройства."];
+        ["", "Check the link or subscription.", "Cannot read file or clipboard.", "Choose a PNG or JPEG with one QR code.", "Duplicate or invalid entries skipped.", "Install sing-box or Xray in Settings.", "Disabled by development safety lock.", "Connection failed. Check profile and local port.", "Download or checksum verification failed.", "Could not save preferences.", "Telegram proxy unavailable.", "Link copied.", "Proxy recovery required. Run bydlo settings restore-network.", "Profile limit reached.", "Cannot unlock profiles. Check the system keyring.", "Profile recovery required. The original files are unchanged.", "Cannot read or save profiles. Check the data directory.", "These profiles already exist.", "Profiles changed on disk. Reopen the app before importing.", "Profiles added. Selection unchanged.", "OpenVPN file refused: scripts, plugins, external files or unsupported directives.", "Install the OpenVPN DCO driver in Settings first.", "OpenVPN is not available on this platform yet.", "The OpenVPN component is missing from the helper installation.", "Driver setup failed. If Windows asked for a restart, restart and try again.", "OpenVPN DCO driver installed.", "OpenVPN login is missing or contains unsupported characters.", "Install the BYDLO helper service to use device mode and OpenVPN.", "Zapret did not start. Install the helper and turn off device mode."] :
+        ["", "Проверьте ссылку или подписку.", "Файл или буфер обмена недоступен.", "Выберите PNG или JPEG с одним QR-кодом.", "Дубликаты или неверные строки пропущены.", "Установите sing-box или Xray в настройках.", "Отключено защитой режима разработки.", "Проверьте профиль и локальный порт.", "Ошибка загрузки или проверки архива.", "Не удалось сохранить настройки.", "Прокси Telegram недоступен.", "Ссылка скопирована.", "Выполните bydlo settings restore-network для восстановления прокси.", "Достигнут лимит профилей.", "Не удалось открыть профили. Проверьте системное хранилище ключей.", "Нужно восстановить профили. Исходные файлы сохранены.", "Не удалось прочитать или записать профили. Проверьте каталог данных.", "Эти профили уже в списке.", "Профили на диске изменились. Перезапустите приложение перед импортом.", "Профили добавлены. Выбор не изменён.", "Файл OpenVPN отклонён: скрипты, плагины, внешние файлы или неподдерживаемые директивы.", "Сначала установите драйвер OpenVPN DCO в настройках.", "OpenVPN пока недоступен на этой платформе.", "В установке helper нет компонента OpenVPN.", "Не удалось установить драйвер. Если Windows просит перезагрузку, перезагрузитесь и повторите.", "Драйвер OpenVPN DCO установлен.", "Логин OpenVPN не указан или содержит недопустимые символы.", "Для режима всего устройства и OpenVPN установите службу BYDLO helper.", "Zapret не запустился. Установите helper и выключите режим устройства."];
     VerticalLayout {
         x: 0px; y: 0px; width: root.width; height: root.height;
         HorizontalLayout {
@@ -623,18 +629,29 @@ export component Desktop inherits Window {
                             activate => { root.download(i == 1); }
                         }
                     }
+                    if root.windows : HorizontalLayout {
+                        height: 42px;
+                        Text { text: "OpenVPN DCO"; color: root.ink; vertical-alignment: center; }
+                        Action {
+                            width: 160px;
+                            label: root.driver-busy ? (root.en ? "Installing…" : "Установка…") : (root.en ? "Install driver…" : "Установить драйвер…");
+                            ink: root.highlight; outlined: self.enabled;
+                            enabled: !root.driver-busy && root.phase == 0 && !root.mock && !root.safe;
+                            activate => { root.consent-open = true; }
+                        }
+                    }
                     Rectangle { height: 1px; background: root.line; }
                     SectionLabel { text: root.en ? "Request log" : "Журнал запросов"; color: root.muted; }
                     Text { text: root.journal == "" ? (root.en ? "No requests" : "Запросов нет") : root.journal; color: root.ink; wrap: word-wrap; }
                     SectionLabel { text: root.en ? "About BYDLO · 0.9" : "О программе BYDLO · 0.9"; color: root.muted; }
-                    Text { text: (root.en ? "Thanks to " : "Благодарим ") + "SagerNet, XTLS, bol-van, Flowseal, TgWsProxy, Slint"; color: root.ink; wrap: word-wrap; }
+                    Text { text: (root.en ? "Thanks to " : "Благодарим ") + "SagerNet, XTLS, OpenVPN, bol-van, Flowseal, TgWsProxy, Slint"; color: root.ink; wrap: word-wrap; }
                     Action { label: root.en ? "Quit" : "Выйти"; ink: root.ink; outlined: true; activate => { root.quit(); } }
                 }
             }
         }
         if root.failure != 0 : HorizontalLayout {
             padding-left: root.margin; padding-right: root.margin; spacing: 8px;
-            Text { text: root.errors[root.failure]; wrap: word-wrap; color: root.failure == 11 || root.failure == 4 || root.failure == 17 || root.failure == 19 ? root.ink : root.danger; vertical-alignment: center; horizontal-stretch: 1; font-size: 13px; }
+            Text { text: root.errors[root.failure]; wrap: word-wrap; color: root.failure == 11 || root.failure == 4 || root.failure == 17 || root.failure == 19 || root.failure == 25 ? root.ink : root.danger; vertical-alignment: center; horizontal-stretch: 1; font-size: 13px; }
             Action { label: root.en ? "Dismiss" : "Закрыть"; ink: root.highlight; width: 72px; activate => { root.failure = 0; } }
         }
         if !root.wide : Rectangle {
@@ -647,6 +664,73 @@ export component Desktop inherits Window {
                     activate => { root.page = i; }
                     Image { source: root.symbols[i]; colorize: parent.ink; width: 18px; height: 18px; y: 8px; }
                     Text { text: title; color: parent.ink; font-size: 12px; horizontal-alignment: center; y: 30px; }
+                }
+            }
+        }
+    }
+    // Modal sheets for the OpenVPN login and the driver consent.
+    if root.login-open || root.consent-open : Rectangle {
+        x: 0px; y: 0px; width: root.width; height: root.height;
+        background: #000000.with-alpha(0.45);
+        TouchArea { }
+        Rectangle {
+            width: min(root.width - 32px, 420px);
+            height: sheet.preferred-height;
+            background: root.dark ? root.canvas.brighter(0.45) : #ffffff;
+            border-color: root.line; border-width: 1px; border-radius: 8px;
+            sheet := VerticalLayout {
+                padding: 18px; spacing: 12px;
+                if root.login-open : Text {
+                    text: root.en ? "OpenVPN login" : "Вход OpenVPN";
+                    color: root.ink; font-size: 16px; font-weight: 600;
+                }
+                if root.login-open : Text {
+                    text: root.en ? "This server asks for a username and password. They are stored encrypted with the profile." :
+                        "Сервер запрашивает логин и пароль. Они хранятся в зашифрованном виде вместе с профилем.";
+                    color: root.muted; wrap: word-wrap; font-size: 13px;
+                }
+                user := LineEdit {
+                    visible: root.login-open; height: root.login-open ? self.preferred-height : 0px;
+                    placeholder-text: root.en ? "Username" : "Имя пользователя";
+                }
+                password := LineEdit {
+                    visible: root.login-open; height: root.login-open ? self.preferred-height : 0px;
+                    placeholder-text: root.en ? "Password" : "Пароль"; input-type: InputType.password;
+                }
+                if root.consent-open : Text {
+                    text: root.en ? "Install the OpenVPN DCO driver?" : "Установить драйвер OpenVPN DCO?";
+                    color: root.ink; font-size: 16px; font-weight: 600;
+                }
+                if root.consent-open : Text {
+                    text: root.en ?
+                        "The BYDLO helper takes the signed OpenVPN DCO driver from the verified OpenVPN 2.7.10 package, installs it with Windows pnputil and creates the BYDLO-OpenVPN network adapter. Other adapters are not changed. The driver stays installed; the adapter can be removed in Device Manager." :
+                        "Служба BYDLO helper возьмёт подписанный драйвер OpenVPN DCO из проверенного пакета OpenVPN 2.7.10, установит его через pnputil Windows и создаст сетевой адаптер BYDLO-OpenVPN. Другие адаптеры не меняются. Драйвер остаётся установленным; адаптер можно удалить в диспетчере устройств.";
+                    color: root.muted; wrap: word-wrap; font-size: 13px;
+                }
+                HorizontalLayout {
+                    spacing: 8px; alignment: end;
+                    Action {
+                        width: 110px; label: root.en ? "Cancel" : "Отмена"; ink: root.ink;
+                        activate => {
+                            if root.login-open { root.login-cancel(); }
+                            root.login-open = false; root.consent-open = false;
+                            user.text = ""; password.text = "";
+                        }
+                    }
+                    Action {
+                        width: 130px; ink: root.highlight; outlined: true;
+                        label: root.login-open ? (root.en ? "Save" : "Сохранить") : (root.en ? "Install" : "Установить");
+                        activate => {
+                            if root.login-open {
+                                root.login-submit(user.text, password.text);
+                                root.login-open = false;
+                            } else {
+                                root.consent-open = false;
+                                root.install-driver();
+                            }
+                            user.text = ""; password.text = "";
+                        }
+                    }
                 }
             }
         }
