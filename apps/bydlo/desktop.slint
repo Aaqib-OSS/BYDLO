@@ -242,6 +242,13 @@ export component Desktop inherits Window {
     in property <bool> installed-xr;
     in property <bool> downloading;
     in property <string> journal;
+    out property <string> log-subscription: @tr("Subscription");
+    out property <string> log-component: @tr("Component download");
+    out property <string> log-update-check: @tr("Update check");
+    out property <string> log-connection-check: @tr("Connection check");
+    out property <string> log-latency: @tr("Latency");
+    out property <string> log-proxy-domains: @tr("Proxy domains");
+    out property <string> log-telegram: @tr("Telegram connection");
     in-out property <bool> login-open;
     in property <bool> driver-busy;
     private property <bool> consent-open;

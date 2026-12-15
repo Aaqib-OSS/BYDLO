@@ -196,8 +196,7 @@ pub fn domain_source<T: Transport + Send + 'static>(client: Arc<Mutex<Client<T>>
     })
 }
 
-pub(super) async fn refresh(source: DomainSource, log: &super::Journal) -> Result<Vec<String>> {
-    log("raw.githubusercontent.com");
+pub(super) async fn refresh(source: DomainSource) -> Result<Vec<String>> {
     let bytes = tokio::task::spawn_blocking(move || source())
         .await
         .map_err(|_| Error::Domains)?

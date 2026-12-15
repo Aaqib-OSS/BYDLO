@@ -421,6 +421,34 @@ msgid "Install driver…"
 msgstr "Установить драйвер…"
 
 msgctxt "Desktop"
+msgid "Subscription"
+msgstr "Подписка"
+
+msgctxt "Desktop"
+msgid "Component download"
+msgstr "Загрузка компонента"
+
+msgctxt "Desktop"
+msgid "Update check"
+msgstr "Проверка обновлений"
+
+msgctxt "Desktop"
+msgid "Connection check"
+msgstr "Проверка соединения"
+
+msgctxt "Desktop"
+msgid "Latency"
+msgstr "Задержка"
+
+msgctxt "Desktop"
+msgid "Proxy domains"
+msgstr "Домены прокси"
+
+msgctxt "Desktop"
+msgid "Telegram connection"
+msgstr "Соединение Telegram"
+
+msgctxt "Desktop"
 msgid "Request log"
 msgstr "Журнал запросов"
 

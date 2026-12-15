@@ -7,6 +7,7 @@ use crate::{
 use bydlo_core::profile::Secret;
 use std::{
     collections::VecDeque,
+    sync::{Arc, Mutex},
     time::{Duration, SystemTime},
 };
 use thiserror::Error;
@@ -21,6 +22,7 @@ pub enum Purpose {
     Latency,
     /// TgWsProxy CF domain list, only while `tg_ws::Config::refresh_domains` is on.
     ProxyDomains,
+    Telegram,
 }
 #[derive(Clone, Copy, Debug)]
 pub enum Trigger {
@@ -29,7 +31,7 @@ pub enum Trigger {
     /// Hourly refresh enabled by the explicit `tg_ws::Config::refresh_domains` setting.
     ScheduledProxyDomains,
 }
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
     pub time: SystemTime,
     pub purpose: Purpose,
@@ -60,18 +62,61 @@ pub enum ComponentResponse {
 #[allow(missing_debug_implementations)] // A transport may retain authenticated URLs.
 pub struct Client<T> {
     transport: T,
-    journal: VecDeque<Request>,
+    journal: RequestLog,
+}
+
+/// The UI and Telegram workers can access the log without waiting for HTTP I/O.
+#[derive(Clone, Debug, Default)]
+pub struct RequestLog(Arc<Mutex<Entries>>);
+
+#[derive(Debug, Default)]
+struct Entries {
+    revision: u64,
+    requests: VecDeque<Request>,
+}
+
+impl RequestLog {
+    fn record(&self, purpose: Purpose, host: &str) {
+        let mut entries = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if entries.requests.len() == 256 {
+            entries.requests.pop_front();
+        }
+        entries.requests.push_back(Request {
+            time: SystemTime::now(),
+            purpose,
+            host: bydlo_core::redaction::journal_host(host),
+        });
+        entries.revision = entries.revision.wrapping_add(1);
+    }
+
+    /// Non-HTTP Telegram connections report only their destination host.
+    pub fn telegram(&self, host: &str) {
+        self.record(Purpose::Telegram, host);
+    }
+
+    pub fn snapshot_since(&self, revision: u64) -> Option<(u64, VecDeque<Request>)> {
+        let entries = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        (entries.revision != revision).then(|| (entries.revision, entries.requests.clone()))
+    }
 }
 
 impl<T: Transport> Client<T> {
     pub fn new(transport: T) -> Self {
         Self {
             transport,
-            journal: VecDeque::new(),
+            journal: RequestLog::default(),
         }
     }
-    pub fn journal(&self) -> &VecDeque<Request> {
-        &self.journal
+    pub fn request_log(&self) -> RequestLog {
+        self.journal.clone()
+    }
+    pub fn journal(&self) -> VecDeque<Request> {
+        self.journal
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .requests
+            .clone()
     }
     pub fn request(
         &mut self,
@@ -113,16 +158,8 @@ impl<T: Transport> Client<T> {
         self.transport.get(&url).map(Secret::new)
     }
     fn record(&mut self, purpose: Purpose, url: &Url) -> Result<(), RequestError> {
-        let host =
-            bydlo_core::redaction::journal_host(url.host_str().ok_or(RequestError::InvalidUrl)?);
-        if self.journal.len() >= 256 {
-            self.journal.pop_front();
-        }
-        self.journal.push_back(Request {
-            time: SystemTime::now(),
-            purpose,
-            host,
-        });
+        self.journal
+            .record(purpose, url.host_str().ok_or(RequestError::InvalidUrl)?);
         Ok(())
     }
 }

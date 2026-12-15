@@ -122,6 +122,50 @@ fn redirect_must_be_https_and_journal_omits_signed_url() {
     assert!(!format!("{:?}", client.journal()).contains("secret"));
 }
 #[test]
+fn component_and_proxy_domains_share_one_request_log() {
+    use crate::tg_ws::{DOMAINS_URL, domain_source};
+    use std::sync::{Arc, Mutex};
+
+    struct FakeDownload(Vec<u8>);
+    impl Transport for FakeDownload {
+        fn get(&mut self, url: &Url) -> Result<Vec<u8>, RequestError> {
+            if url.as_str() == DOMAINS_URL {
+                return Ok(b"one.example.net\ntwo.example.net\nthree.example.net".to_vec());
+            }
+            assert_eq!(url.host_str(), Some("github.com"));
+            Ok(self.0.clone())
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = zip(&[("xray.exe", "test")]);
+    let component = fixture(&bytes);
+    let client = Client::new(FakeDownload(bytes));
+    let log = client.request_log();
+    let shared = Arc::new(Mutex::new(client));
+    component
+        .download(
+            dir.path(),
+            &mut shared.lock().unwrap(),
+            &Settings::default(),
+        )
+        .unwrap();
+    let refresh = domain_source(shared.clone());
+    refresh().unwrap();
+    let (revision, entries) = log.snapshot_since(0).unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].purpose, Purpose::Component);
+    assert_eq!(entries[0].host, "github.com");
+    assert_eq!(entries[1].purpose, Purpose::ProxyDomains);
+    assert_eq!(
+        entries[1].host,
+        Url::parse(DOMAINS_URL).unwrap().host_str().unwrap()
+    );
+    assert_eq!(entries, shared.lock().unwrap().journal());
+    assert!(log.snapshot_since(revision).is_none());
+}
+
+#[test]
 fn tar_installs_only_regular_members() {
     for link in [false, true] {
         let mut c = Component::for_target(Engine::SingBox, "linux-aarch64".into()).unwrap();

@@ -4,15 +4,14 @@ use bydlo_runtime::{
     components::{Component, Engine, Id, Package},
     desktop::{self, Preferences, ProfileError, Profiles, Session, SessionStats, openvpn},
     engines::{Error, State},
-    network::Client,
+    network::{Client, Https, Purpose, Request, RequestLog},
     safety::{EngineMode, SafetyPolicy},
     storage::Store,
-    tg_ws::TgWsProxy,
+    tg_ws::{TgWsProxy, domain_source},
 };
 use slint::{CloseRequestResponse, ComponentHandle};
 use std::{
     cell::RefCell,
-    collections::VecDeque,
     io::Read,
     rc::Rc,
     sync::{Arc, Mutex},
@@ -337,40 +336,33 @@ fn update_profiles(
     }
 }
 
-#[derive(Default, Clone)]
-struct Journal(Arc<Mutex<History>>);
+type Network = Arc<Mutex<Client<Https>>>;
 
-#[derive(Default)]
-struct History {
-    hosts: VecDeque<String>,
-    changed: bool,
+fn format_request(ui: &Desktop, request: &Request) -> String {
+    let seconds = request
+        .time
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let purpose = match request.purpose {
+        Purpose::Subscription => ui.get_log_subscription(),
+        Purpose::Component => ui.get_log_component(),
+        Purpose::UpdateCheck => ui.get_log_update_check(),
+        Purpose::ConnectionCheck => ui.get_log_connection_check(),
+        Purpose::Latency => ui.get_log_latency(),
+        Purpose::ProxyDomains => ui.get_log_proxy_domains(),
+        Purpose::Telegram => ui.get_log_telegram(),
+    };
+    format!(
+        "{:02}:{:02}:{:02} UTC · {purpose} · {}",
+        seconds / 3600 % 24,
+        seconds / 60 % 60,
+        seconds % 60,
+        request.host
+    )
 }
-impl Journal {
-    fn push(&self, host: &str) {
-        if let Ok(mut log) = self.0.lock() {
-            if log.hosts.len() == 32 {
-                log.hosts.pop_front();
-            }
-            log.hosts.push_back(host.to_owned());
-            log.changed = true;
-        }
-    }
-    fn take_update(&self) -> Option<String> {
-        let mut log = self.0.lock().ok()?;
-        if !std::mem::take(&mut log.changed) {
-            return None;
-        }
-        Some(
-            log.hosts
-                .iter()
-                .rev()
-                .map(String::as_str)
-                .collect::<Vec<_>>()
-                .join("\n"),
-        )
-    }
-}
-fn components(ui: &Desktop, policy: SafetyPolicy, store: &Store, journal: Journal) {
+
+fn components(ui: &Desktop, store: &Store, client: Option<Network>) {
     let data = store.directory().to_owned();
     for kind in [Engine::SingBox, Engine::Xray] {
         let installed = Component::current(kind)
@@ -392,20 +384,19 @@ fn components(ui: &Desktop, policy: SafetyPolicy, store: &Store, journal: Journa
         ui.set_notice(Notice::None);
         let data = data.clone();
         let weak = weak.clone();
-        let journal = journal.clone();
+        let client = client.clone();
         tokio::task::spawn_blocking(move || {
             let kind = if xray { Engine::Xray } else { Engine::SingBox };
-            let ok = if let (Ok(c), Ok(mut client)) =
-                (Component::current(kind), Client::online(policy))
-            {
-                let result = c.download(&data, &mut client, &Default::default());
-                for request in client.journal() {
-                    journal.push(&request.host);
-                }
-                result.is_ok()
-            } else {
-                false
-            };
+            let ok = client.is_some_and(|client| {
+                let Ok(mut client) = client.lock() else {
+                    return false;
+                };
+                Component::current(kind).is_ok_and(|component| {
+                    component
+                        .download(&data, &mut client, &Default::default())
+                        .is_ok()
+                })
+            });
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 ui.set_downloading(false);
                 if !ok {
@@ -425,7 +416,12 @@ struct Telegram {
     task: tokio::task::JoinHandle<()>,
     copy: Box<dyn Fn() -> bool>,
 }
-fn tools(ui: &Desktop, policy: SafetyPolicy, journal: Journal) -> Rc<RefCell<Option<Telegram>>> {
+fn tools(
+    ui: &Desktop,
+    policy: SafetyPolicy,
+    client: Option<Network>,
+    log: RequestLog,
+) -> Rc<RefCell<Option<Telegram>>> {
     let tool = Rc::new(RefCell::new(None::<Telegram>));
     let state = tool.clone();
     let weak = ui.as_weak();
@@ -453,7 +449,8 @@ fn tools(ui: &Desktop, policy: SafetyPolicy, journal: Journal) -> Rc<RefCell<Opt
         ui.set_tool_busy(true);
         let state = state.clone();
         let weak = weak.clone();
-        let journal = journal.clone();
+        let client = client.clone();
+        let log = log.clone();
         if slint::spawn_local(async move {
             let current = state.borrow_mut().take();
             if let Some(t) = current {
@@ -470,6 +467,10 @@ fn tools(ui: &Desktop, policy: SafetyPolicy, journal: Journal) -> Rc<RefCell<Opt
             }
             let result = tokio::spawn(async move {
                 let proxy = TgWsProxy::bind(&policy, 0, TgWsProxy::generate_secret()?).await?;
+                let proxy = match client {
+                    Some(client) => proxy.with_domain_source(domain_source(client)),
+                    None => proxy,
+                };
                 let link = proxy.link()?;
                 Ok::<_, bydlo_runtime::tg_ws::Error>((proxy, link))
             })
@@ -487,7 +488,7 @@ fn tools(ui: &Desktop, policy: SafetyPolicy, journal: Journal) -> Rc<RefCell<Opt
                         async {
                             let _ = rx.await;
                         },
-                        move |host| journal.push(host),
+                        move |host| log.telegram(host),
                         |_| {},
                     )
                     .await;
@@ -774,9 +775,13 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
     if !ui.get_mock() && !ui.get_safe() {
         update_profiles(&ui, vpn.clone(), store.clone(), None);
     }
-    let journal = Journal::default();
-    components(&ui, policy, &store, journal.clone());
-    let tg = tools(&ui, policy, journal.clone());
+    let client = Client::online(policy).ok();
+    let log = client.as_ref().map(Client::request_log).unwrap_or_default();
+    let client = client.map(|c| Arc::new(Mutex::new(c)));
+    components(&ui, &store, client.clone());
+    let tg = tools(&ui, policy, client, log.clone());
+    let mut revision = 0;
+    let mut language = ui.get_language();
     let zap = zapret(&ui);
     let weak = ui.as_weak();
     let state = vpn.clone();
@@ -882,7 +887,18 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
                 let store = data.clone();
                 *saving = Some(tokio::task::spawn_blocking(move || current.save(&store)));
             }
-            if let Some(text) = journal.take_update() {
+            if language != ui.get_language() {
+                language = ui.get_language();
+                revision = 0;
+            }
+            if let Some((next, requests)) = log.snapshot_since(revision) {
+                revision = next;
+                let text = requests
+                    .iter()
+                    .rev()
+                    .map(|r| format_request(&ui, r))
+                    .collect::<Vec<_>>()
+                    .join("\n");
                 ui.set_journal(text.into());
             }
         },
@@ -915,20 +931,6 @@ mod tests {
         assert_eq!(format_bytes(Some(0)), "0 B");
         assert_eq!(format_bytes(Some(1536)), "1.5 KiB");
         assert_eq!(format_bytes(Some(1048576)), "1.0 MiB");
-    }
-
-    #[test]
-    fn journal_only_refreshes_when_changed() {
-        let journal = Journal::default();
-        assert_eq!(journal.take_update(), None);
-        for i in 0..35 {
-            journal.push(&format!("host-{i}"));
-        }
-        let text = journal.take_update().unwrap();
-        assert_eq!(text.lines().count(), 32);
-        assert_eq!(text.lines().next(), Some("host-34"));
-        assert_eq!(text.lines().last(), Some("host-3"));
-        assert_eq!(journal.take_update(), None);
     }
 
     fn snapshot(ui: &Desktop, shot: i32, width: f32, height: f32) {
@@ -1043,9 +1045,22 @@ mod tests {
         let ui = Desktop::new().unwrap();
         ui.configure(&Preferences::default()).unwrap();
         assert_eq!(ui.get_status(), "Отключено");
+        let request = Request {
+            time: std::time::UNIX_EPOCH + Duration::from_secs(3723),
+            purpose: Purpose::Component,
+            host: "example.org".into(),
+        };
+        assert_eq!(
+            format_request(&ui, &request),
+            "01:02:03 UTC · Загрузка компонента · example.org"
+        );
         assert_eq!(ui.menu().labels, ["Открыть", "Подключить", "Выйти"]);
         ui.invoke_select_language(Language::En);
         assert_eq!(ui.get_status(), "Disconnected");
+        assert_eq!(
+            format_request(&ui, &request),
+            "01:02:03 UTC · Component download · example.org"
+        );
         assert_eq!(ui.prefs().language, desktop::Language::En);
         assert_eq!(ui.menu().labels, ["Open", "Connect", "Quit"]);
         ui.invoke_select_language(Language::Ru);
@@ -1107,7 +1122,7 @@ mod tests {
         assert_eq!(ui.get_received(), "—");
         assert_eq!(ui.get_sent(), "—");
         assert_eq!(ui.menu().labels[1], "Отключить");
-        let tg = tools(&ui, policy, Journal::default());
+        let tg = tools(&ui, policy, None, RequestLog::default());
         ui.invoke_telegram();
         assert!(ui.get_tg() && tg.borrow().is_none());
         let zap = zapret(&ui);

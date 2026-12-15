@@ -350,3 +350,21 @@ fn journal_redacts_uuid_hosts_and_bounds_history() {
     assert_eq!(client.journal()[0].host, "host1.example.org");
     assert_eq!(client.journal()[255].host, "[redacted]");
 }
+
+#[test]
+fn journal_reports_telegram_even_when_history_is_full() {
+    let client = Client::new(bydlo_runtime::network::MockTransport);
+    let log = client.request_log();
+    assert!(log.snapshot_since(0).is_none());
+    for _ in 0..256 {
+        log.telegram("example.org");
+    }
+    let (revision, _) = log.snapshot_since(0).unwrap();
+    log.telegram("12345678-1234-4123-8123-123456789abc.example.org");
+    let (next, requests) = log.snapshot_since(revision).unwrap();
+    assert_eq!(requests.len(), 256);
+    assert_eq!(requests[255].purpose, Purpose::Telegram);
+    assert_eq!(requests[255].host, "[redacted]");
+    assert_eq!(requests, client.journal());
+    assert!(log.snapshot_since(next).is_none());
+}
