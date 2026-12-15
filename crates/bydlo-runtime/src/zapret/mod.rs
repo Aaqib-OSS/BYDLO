@@ -1,4 +1,4 @@
-//! Helper-side orchestration. No platform backend is registered until #558 and #559.
+//! Helper-side orchestration. The helper registers one Backend per platform.
 //! Only Settings may cross IPC. Plans and ownership records stay inside the helper.
 use crate::safety::{GuardedAction, SafetyError, SafetyPolicy};
 pub use bydlo_core::zapret::{GameFilter, Nft, Plan, Platform, Settings, Strategy};
@@ -36,6 +36,10 @@ pub enum Driver {
 pub trait Backend {
     type Failure;
     fn platform(&self) -> Platform;
+    /// Read-only check that the owned child is still running.
+    fn alive(&self) -> bool {
+        true
+    }
     /// Reserve an exclusive session, verify the managed component, stage the
     /// private lists and record whether WinDivert already exists. On error
     /// leave no session. Never accept a custom executable for this operation.
@@ -81,6 +85,15 @@ impl<B: Backend> Session<B> {
             stage: Stage::Idle,
             driver: Driver::NotApplicable,
         }
+    }
+
+    /// True until a stop finished every cleanup step.
+    pub fn active(&self) -> bool {
+        self.stage != Stage::Idle
+    }
+
+    pub fn alive(&self) -> bool {
+        self.active() && self.backend.alive()
     }
 
     pub fn start(&mut self, settings: &Settings) -> Result<(), Error> {

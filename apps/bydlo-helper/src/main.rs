@@ -11,6 +11,8 @@
 
 #[cfg(windows)]
 mod windows_tun;
+#[cfg(windows)]
+mod windows_zapret;
 use bydlo_helper::dispatch;
 mod install;
 mod owner;
