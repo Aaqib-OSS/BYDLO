@@ -319,7 +319,10 @@ export component Desktop inherits Window {
         HorizontalLayout {
             padding-left: root.margin; padding-right: root.margin;
             height: root.wide ? 58px : 46px; spacing: 9px;
-            Image { source: root.icon; width: 26px; height: 26px; y: (parent.height - self.height) / 2; }
+            Image {
+                source: root.dark ? @image-url("../../ui/assets/tray-white.png") : @image-url("../../ui/assets/tray-black.png");
+                width: 26px; height: 26px; y: (parent.height - self.height) / 2;
+            }
             Text {
                 text: @tr("BYDLO"); color: root.ink; font-size: 16px; font-weight: 600;
                 letter-spacing: 1.2px; vertical-alignment: center; horizontal-stretch: 0;

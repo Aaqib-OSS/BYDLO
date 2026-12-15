@@ -1,4 +1,9 @@
-<p align="center"><img src="ui/assets/bydlo-256.png" width="96" alt="Логотип BYDLO"></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="ui/assets/tray-white.png">
+    <img src="ui/assets/tray-black.png" width="96" alt="Логотип BYDLO">
+  </picture>
+</p>
 
 <h1 align="center">BYDLO</h1>
 <p align="center"><b>B</b>ypass <b>Y</b>our <b>D</b>igital <b>L</b>imitations <b>O</b>nline<br>

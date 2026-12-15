@@ -11,6 +11,23 @@
 - Для сборки Slint на Ubuntu нужны `pkg-config`, `libfontconfig1-dev` и `libxkbcommon-dev`.
   Проверить доступность библиотек можно командой `pkg-config --modversion fontconfig xkbcommon`.
 
+## Значки приложения
+
+Единственный исходник знака — [bydlo.svg](../ui/assets/bydlo.svg). Готовые значки
+хранятся рядом с ним. Обычная сборка не требует Python. Для обновления значков
+после изменения SVG выполните из корня проекта в окружении разработки:
+
+```bash
+python -m pip install --target .tmp/brand-deps resvg-py==0.5.0
+PYTHONPATH=.tmp/brand-deps python scripts/icons.py
+```
+
+Для окна и панелей Windows и Linux используется контрастный `bydlo-256.png`.
+В интерфейсе и README цвет знака зависит от темы. В трее macOS система сама
+окрашивает маску `tray-black.png`. Сборка на Windows встраивает `bydlo.ico`
+в EXE через компилятор ресурсов Windows SDK. Для упаковки приложения на macOS
+подготовлен `bydlo.icns`.
+
 ## Сборка и проверка
 
 ```bash
