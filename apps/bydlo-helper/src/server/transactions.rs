@@ -45,7 +45,7 @@ impl Platform for Fake {
     fn alive(&self) -> bool {
         !self.exited.load(Ordering::SeqCst)
     }
-    fn plan(_: TunEngine, _: &str, _: &Config) -> Result<Vec<Snapshot>, Refusal> {
+    fn plan(&self, _: TunEngine, _: &str, _: &Config) -> Result<Vec<Snapshot>, Refusal> {
         Ok(vec![(Tun, 1), (Route, 1), (Dns, 1), (Proxy, 1)])
     }
 }
