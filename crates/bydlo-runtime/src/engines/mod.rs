@@ -424,6 +424,22 @@ impl<R: Runner> Engine for Supervisor<R> {
 #[cfg(windows)]
 pub(crate) mod windows_helper;
 
+/// Explicit, consented OpenVPN DCO driver setup. The helper journals it and rolls back a
+/// partial installation. Refused in Mock Mode, under the safety lock and off Windows.
+pub fn install_openvpn_driver(policy: SafetyPolicy) -> Result<(), Error> {
+    for p in [policy, SafetyPolicy::from_process()] {
+        p.ensure_allowed(GuardedAction::PrivilegedOperation)?;
+    }
+    #[cfg(windows)]
+    {
+        windows_helper::install_driver()
+    }
+    #[cfg(not(windows))]
+    {
+        Err(Error::Unsupported)
+    }
+}
+
 /// Session factory. Mock selection happens before resolving a component or reading a profile.
 pub fn session(policy: SafetyPolicy) -> impl Engine {
     session_with_options(policy, false).0

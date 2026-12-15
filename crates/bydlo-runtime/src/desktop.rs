@@ -7,6 +7,29 @@ use crate::{
     vault::{Vault, VaultError},
 };
 pub use bydlo_core::import::{Subscription, parse_qr_image, parse_subscription};
+pub use bydlo_core::openvpn;
+
+/// True when the text looks like an OpenVPN file rather than links or a subscription.
+pub fn is_openvpn(text: &str) -> bool {
+    text.lines().any(|line| {
+        let line = line.trim();
+        line == "client" || line == "tls-client" || line.starts_with("remote ")
+    })
+}
+
+/// One OpenVPN profile as an import batch. The caller attaches a login first if needed.
+pub fn openvpn_import(
+    config: openvpn::Config,
+    name: Option<String>,
+) -> Result<Subscription, openvpn::Error> {
+    if config.needs_credentials() {
+        return Err(openvpn::Error::Missing("login"));
+    }
+    Ok(Subscription {
+        profiles: vec![config.into_profile(name)?],
+        skipped: Vec::new(),
+    })
+}
 use bydlo_core::{
     generate::{Mode, Routing},
     profile::{ImportedProfile, Protocol},

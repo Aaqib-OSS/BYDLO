@@ -255,7 +255,10 @@ fn tool_catalog_matches_supported_platforms() {
             let p = Package::for_target(Id::OpenVpn, format!("{os}-{arch}"));
             assert_eq!(p.is_ok(), os == "windows", "{os}-{arch}");
             if let Ok(p) = p {
-                assert!(p.url().starts_with("https://build.openvpn.net/downloads/releases/"));
+                assert!(
+                    p.url()
+                        .starts_with("https://build.openvpn.net/downloads/releases/")
+                );
                 assert!(p.url().contains(&format!("OpenVPN-{}-", p.version())));
                 assert!(p.filename().ends_with(".msi"));
                 assert_eq!(p.license(), "GPL-2.0-only");
@@ -313,7 +316,10 @@ fn openvpn_installs_only_the_engine_libraries_and_dco_from_the_msi() {
         files.push((format!("ovpndco_{key}.sys.{dco}"), format!("{key} sys")));
         files.push((format!("ovpndco_{key}.cat.{dco}"), format!("{key} cat")));
     }
-    let files: Vec<(&str, &str)> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
     let bytes = msi("openvpn.cab", &files);
     let tmp = tempfile::tempdir().unwrap();
     let p = package(Id::OpenVpn, "windows-x86_64", &bytes);
@@ -340,7 +346,10 @@ fn openvpn_installs_only_the_engine_libraries_and_dco_from_the_msi() {
             "vcruntime140.dll",
         ]
     );
-    assert_eq!(fs::read_to_string(root.join("dco/win11/ovpn-dco.sys")).unwrap(), "nx21 sys");
+    assert_eq!(
+        fs::read_to_string(root.join("dco/win11/ovpn-dco.sys")).unwrap(),
+        "nx21 sys"
+    );
     // A package without the expected cabinet or engine never publishes a directory.
     for bad in [
         msi("other.cab", &files),

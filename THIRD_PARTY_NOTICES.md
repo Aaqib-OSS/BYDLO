@@ -29,9 +29,16 @@ BYDLO распространяется по лицензии GPL-3.0-or-later.
 | [Xray-core 26.11.9](https://github.com/XTLS/Xray-core/tree/v26.11.9) | [MPL-2.0](https://github.com/XTLS/Xray-core/blob/v26.11.9/LICENSE) |
 | [zapret2 1.0.7](https://github.com/bol-van/zapret2/tree/v1.0.7) | [MIT](https://github.com/bol-van/zapret2/blob/v1.0.7/docs/LICENSE.txt) |
 | [WinDivert](https://github.com/basil00/WinDivert) в составе zapret2 для Windows | [LGPL-3.0 или GPL-2.0](https://github.com/basil00/WinDivert/blob/master/LICENSE) на выбор |
+| [OpenVPN 2.7.10](https://github.com/OpenVPN/openvpn/tree/v2.7.10), официальный MSI `OpenVPN-2.7.10-I001` для Windows: `openvpn.exe`, `tapctl.exe`, OpenSSL 3, pkcs11-helper, драйвер [ovpn-dco-win](https://github.com/OpenVPN/ovpn-dco-win) | [GPL-2.0](https://github.com/OpenVPN/openvpn/blob/v2.7.10/COPYING) с исключением для OpenSSL; OpenSSL — Apache-2.0; лицензии из MSI (`LICENSE.txt`) |
 | [Стратегии Flowseal 2.0.0](https://github.com/Flowseal/zapret-discord-youtube/tree/2.0.0) | [MIT](https://github.com/Flowseal/zapret-discord-youtube/blob/2.0.0/LICENSE.txt) |
 
 Офлайн-комплект содержит исходники движков в `sources/` и тексты лицензий в `licenses/`.
+OpenVPN распространяется по GPL-2.0: BYDLO не изменяет его файлы и берёт их из подписанного
+MSI OpenVPN Inc. без запуска установщика. Предложение исходного кода выполняется по
+[ADR-0003](docs/adr/0003-engine-delivery.md): исходный архив `openvpn-2.7.10.tar.gz` с SHA-256
+из [components.lock.json](components/components.lock.json) кладётся в `sources/` офлайн-комплекта,
+ссылка на него указана в таблице выше. Для MSI исходники компонентов перечислены в
+[openvpn-build](https://github.com/OpenVPN/openvpn-build).
 В комплекте Xray для Windows также есть [Wintun](https://www.wintun.net/) и его лицензия.
 
 ### TgWsProxy

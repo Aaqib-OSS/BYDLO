@@ -58,7 +58,10 @@ fn extract(dir: &Path) -> io::Result<Extracted> {
         .install_offline(files.path(), dir)
         .map_err(io::Error::other)?;
     let engine = binary.path().to_owned();
-    let root = engine.parent().ok_or(io::ErrorKind::InvalidInput)?.to_owned();
+    let root = engine
+        .parent()
+        .ok_or(io::ErrorKind::InvalidInput)?
+        .to_owned();
     Ok(Extracted {
         files,
         root,
@@ -280,16 +283,27 @@ mod tests {
             plan("0.0.0", &request(""), true).err(),
             Some(Refusal::VersionMismatch)
         );
-        for extra in ["up evil.cmd\n", "plugin x.dll\n", "ca C:\\ca.pem\n", "dev-node Ethernet\n"] {
+        for extra in [
+            "up evil.cmd\n",
+            "plugin x.dll\n",
+            "ca C:\\ca.pem\n",
+            "dev-node Ethernet\n",
+        ] {
             assert_eq!(
                 plan(&version, &request(extra), true).err(),
                 Some(Refusal::InvalidConfig),
                 "{extra}"
             );
         }
-        assert_eq!(plan(&version, &request(""), false).err(), Some(Refusal::Driver));
+        assert_eq!(
+            plan(&version, &request(""), false).err(),
+            Some(Refusal::Driver)
+        );
         let text = plan(&version, &request(""), true).unwrap();
-        assert!(text.expose().contains("dev-node BYDLO-OpenVPN\nscript-security 1\n"));
+        assert!(
+            text.expose()
+                .contains("dev-node BYDLO-OpenVPN\nscript-security 1\n")
+        );
         assert!(text.expose().contains("windows-driver ovpn-dco\n"));
     }
 

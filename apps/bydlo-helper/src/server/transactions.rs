@@ -217,13 +217,15 @@ fn driver_install_is_permanent_and_a_partial_one_rolls_back() {
     c.handle(&policy(), &mut net, &HELLO);
     let install = |engine| Request::InstallDriver { engine };
     assert_eq!(
-        c.handle(&policy(), &mut net, &install(TunEngine::SingBox)).0,
+        c.handle(&policy(), &mut net, &install(TunEngine::SingBox))
+            .0,
         Response::Refused {
             reason: Refusal::Unsupported
         }
     );
     assert_eq!(
-        c.handle(&policy(), &mut net, &install(TunEngine::OpenVpn)).0,
+        c.handle(&policy(), &mut net, &install(TunEngine::OpenVpn))
+            .0,
         Response::Refused {
             reason: Refusal::Failed
         }
@@ -236,7 +238,8 @@ fn driver_install_is_permanent_and_a_partial_one_rolls_back() {
     let mut c = Connection::default();
     c.handle(&policy(), &mut net, &HELLO);
     assert_eq!(
-        c.handle(&policy(), &mut net, &install(TunEngine::OpenVpn)).0,
+        c.handle(&policy(), &mut net, &install(TunEngine::OpenVpn))
+            .0,
         Response::Done
     );
     // Neither recovery nor a later session undoes the installed driver.

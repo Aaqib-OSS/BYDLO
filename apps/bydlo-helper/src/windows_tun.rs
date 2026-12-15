@@ -367,12 +367,11 @@ mod tests {
 
     #[test]
     fn openvpn_journal_entries_never_contain_keys_or_logins() {
-        let version = bydlo_runtime::components::Package::current(
-            bydlo_runtime::components::Id::OpenVpn,
-        )
-        .unwrap()
-        .version()
-        .to_owned();
+        let version =
+            bydlo_runtime::components::Package::current(bydlo_runtime::components::Id::OpenVpn)
+                .unwrap()
+                .version()
+                .to_owned();
         let request = Config(
             "client\ndev tun\nremote vpn.example.org 1194\n<ca>\n-----BEGIN CERTIFICATE-----\n\
              YWJj\n-----END CERTIFICATE-----\n</ca>\n<auth-user-pass>\nalice\nfake-secret\n\
@@ -390,7 +389,9 @@ mod tests {
         assert_eq!(driver[0].kind, Kind::OpenVpnAdapter);
         assert!(Windows::plan_driver(TunEngine::SingBox).is_err());
         let bytes = serde_json::to_string(&(entry, driver)).unwrap();
-        assert!(!bytes.contains("fake-secret") && !bytes.contains("alice") && !bytes.contains("YWJj"));
+        assert!(
+            !bytes.contains("fake-secret") && !bytes.contains("alice") && !bytes.contains("YWJj")
+        );
         assert!(bytes.contains(r#""kind":"openvpn""#));
     }
 }

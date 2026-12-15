@@ -1,7 +1,8 @@
 use super::*;
 use proptest::prelude::*;
 
-const CA: &str = "<ca>\n-----BEGIN CERTIFICATE-----\nTUlJQ2Zha2VjYQ==\n-----END CERTIFICATE-----\n</ca>\n";
+const CA: &str =
+    "<ca>\n-----BEGIN CERTIFICATE-----\nTUlJQ2Zha2VjYQ==\n-----END CERTIFICATE-----\n</ca>\n";
 const CERT: &str = "<cert>\nCertificate:\n    Data: text dump is dropped\n-----BEGIN CERTIFICATE-----\nTUlJQ2Zha2VjZXJ0\n-----END CERTIFICATE-----\n</cert>\n";
 const KEY: &str = "<key>\n-----BEGIN PRIVATE KEY-----\nZmFrZS1wcml2YXRlLWtleQ==\n-----END PRIVATE KEY-----\n</key>\n";
 const TLS_CRYPT: &str = "<tls-crypt>\n#\n# 2048 bit OpenVPN static key\n#\n-----BEGIN OpenVPN Static key V1-----\n0123456789abcdeffedcba9876543210\n-----END OpenVPN Static key V1-----\n</tls-crypt>\n";
@@ -59,7 +60,10 @@ fn script_hooks_plugins_and_control_interfaces_are_forbidden() {
         "windows-driver wintun",
     ] {
         assert!(
-            matches!(parse(&format!("{}{line}\n", base())), Err(Error::Forbidden(_))),
+            matches!(
+                parse(&format!("{}{line}\n", base())),
+                Err(Error::Forbidden(_))
+            ),
             "{line}"
         );
     }
@@ -82,7 +86,10 @@ fn file_references_are_refused_and_inline_material_is_required() {
         "dh dh.pem",
     ] {
         assert!(
-            matches!(parse(&format!("{}{line}\n", base())), Err(Error::ExternalFile(_))),
+            matches!(
+                parse(&format!("{}{line}\n", base())),
+                Err(Error::ExternalFile(_))
+            ),
             "{line}"
         );
     }
@@ -92,7 +99,10 @@ fn file_references_are_refused_and_inline_material_is_required() {
     assert!(matches!(parse(&without_key), Err(Error::Conflict(_))));
     let no_auth = base().replace(KEY, "").replace(CERT, "");
     assert!(matches!(parse(&no_auth), Err(Error::Missing(_))));
-    let both = format!("{}<tls-auth>\n-----BEGIN OpenVPN Static key V1-----\nab\n-----END OpenVPN Static key V1-----\n</tls-auth>\n", base());
+    let both = format!(
+        "{}<tls-auth>\n-----BEGIN OpenVPN Static key V1-----\nab\n-----END OpenVPN Static key V1-----\n</tls-auth>\n",
+        base()
+    );
     assert!(matches!(parse(&both), Err(Error::Conflict(_))));
 }
 
@@ -102,7 +112,10 @@ fn malformed_or_smuggled_blocks_are_refused() {
         // Directive hidden inside key material.
         base().replace("ZmFrZS1wcml2YXRlLWtleQ==", "up /bin/sh"),
         // Unterminated block.
-        format!("{}<ca>\n-----BEGIN CERTIFICATE-----\nYQ==\n", base().replace(CA, "")),
+        format!(
+            "{}<ca>\n-----BEGIN CERTIFICATE-----\nYQ==\n",
+            base().replace(CA, "")
+        ),
         // Wrong PEM label for the block.
         base().replace("BEGIN PRIVATE KEY", "BEGIN CERTIFICATE"),
         // Encrypted private key needs a passphrase file.
@@ -149,21 +162,35 @@ fn quoting_controls_and_unknown_directives_are_refused() {
     ] {
         assert!(parse(&format!("{}{line}\n", base())).is_err(), "{line:?}");
     }
-    assert!(matches!(parse(&base().replace("dev tun\n", "")), Err(Error::Missing("dev tun"))));
-    assert!(matches!(parse(&base().replace("client\n", "")), Err(Error::Missing("client"))));
+    assert!(matches!(
+        parse(&base().replace("dev tun\n", "")),
+        Err(Error::Missing("dev tun"))
+    ));
+    assert!(matches!(
+        parse(&base().replace("client\n", "")),
+        Err(Error::Missing("client"))
+    ));
     assert!(parse(&"x".repeat(MAX_INPUT + 1)).is_err());
 }
 
 #[test]
 fn default_port_and_proto_apply_to_bare_remotes() {
     let text = base()
-        .replace("remote vpn.example.org 1194\n", "port 1300\nremote vpn.example.org\n")
+        .replace(
+            "remote vpn.example.org 1194\n",
+            "port 1300\nremote vpn.example.org\n",
+        )
         .replace("proto udp\n", "proto tcp-client\n");
     let config = parse(&text).unwrap();
     let summary = config.summary();
     assert_eq!(summary.remotes[0].port.get(), 1300);
     assert_eq!(summary.proto, Proto::Tcp);
-    assert!(config.render().expose().contains("remote vpn.example.org 1300\n"));
+    assert!(
+        config
+            .render()
+            .expose()
+            .contains("remote vpn.example.org 1300\n")
+    );
 }
 
 #[test]
@@ -173,15 +200,25 @@ fn logins_live_only_in_the_secret_and_never_in_errors_or_summary() {
     assert!(config.needs_credentials());
     assert!(config.render_windows("BYDLO-OpenVPN").is_err());
     assert!(config.set_credentials("alice", " padded").is_err());
-    assert!(config.set_credentials("alice", "</auth-user-pass>").is_err());
+    assert!(
+        config
+            .set_credentials("alice", "</auth-user-pass>")
+            .is_err()
+    );
     config.set_credentials("alice", "private-password").unwrap();
     let rendered = config.render();
-    assert!(rendered.expose().contains("<auth-user-pass>\nalice\nprivate-password\n</auth-user-pass>\n"));
+    assert!(
+        rendered
+            .expose()
+            .contains("<auth-user-pass>\nalice\nprivate-password\n</auth-user-pass>\n")
+    );
     assert!(!rendered.expose().contains("\nauth-user-pass\n"));
     let again = parse(rendered.expose()).unwrap();
     assert!(!again.needs_credentials());
     assert!(!format!("{:?}", again.summary()).contains("alice"));
-    let bad = rendered.expose().replace("private-password", "private-password\nthird");
+    let bad = rendered
+        .expose()
+        .replace("private-password", "private-password\nthird");
     let error = parse(&bad).err().unwrap().to_string();
     assert!(!error.contains("private") && !error.contains("alice"));
 }

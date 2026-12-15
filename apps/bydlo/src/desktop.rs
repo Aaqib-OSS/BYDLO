@@ -1,7 +1,7 @@
 use crate::tray::{self, Action, MenuState};
 use bydlo_runtime::{
     components::{Component, Engine},
-    desktop::{self, Preferences, ProfileError, Profiles, Session, SessionStats},
+    desktop::{self, Preferences, ProfileError, Profiles, Session, SessionStats, openvpn},
     engines::{Error, State},
     network::Client,
     safety::{EngineMode, SafetyPolicy},
@@ -93,6 +93,14 @@ const LIMIT: usize = 8 * 1024 * 1024;
 enum Import {
     Clipboard(String),
     File(std::path::PathBuf, bool),
+    /// Already parsed, for example an OpenVPN file after the login was entered.
+    Ready(desktop::Subscription),
+}
+/// An OpenVPN file waiting for its login, with the file name as profile name.
+type PendingLogin = (Box<openvpn::Config>, Option<String>);
+enum Step {
+    Import(Import),
+    Login(PendingLogin),
 }
 
 impl Import {
@@ -115,10 +123,46 @@ impl Import {
         Ok(picker.pick_file().map(|path| Self::File(path, source == 2)))
     }
 
+    /// Read text sources once and recognize OpenVPN files before link parsing.
+    fn resolve(self) -> Result<Step, i32> {
+        let (text, name) = match self {
+            Self::Clipboard(text) => (text, None),
+            Self::File(path, false) => {
+                let mut bytes = Vec::new();
+                std::fs::File::open(&path)
+                    .and_then(|f| f.take(LIMIT as u64 + 1).read_to_end(&mut bytes))
+                    .map_err(|_| 2)?;
+                if bytes.len() > LIMIT {
+                    return Err(2);
+                }
+                let text = String::from_utf8(bytes).map_err(|_| 1)?;
+                let name = path
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned());
+                (text, name)
+            }
+            other => return Ok(Step::Import(other)),
+        };
+        if !desktop::is_openvpn(&text) {
+            return Ok(Step::Import(Self::Clipboard(text)));
+        }
+        let config = openvpn::parse(&text).map_err(|_| 20)?;
+        if config.needs_credentials() {
+            return Ok(Step::Login((Box::new(config), name)));
+        }
+        desktop::openvpn_import(config, name)
+            .map(|data| Step::Import(Self::Ready(data)))
+            .map_err(|_| 20)
+    }
+
     fn parse(self) -> Result<desktop::Subscription, i32> {
-        match self {
-            Self::Clipboard(text) => desktop::parse_subscription(&text).map_err(|_| 1),
-            Self::File(path, qr) => {
+        match self.resolve()? {
+            Step::Login(_) => Err(26),
+            Step::Import(Self::Ready(data)) => Ok(data),
+            Step::Import(Self::Clipboard(text)) => {
+                desktop::parse_subscription(&text).map_err(|_| 1)
+            }
+            Step::Import(Self::File(path, qr)) => {
                 let mut bytes = Vec::new();
                 std::fs::File::open(path)
                     .and_then(|f| f.take(LIMIT as u64 + 1).read_to_end(&mut bytes))
@@ -204,18 +248,26 @@ fn update_profiles(
     let weak = ui.as_weak();
     let work = tokio::task::spawn_blocking(move || {
         if let Some(source) = import {
+            let source = match source.resolve() {
+                Ok(Step::Import(source)) => source,
+                Ok(Step::Login(pending)) => return Ok(Err(pending)),
+                Err(code) => return Err(code),
+            };
             ProfileUpdate::prepare(
                 profiles,
                 (!temporary).then_some(store.as_ref()),
                 source,
                 active,
             )
+            .map(Ok)
         } else {
             Profiles::load(&store)
-                .map(|profiles| ProfileUpdate {
-                    profiles,
-                    index: 0,
-                    notice: 0,
+                .map(|profiles| {
+                    Ok(ProfileUpdate {
+                        profiles,
+                        index: 0,
+                        notice: 0,
+                    })
                 })
                 .map_err(profile_error)
         }
@@ -223,7 +275,15 @@ fn update_profiles(
     if slint::spawn_local(async move {
         let result = work.await.unwrap_or(Err(16));
         if let Some(ui) = weak.upgrade() {
-            ui.apply_profiles(&mut state.borrow_mut(), result);
+            match result {
+                Ok(Err(pending)) => {
+                    ui.set_loading(false);
+                    state.borrow_mut().login = Some(pending);
+                    ui.set_login_open(true);
+                }
+                Ok(Ok(update)) => ui.apply_profiles(&mut state.borrow_mut(), Ok(update)),
+                Err(code) => ui.apply_profiles(&mut state.borrow_mut(), Err(code)),
+            }
         }
     })
     .is_err()
@@ -413,6 +473,7 @@ struct Vpn {
     profiles: Profiles,
     session: Option<Session>,
     previous: Option<SessionStats>,
+    login: Option<PendingLogin>,
 }
 impl Vpn {
     fn toggle(&mut self, ui: &Desktop, policy: SafetyPolicy, store: &Store) {
@@ -450,6 +511,10 @@ impl Vpn {
                 Ok(Err(Error::Missing(_))) => 5,
                 Ok(Err(Error::Safety(_))) => 6,
                 Ok(Err(Error::Proxy)) => 12,
+                Ok(Err(Error::DriverRequired)) => 21,
+                Ok(Err(Error::Unsupported)) => 22,
+                Ok(Err(Error::OpenVpnMissing)) => 23,
+                Ok(Err(Error::HelperRequired)) => 27,
                 _ => 7,
             };
             ui.set_failure(error);
@@ -481,6 +546,54 @@ impl Vpn {
             self.previous = Some(stats);
         }
     }
+}
+/// Login for an imported OpenVPN file and the consented DCO driver setup.
+fn openvpn_actions(ui: &Desktop, policy: SafetyPolicy, vpn: Rc<RefCell<Vpn>>, store: Arc<Store>) {
+    let weak = ui.as_weak();
+    let state = vpn.clone();
+    ui.on_login_submit(move |user, password| {
+        let Some(ui) = weak.upgrade() else { return };
+        let Some((mut config, name)) = state.borrow_mut().login.take() else {
+            return;
+        };
+        if config.set_credentials(&user, &password).is_err() {
+            ui.set_failure(26);
+            return;
+        }
+        match desktop::openvpn_import(*config, name) {
+            Ok(data) => {
+                update_profiles(&ui, state.clone(), store.clone(), Some(Import::Ready(data)))
+            }
+            Err(_) => ui.set_failure(20),
+        }
+    });
+    ui.on_login_cancel(move || {
+        vpn.borrow_mut().login.take();
+    });
+    let weak = ui.as_weak();
+    ui.on_install_driver(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        if ui.get_driver_busy() || ui.get_phase() != 0 {
+            return;
+        }
+        ui.set_driver_busy(true);
+        ui.set_failure(0);
+        let weak = weak.clone();
+        tokio::task::spawn_blocking(move || {
+            let code = match bydlo_runtime::engines::install_openvpn_driver(policy) {
+                Ok(()) => 25,
+                Err(Error::Safety(_)) => 6,
+                Err(Error::Unsupported) => 22,
+                Err(Error::OpenVpnMissing) => 23,
+                Err(Error::HelperRequired) => 27,
+                Err(_) => 24,
+            };
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.set_driver_busy(false);
+                ui.set_failure(code);
+            });
+        });
+    });
 }
 fn format_bytes(value: Option<u64>) -> String {
     let Some(bytes) = value else {
@@ -559,6 +672,7 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
             }
         });
     });
+    openvpn_actions(&ui, policy, vpn.clone(), store.clone());
     let weak = ui.as_weak();
     let state = vpn.clone();
     let data = store.clone();
@@ -732,6 +846,38 @@ mod tests {
             .parse(),
             Err(3)
         ));
+    }
+
+    #[test]
+    fn openvpn_files_need_a_safe_config_and_ask_for_a_missing_login() {
+        let base = "client\ndev tun\nremote vpn.example.org 1194\nauth-user-pass\n<ca>\n\
+                    -----BEGIN CERTIFICATE-----\nYWJj\n-----END CERTIFICATE-----\n</ca>\n";
+        let dir = std::env::temp_dir().join(format!("bydlo-ovpn-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Office VPN.ovpn");
+        std::fs::write(&file, base).unwrap();
+        let step = Import::File(file, false).resolve();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let Ok(Step::Login((mut config, name))) = step else {
+            panic!("login expected");
+        };
+        assert_eq!(name.as_deref(), Some("Office VPN"));
+        assert!(matches!(Import::Clipboard(base.into()).parse(), Err(26)));
+        assert!(config.set_credentials("alice", "line\nbreak").is_err());
+        config.set_credentials("alice", "fake-secret").unwrap();
+        let data = desktop::openvpn_import(*config, name).unwrap();
+        let mut profiles = Profiles::default();
+        profiles.append(data).unwrap();
+        assert_eq!(
+            profiles.labels().next(),
+            Some(("Office VPN".to_owned(), "OpenVPN"))
+        );
+        for bad in ["script-security 2\nup x\n", "ca ca.crt\n", "plugin x\n"] {
+            assert!(matches!(
+                Import::Clipboard(format!("{base}{bad}")).parse(),
+                Err(20)
+            ));
+        }
     }
 
     #[test]

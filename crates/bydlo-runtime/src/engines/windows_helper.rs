@@ -112,6 +112,34 @@ pub(crate) fn restore() -> Result<bool, Error> {
         .map_err(|_| Error::Process)?
     })
 }
+/// One consented driver setup on a dedicated thread, like [`restore`].
+pub(crate) fn install_driver() -> Result<(), Error> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| Error::Process)?;
+    rt.block_on(async {
+        // Extraction, pnputil and tapctl are bounded by the helper; allow for all three.
+        timeout(Duration::from_secs(240), async {
+            let mut pipe = handshake().await?.ok_or(Error::HelperRequired)?;
+            let request = Request::InstallDriver {
+                engine: TunEngine::OpenVpn,
+            };
+            match exchange(&mut pipe, request).await? {
+                Response::Done => Ok(()),
+                Response::Refused {
+                    reason: bydlo_ipc::Refusal::Busy,
+                } => Err(Error::Busy),
+                Response::Refused {
+                    reason: bydlo_ipc::Refusal::Component,
+                } => Err(Error::OpenVpnMissing),
+                _ => Err(Error::Process),
+            }
+        })
+        .await
+        .map_err(|_| Error::Process)?
+    })
+}
 async fn monitor(mut pipe: NamedPipeClient, mut stop: oneshot::Receiver<()>) -> Result<(), Error> {
     loop {
         // Finish each frame before sending another one, including during stop.

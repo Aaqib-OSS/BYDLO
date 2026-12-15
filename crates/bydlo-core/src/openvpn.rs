@@ -213,7 +213,9 @@ const CIPHERS: &[&str] = &[
 ];
 
 fn number(s: &str, max: u32) -> bool {
-    s.len() <= 10 && s.bytes().all(|b| b.is_ascii_digit()) && s.parse::<u32>().is_ok_and(|n| n <= max)
+    s.len() <= 10
+        && s.bytes().all(|b| b.is_ascii_digit())
+        && s.parse::<u32>().is_ok_and(|n| n <= max)
 }
 fn ciphers(s: &str) -> bool {
     !s.is_empty() && s.split(':').all(|c| CIPHERS.contains(&c))
@@ -222,8 +224,7 @@ fn ciphers(s: &str) -> bool {
 fn plain(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 256
-        && s
-            .bytes()
+        && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-_.:+=@,*".contains(&b))
 }
 fn ipv4(s: &str) -> bool {
@@ -234,9 +235,7 @@ fn gateway(s: &str) -> bool {
 }
 fn ipv6_network(s: &str) -> bool {
     match s.split_once('/') {
-        Some((ip, bits)) => {
-            ip.parse::<std::net::Ipv6Addr>().is_ok() && number(bits, 128)
-        }
+        Some((ip, bits)) => ip.parse::<std::net::Ipv6Addr>().is_ok() && number(bits, 128),
         None => s.parse::<std::net::Ipv6Addr>().is_ok(),
     }
 }
@@ -256,18 +255,43 @@ fn directive(args: &[&str], line: usize) -> Result<Option<String>, Error> {
     let ok = match (name, rest) {
         // Logging is fixed by BYDLO and passes through the redactor.
         ("verb" | "mute", [n]) if number(n, 11) => return Ok(None),
-        ("persist-key" | "persist-tun" | "nobind" | "float" | "auth-nocache" | "pull"
-        | "tls-client" | "mute-replay-warnings" | "block-outside-dns" | "route-nopull"
-        | "push-peer-info" | "allow-recursive-routing", []) => true,
+        (
+            "persist-key"
+            | "persist-tun"
+            | "nobind"
+            | "float"
+            | "auth-nocache"
+            | "pull"
+            | "tls-client"
+            | "mute-replay-warnings"
+            | "block-outside-dns"
+            | "route-nopull"
+            | "push-peer-info"
+            | "allow-recursive-routing",
+            [],
+        ) => true,
         ("explicit-exit-notify", []) => true,
         ("explicit-exit-notify", [n]) => number(n, 10),
         ("remote-cert-tls", ["server"]) => true,
         ("resolv-retry", ["infinite"]) => true,
         (
-            "resolv-retry" | "connect-retry-max" | "connect-timeout" | "server-poll-timeout"
-            | "ping" | "ping-restart" | "reneg-sec" | "reneg-bytes" | "reneg-pkts"
-            | "hand-window" | "tran-window" | "tls-timeout" | "route-delay" | "route-metric"
-            | "sndbuf" | "rcvbuf" | "txqueuelen",
+            "resolv-retry"
+            | "connect-retry-max"
+            | "connect-timeout"
+            | "server-poll-timeout"
+            | "ping"
+            | "ping-restart"
+            | "reneg-sec"
+            | "reneg-bytes"
+            | "reneg-pkts"
+            | "hand-window"
+            | "tran-window"
+            | "tls-timeout"
+            | "route-delay"
+            | "route-metric"
+            | "sndbuf"
+            | "rcvbuf"
+            | "txqueuelen",
             [n],
         ) => number(n, 1 << 30),
         ("connect-retry", [a]) => number(a, 86_400),
@@ -303,8 +327,14 @@ fn directive(args: &[&str], line: usize) -> Result<Option<String>, Error> {
                 && flags.iter().all(|f| {
                     matches!(
                         *f,
-                        "def1" | "bypass-dhcp" | "bypass-dns" | "local" | "autolocal"
-                            | "block-local" | "ipv6" | "!ipv4"
+                        "def1"
+                            | "bypass-dhcp"
+                            | "bypass-dns"
+                            | "local"
+                            | "autolocal"
+                            | "block-local"
+                            | "ipv6"
+                            | "!ipv4"
                     )
                 })
         }
@@ -353,7 +383,10 @@ fn armored(block: Block, lines: &[&str], line: usize) -> Result<String, Error> {
                 }
             }
             Some(label) => {
-                if l.strip_prefix("-----END ").and_then(|s| s.strip_suffix("-----")) == Some(label) {
+                if l.strip_prefix("-----END ")
+                    .and_then(|s| s.strip_suffix("-----"))
+                    == Some(label)
+                {
                     open = None;
                 } else if l.is_empty()
                     || l.len() > 128
@@ -445,12 +478,17 @@ pub fn parse(input: &str) -> Result<Config, Error> {
                 if config.credentials.is_some() || !login_value(user) || !login_value(pass) {
                     return Err(Error::Block(line));
                 }
-                config.credentials =
-                    Some((Secret::new((*user).to_owned()), Secret::new((*pass).to_owned())));
+                config.credentials = Some((
+                    Secret::new((*user).to_owned()),
+                    Secret::new((*pass).to_owned()),
+                ));
                 config.login = true;
                 continue;
             }
-            if body.iter().any(|l| !l.is_ascii() || l.chars().any(|c| c.is_control() && c != '\t')) {
+            if body
+                .iter()
+                .any(|l| !l.is_ascii() || l.chars().any(|c| c.is_control() && c != '\t'))
+            {
                 return Err(Error::Block(line));
             }
             let block = Block::ALL
@@ -549,7 +587,9 @@ impl Config {
             .filter(|b| self.has(*b))
             .count();
         if wrappers > 1 {
-            return Err(Error::Conflict("only one of tls-auth, tls-crypt, tls-crypt-v2"));
+            return Err(Error::Conflict(
+                "only one of tls-auth, tls-crypt, tls-crypt-v2",
+            ));
         }
         Ok(())
     }
@@ -570,7 +610,10 @@ impl Config {
         if !self.login || !login_value(user) || !login_value(password) {
             return Err(Error::Block(0));
         }
-        self.credentials = Some((Secret::new(user.to_owned()), Secret::new(password.to_owned())));
+        self.credentials = Some((
+            Secret::new(user.to_owned()),
+            Secret::new(password.to_owned()),
+        ));
         Ok(())
     }
 

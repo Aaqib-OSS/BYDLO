@@ -303,8 +303,14 @@ impl Package {
                     files.push((format!("{lib}_3_{arch}.dll"), format!("{lib}-3-{arch}.dll")));
                 }
                 // nx20 targets Windows 10, nx21 Windows 11. The helper picks one by build.
-                for (key, inf, dir) in [("nx20", "ovpndco", "win10"), ("nx21", "ovpndco_nx21", "win11")] {
-                    files.push((format!("{inf}.inf.{DCO}"), format!("dco/{dir}/ovpn-dco.inf")));
+                for (key, inf, dir) in [
+                    ("nx20", "ovpndco", "win10"),
+                    ("nx21", "ovpndco_nx21", "win11"),
+                ] {
+                    files.push((
+                        format!("{inf}.inf.{DCO}"),
+                        format!("dco/{dir}/ovpn-dco.inf"),
+                    ));
                     for ext in ["cat", "sys"] {
                         files.push((
                             format!("ovpndco_{key}.{ext}.{DCO}"),
@@ -453,15 +459,15 @@ impl Package {
             if !self.filename().ends_with(".msi") {
                 return Err(Error::Archive);
             }
-            let mut package =
-                msi::Package::open(Cursor::new(bytes)).map_err(|_| Error::Archive)?;
+            let mut package = msi::Package::open(Cursor::new(bytes)).map_err(|_| Error::Archive)?;
             let mut cabinet = Vec::new();
             package
                 .read_stream(stream)
                 .map_err(|_| Error::Archive)?
                 .take(MAX_EXPANDED)
                 .read_to_end(&mut cabinet)?;
-            let mut cabinet = cab::Cabinet::new(Cursor::new(cabinet)).map_err(|_| Error::Archive)?;
+            let mut cabinet =
+                cab::Cabinet::new(Cursor::new(cabinet)).map_err(|_| Error::Archive)?;
             let names: Vec<String> = cabinet
                 .folder_entries()
                 .flat_map(|folder| folder.file_entries().map(|file| file.name().to_owned()))
