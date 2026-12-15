@@ -112,29 +112,26 @@ pub(crate) fn restore() -> Result<bool, Error> {
         .map_err(|_| Error::Process)?
     })
 }
-async fn monitor(mut pipe: NamedPipeClient, mut stop: oneshot::Receiver<()>) -> Result<(), Error> {
+/// Poll the helper while `active` holds and send `halt` on stop.
+async fn monitor(
+    mut pipe: NamedPipeClient,
+    mut stop: oneshot::Receiver<()>,
+    active: Activity,
+    halt: fn() -> Request,
+) -> Result<(), Error> {
     loop {
         // Finish each frame before sending another one, including during stop.
         let stopping = tokio::select! {
             _=&mut stop=>true,
             _=tokio::time::sleep(Duration::from_secs(2))=>false,
         };
-        let request = if stopping {
-            Request::StopTun {}
-        } else {
-            Request::Status {}
-        };
+        let request = if stopping { halt() } else { Request::Status {} };
         let response = timeout(Duration::from_secs(3), exchange(&mut pipe, request))
             .await
             .map_err(|_| Error::Process)??;
         match (stopping, response) {
             (true, Response::Done) => return Ok(()),
-            (
-                false,
-                Response::Status {
-                    activity: Activity::Tun,
-                },
-            ) => (),
+            (false, Response::Status { activity }) if activity == active => (),
             (
                 false,
                 Response::Status {
@@ -181,7 +178,7 @@ impl Runner for Host {
         let (stop, rx) = oneshot::channel();
         Ok(Child::Tun {
             stop: Some(stop),
-            task: tokio::spawn(monitor(pipe, rx)),
+            task: tokio::spawn(monitor(pipe, rx, Activity::Tun, || Request::StopTun {})),
         })
     }
 }
@@ -202,5 +199,46 @@ impl Process for Child {
                 task.await.map_err(|_| Error::Process)?
             }
         }
+    }
+}
+
+/// Zapret run by the helper. The helper stops it when this pipe closes,
+/// so dropping the session without `stop` still ends interception.
+#[allow(missing_debug_implementations)]
+pub struct ZapretSession {
+    stop: Option<oneshot::Sender<()>>,
+    task: JoinHandle<Result<(), Error>>,
+}
+impl ZapretSession {
+    pub async fn start(settings: crate::zapret::Settings) -> Result<Self, Error> {
+        SafetyPolicy::from_process().ensure_allowed(GuardedAction::StartEngine)?;
+        let mut pipe = handshake().await?.ok_or(Error::HelperRequired)?;
+        match exchange(&mut pipe, Request::StartZapret { settings }).await? {
+            Response::Done => (),
+            Response::Refused {
+                reason: bydlo_ipc::Refusal::Busy,
+            } => return Err(Error::Busy),
+            Response::Refused {
+                reason: bydlo_ipc::Refusal::Unsupported,
+            } => return Err(Error::HelperRequired),
+            _ => return Err(Error::Process),
+        }
+        let (stop, rx) = oneshot::channel();
+        Ok(Self {
+            stop: Some(stop),
+            task: tokio::spawn(monitor(pipe, rx, Activity::Zapret, || {
+                Request::StopZapret {}
+            })),
+        })
+    }
+    /// True once the helper reported an exit or the pipe broke.
+    pub fn is_finished(&self) -> bool {
+        self.task.is_finished()
+    }
+    pub async fn stop(mut self) -> Result<(), Error> {
+        if let Some(tx) = self.stop.take() {
+            let _ = tx.send(());
+        }
+        (&mut self.task).await.map_err(|_| Error::Process)?
     }
 }
