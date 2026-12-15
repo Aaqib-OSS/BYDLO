@@ -65,7 +65,7 @@ fn peer(mut fields: Fields<'_>) -> Option<Peer> {
 }
 
 pub fn wireguard(input: &str) -> Result<WireGuard, Invalid> {
-    if input.len() > 1024 * 1024 {
+    if input.len() > crate::limits::WIREGUARD_BYTES {
         return Err(Invalid(1));
     }
     let mut interface = Fields::new();

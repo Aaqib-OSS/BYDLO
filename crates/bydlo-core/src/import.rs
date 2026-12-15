@@ -366,7 +366,7 @@ pub fn parse_qr_text(input: &str) -> Result<Subscription> {
 /// Bound both the compressed input and the decoded raster before QR detection.
 pub fn parse_qr_image(bytes: &[u8]) -> Result<Subscription> {
     use image::{ImageFormat, ImageReader, Limits};
-    if bytes.len() > 8 * 1024 * 1024 {
+    if bytes.len() > crate::limits::IMPORT_BYTES {
         return Err(E::Qr);
     }
     let format = image::guess_format(bytes).map_err(|_| E::Qr)?;
@@ -375,9 +375,9 @@ pub fn parse_qr_image(bytes: &[u8]) -> Result<Subscription> {
     }
     let mut reader = ImageReader::with_format(std::io::Cursor::new(bytes), format);
     let mut limits = Limits::default();
-    limits.max_image_width = Some(4096);
-    limits.max_image_height = Some(4096);
-    limits.max_alloc = Some(64 * 1024 * 1024);
+    limits.max_image_width = Some(crate::limits::QR_DIMENSION);
+    limits.max_image_height = Some(crate::limits::QR_DIMENSION);
+    limits.max_alloc = Some(crate::limits::QR_ALLOC_BYTES);
     reader.limits(limits);
     let pixels = reader.decode().map_err(|_| E::Qr)?.into_luma8();
     let mut decoder = quircs::Quirc::default();

@@ -1,5 +1,6 @@
 use crate::tray::{self, Action, MenuState};
 use bydlo_runtime::{
+    IMPORT_BYTES,
     components::{Component, Engine, Id, Package},
     desktop::{self, Preferences, ProfileError, Profiles, Session, SessionStats, openvpn},
     engines::{Error, State},
@@ -131,7 +132,6 @@ impl Desktop {
         self.set_selected(index as i32);
     }
 }
-const LIMIT: usize = 8 * 1024 * 1024;
 enum Import {
     Clipboard(String),
     File(std::path::PathBuf, bool),
@@ -151,7 +151,7 @@ impl Import {
             let text = arboard::Clipboard::new()
                 .and_then(|mut c| c.get_text())
                 .map_err(|_| Notice::ReadFailed)?;
-            if text.len() > LIMIT {
+            if text.len() > IMPORT_BYTES {
                 return Err(Notice::InvalidSubscription);
             }
             return Ok(Some(Self::Clipboard(text)));
@@ -172,9 +172,9 @@ impl Import {
             Self::File(path, false) => {
                 let mut bytes = Vec::new();
                 std::fs::File::open(&path)
-                    .and_then(|f| f.take(LIMIT as u64 + 1).read_to_end(&mut bytes))
+                    .and_then(|f| f.take(IMPORT_BYTES as u64 + 1).read_to_end(&mut bytes))
                     .map_err(|_| Notice::ReadFailed)?;
-                if bytes.len() > LIMIT {
+                if bytes.len() > IMPORT_BYTES {
                     return Err(Notice::ReadFailed);
                 }
                 let text = String::from_utf8(bytes).map_err(|_| Notice::InvalidSubscription)?;
@@ -207,9 +207,9 @@ impl Import {
             Step::Import(Self::File(path, qr)) => {
                 let mut bytes = Vec::new();
                 std::fs::File::open(path)
-                    .and_then(|f| f.take(LIMIT as u64 + 1).read_to_end(&mut bytes))
+                    .and_then(|f| f.take(IMPORT_BYTES as u64 + 1).read_to_end(&mut bytes))
                     .map_err(|_| Notice::ReadFailed)?;
-                if bytes.len() > LIMIT {
+                if bytes.len() > IMPORT_BYTES {
                     return Err(Notice::ReadFailed);
                 }
                 if qr {
