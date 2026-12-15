@@ -244,11 +244,13 @@ impl Process for Child {
 
 /// Zapret run by the helper. The helper stops it when this pipe closes,
 /// so dropping the session without `stop` still ends interception.
+#[cfg(windows)]
 #[allow(missing_debug_implementations)]
 pub struct ZapretSession {
     stop: Option<oneshot::Sender<()>>,
     task: JoinHandle<Result<(), Error>>,
 }
+#[cfg(windows)]
 impl ZapretSession {
     pub async fn start(settings: crate::zapret::Settings) -> Result<Self, Error> {
         SafetyPolicy::from_process().ensure_allowed(GuardedAction::StartEngine)?;
