@@ -1,0 +1,13 @@
+{
+  "version": "3.1.20261116",
+  "go": "go1.25.14",
+  "source": {
+    "url": "https://codeload.github.com/amnezia-vpn/amneziawg-go/tar.gz/08fe3d33bbb116be09a6183d02609311b8b0c9e8",
+    "sha256": "e33d8a62928222592df23b75356d79e0ea6b590943cbe3a4cfcdf9c357bb416e"
+  },
+  "wintun": {
+    "url": "https://www.wintun.net/builds/wintun-0.14.1.zip",
+    "sha256": "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51"
+  },
+  "release": "https://github.com/endercodezz/BYDLO/releases/download/amneziawg-go-v3.1.20261116"
+}
