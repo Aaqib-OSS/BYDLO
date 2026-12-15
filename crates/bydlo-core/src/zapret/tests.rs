@@ -1,22 +1,5 @@
 use super::*;
 
-#[test]
-fn managed_resources_are_separate_from_user_files() {
-    let windows = settings(Strategy::GeneralAlt)
-        .plan(Platform::Windows)
-        .unwrap();
-    assert_eq!(windows.executable(), r"bin\winws.exe");
-    let files = windows.resources();
-    assert!(files.contains(r"bin\stun.bin"));
-    assert!(files.contains(r"lists\list-general.txt"));
-    assert!(!files.iter().any(|file| file.ends_with("-user.txt")));
-    let linux = settings(Strategy::NativeSplit)
-        .plan(Platform::Linux)
-        .unwrap();
-    assert_eq!(linux.executable(), "nfqws");
-    assert!(linux.resources().is_empty());
-}
-
 fn settings(strategy: Strategy) -> Settings {
     Settings {
         strategy,
@@ -27,44 +10,96 @@ fn settings(strategy: Strategy) -> Settings {
 }
 
 #[test]
-fn flowseal_preserves_profiles_and_resources() {
-    for &strategy in Platform::Windows.strategies() {
-        let s = settings(strategy);
-        let plan = s.plan(Platform::Windows).unwrap();
-        assert_eq!(
-            plan.args[0],
-            "--wf-tcp=80,443,2053,2083,2087,2096,8443,1024-65535"
-        );
-        assert_eq!(plan.args[1], "--wf-udp=443,19294-19344,50000-50100,12");
-        assert_eq!(plan.args.iter().filter(|a| *a == "--new").count(), 8);
-        assert!(plan.args.iter().all(|a| a.starts_with("--")
-            && !a.contains(['%', '"', '^', '&', '|', '/'])
-            && !a.contains("..")));
-        assert!(
-            plan.args
-                .contains(&r"--dpi-desync-fake-quic=bin\quic_initial_www_google_com.bin".into())
-        );
-        assert!(
-            plan.args.contains(
-                &if strategy == Strategy::General {
-                    "--dpi-desync=multisplit"
-                } else {
-                    "--dpi-desync=fake,fakedsplit"
-                }
-                .into()
-            )
-        );
-        assert!(plan.nft.is_none());
-        for (file, _) in plan.lists() {
-            assert!(plan.args.iter().any(|a| a.ends_with(file)));
+fn every_flowseal_preset_passes_validation() {
+    let all = Platform::Windows.strategies();
+    assert_eq!(all.len(), 24);
+    assert_eq!(all[0], Strategy::GENERAL);
+    assert_eq!(flowseal_version(), "2.0.0");
+    for strategy in all {
+        for game in [GameFilter::Off, GameFilter::All] {
+            let mut s = settings(strategy);
+            s.game_filter = game;
+            let plan = s.plan(Platform::Windows).unwrap();
+            assert_eq!(plan.executable(), "winws2.exe");
+            assert!(plan.nft.is_none());
+            assert!(plan.args[0].starts_with("--wf-tcp-out=80,443,"));
+            assert!(
+                plan.args.iter().all(|a| !a.contains('%')),
+                "{}",
+                strategy.id()
+            );
+            let ports = if game == GameFilter::All {
+                "1024-65535"
+            } else {
+                "12"
+            };
+            assert!(plan.args[0].ends_with(ports));
+            for lib in ["blobs.lua", "zapret-lib.lua", "zapret-antidpi.lua"] {
+                assert!(plan.args.contains(&format!(r"--lua-init=@lua\{lib}")));
+            }
+            for (file, _) in plan.lists() {
+                assert!(plan.args.iter().any(|a| a.ends_with(file)));
+            }
+            let resources = plan.resources();
+            assert!(resources.contains(r"bin\quic_initial_www_google_com.bin"));
+            assert!(resources.contains(r"lists\list-general.txt"));
+            assert!(resources.contains(r"lua\zapret-lib.lua"));
+            assert!(!resources.iter().any(|f| f.ends_with("-user.txt")));
+            assert!(matches!(s.plan(Platform::Linux), Err(Error::Platform)));
         }
-        assert!(matches!(s.plan(Platform::Linux), Err(Error::Platform)));
+    }
+}
+
+#[test]
+fn validation_refuses_anything_outside_reviewed_presets() {
+    for bad in [
+        "--debug=@log.txt",
+        "--lua-init=@C:\\evil.lua",
+        r"--lua-init=@lua\..\evil.lua",
+        r"--lua-init=@lua\unknown.lua",
+        "--lua-init=os.execute('calc')",
+        "--lua-desync=luaexec:code=os.exit()",
+        r"--hostlist=C:\hosts.txt",
+        r"--hostlist=lists\sub\x.txt",
+        "--hostlist-auto=lists\\auto.txt",
+        r"--blob=x:@bin\file.bin",
+        "--name=a&calc",
+        "--wf-raw=@filter.txt",
+        "positional",
+    ] {
+        assert_eq!(check(Platform::Windows, bad), Err(Error::Template), "{bad}");
+    }
+    assert_eq!(
+        check(Platform::Linux, r"--lua-init=@lua\zapret-lib.lua"),
+        Err(Error::Template)
+    );
+    assert_eq!(check(Platform::Windows, "--blob=zero4:0x00000000"), Ok(()));
+    assert_eq!(check(Platform::Windows, "--name=Domain Quic"), Ok(()));
+}
+
+#[test]
+fn strategy_ids_round_trip_and_reject_unknown_names() {
+    for strategy in Platform::Windows
+        .strategies()
+        .into_iter()
+        .chain(Platform::Linux.strategies())
+    {
+        let json = serde_json::to_string(&strategy).unwrap();
+        assert_eq!(serde_json::from_str::<Strategy>(&json).unwrap(), strategy);
+        assert!(!strategy.label().is_empty());
+    }
+    assert_eq!(
+        Strategy::named("fake-tls-auto-alt2").unwrap().label(),
+        "FAKE TLS AUTO ALT2"
+    );
+    for bad in ["\"general-alt\"", "\"../general\"", "\"\""] {
+        assert!(serde_json::from_str::<Strategy>(bad).is_err());
     }
 }
 
 #[test]
 fn linux_rules_and_profiles_agree() {
-    for &strategy in Platform::Linux.strategies() {
+    for strategy in Platform::Linux.strategies() {
         for (game, tcp, udp) in [
             (GameFilter::Off, "80,443", "443"),
             (GameFilter::Tcp, "80,443,1024-65535", "443"),
@@ -75,14 +110,12 @@ fn linux_rules_and_profiles_agree() {
             s.game_filter = game;
             assert!(matches!(s.plan(Platform::Windows), Err(Error::Platform)));
             let plan = s.plan(Platform::Linux).unwrap();
+            assert_eq!(plan.executable(), "nfqws2");
             let nft = plan.nft.as_ref().unwrap();
             assert!(nft.create.starts_with("create table inet bydlo_zapret\n"));
             assert!(nft.create.contains("meta mark & 0x40000000 != 0 return"));
             assert_eq!(nft.remove, "delete table inet bydlo_zapret\n");
-            assert_eq!(
-                &plan.args[..2],
-                ["--qnum=21770", "--dpi-desync-fwmark=0x40000000"]
-            );
+            assert_eq!(&plan.args[..2], ["--qnum=21770", "--fwmark=0x40000000"]);
             let profiles: Vec<_> = plan.args.split(|a| a == "--new").collect();
             assert_eq!(profiles.len(), 2);
             for (p, proto, ports) in [(profiles[0], "tcp", tcp), (profiles[1], "udp", udp)] {
@@ -94,17 +127,19 @@ fn linux_rules_and_profiles_agree() {
                     assert!(p.iter().any(|a| a.ends_with(file)));
                 }
             }
-            assert!(
-                profiles[0].contains(
-                    &if strategy == Strategy::NativeSplit {
-                        "--dpi-desync=multisplit"
-                    } else {
-                        "--dpi-desync=multidisorder"
-                    }
-                    .into()
-                )
-            );
+            let split = if strategy == Strategy::NATIVE_SPLIT {
+                "--lua-desync=multisplit:pos=1,midsld"
+            } else {
+                "--lua-desync=multidisorder:pos=1,midsld"
+            };
+            assert!(profiles[0].contains(&split.into()));
             assert!(profiles[1].contains(&"--filter-l7=quic".into()));
+            assert_eq!(
+                plan.resources(),
+                ["lua/zapret-antidpi.lua", "lua/zapret-lib.lua"]
+                    .map(String::from)
+                    .into()
+            );
         }
     }
     assert!(
@@ -116,7 +151,7 @@ fn linux_rules_and_profiles_agree() {
 
 #[test]
 fn lists_are_data_only() {
-    let mut s = settings(Strategy::General);
+    let mut s = settings(Strategy::GENERAL);
     let p = s.plan(Platform::Windows).unwrap();
     assert_eq!(p.lists().next().unwrap().1, "example.org\n");
     assert_eq!(p.lists().nth(1).unwrap().1, "private.example\n");

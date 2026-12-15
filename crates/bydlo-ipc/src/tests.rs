@@ -21,7 +21,7 @@ fn every_request_round_trips() {
         Request::StopTun {},
         Request::StartZapret {
             settings: ZapretSettings {
-                strategy: Strategy::General,
+                strategy: Strategy::GENERAL,
                 game_filter: GameFilter::Off,
                 include: "example.org\n".into(),
                 exclude: String::new(),
@@ -83,7 +83,7 @@ fn debug_output_never_shows_configs_or_lists() {
     assert!(!format!("{request:?}").contains("secret-password"));
     let request = Request::StartZapret {
         settings: ZapretSettings {
-            strategy: Strategy::General,
+            strategy: Strategy::GENERAL,
             game_filter: GameFilter::Off,
             include: "private.example".into(),
             exclude: String::new(),

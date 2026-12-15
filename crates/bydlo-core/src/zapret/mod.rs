@@ -1,16 +1,61 @@
-//! Closed Zapret configuration. The helper rebuilds plans locally from the selected preset.
-//! Paths are relative to its private working directory, never supplied by an IPC caller.
+//! Closed zapret2 configuration (ADR-0010). The helper rebuilds plans locally from the
+//! selected preset. Paths are relative to its private working directory, never supplied by
+//! an IPC caller. Windows presets are reviewed Flowseal templates; Linux presets are BYDLO's.
+mod flowseal;
+
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use thiserror::Error;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Strategy {
-    General,
-    GeneralAlt,
-    NativeSplit,
-    NativeDisorder,
+const NATIVE_SPLIT: &str = "native-split";
+const NATIVE_DISORDER: &str = "native-disorder";
+
+/// A preset identifier. Only embedded presets can be named, so a deserialized value
+/// never selects arguments from outside the build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Strategy(&'static str);
+
+impl Serialize for Strategy {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.0)
+    }
+}
+impl<'de> Deserialize<'de> for Strategy {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let id = String::deserialize(deserializer)?;
+        Self::named(&id).ok_or_else(|| serde::de::Error::custom("unknown Zapret strategy"))
+    }
+}
+
+impl Strategy {
+    pub const GENERAL: Self = Self("general");
+    pub const NATIVE_SPLIT: Self = Self(NATIVE_SPLIT);
+    pub const NATIVE_DISORDER: Self = Self(NATIVE_DISORDER);
+
+    pub fn named(id: &str) -> Option<Self> {
+        flowseal::STRATEGIES
+            .iter()
+            .map(|(name, _, _)| *name)
+            .chain([NATIVE_SPLIT, NATIVE_DISORDER])
+            .find(|name| *name == id)
+            .map(Self)
+    }
+    pub fn id(self) -> &'static str {
+        self.0
+    }
+    /// Upstream name shown as-is in the interface, e.g. "FAKE TLS AUTO ALT2".
+    pub fn label(self) -> &'static str {
+        flowseal::STRATEGIES
+            .iter()
+            .find(|(name, _, _)| *name == self.0)
+            .map_or(self.0, |(_, label, _)| *label)
+    }
+    fn template(self) -> Option<&'static str> {
+        flowseal::STRATEGIES
+            .iter()
+            .find(|(name, _, _)| *name == self.0)
+            .map(|(_, _, template)| *template)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +93,8 @@ pub enum Error {
     Domain(usize),
     #[error("Zapret domain list too large")]
     Size,
+    #[error("embedded Zapret preset failed validation")]
+    Template,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,10 +104,13 @@ pub enum Platform {
 }
 
 impl Platform {
-    pub fn strategies(self) -> &'static [Strategy] {
+    pub fn strategies(self) -> Vec<Strategy> {
         match self {
-            Self::Windows => &[Strategy::General, Strategy::GeneralAlt],
-            Self::Linux => &[Strategy::NativeSplit, Strategy::NativeDisorder],
+            Self::Windows => flowseal::STRATEGIES
+                .iter()
+                .map(|(name, _, _)| Strategy(name))
+                .collect(),
+            Self::Linux => vec![Strategy::NATIVE_SPLIT, Strategy::NATIVE_DISORDER],
         }
     }
 }
@@ -118,29 +168,126 @@ fn domains(text: &str) -> Result<String, Error> {
     Ok(names.into_iter().map(|name| name + "\n").collect())
 }
 
+/// Options a preset may use. Anything else (debug logs, pid files, user switches,
+/// auto host lists, raw filters, file blobs) is refused.
+const OPTIONS: &[&str] = &[
+    "wf-tcp-out",
+    "wf-udp-out",
+    "qnum",
+    "fwmark",
+    "lua-init",
+    "template",
+    "import",
+    "new",
+    "name",
+    "filter-tcp",
+    "filter-udp",
+    "filter-l7",
+    "payload",
+    "out-range",
+    "lua-desync",
+    "hostlist",
+    "hostlist-exclude",
+    "hostlist-domains",
+    "hostlist-exclude-domains",
+    "ipset",
+    "ipset-exclude",
+    "blob",
+    "ipcache-lifetime",
+    "ipcache-hostname",
+];
+/// Inline Lua reviewed in the embedded Flowseal presets.
+const INLINE_LUA: &[&str] = &["zero256=string.rep(string.char(0),256)"];
+const LISTS: &str = r"lists\";
+const LUA: &str = r"lua\";
+
+/// Every argument of an embedded preset must pass before a plan is returned.
+fn check(platform: Platform, arg: &str) -> Result<(), Error> {
+    let (option, value) = arg
+        .strip_prefix("--")
+        .map(|rest| rest.split_once('=').unwrap_or((rest, "")))
+        .ok_or(Error::Template)?;
+    let unsafe_text = arg.contains(['"', '^', '&', '|', '%', '`', '\n', '\r'])
+        || arg.contains("..")
+        || arg.contains("luaexec");
+    if unsafe_text || !OPTIONS.contains(&option) {
+        return Err(Error::Template);
+    }
+    let file = |prefix: &str, names: &[&str]| {
+        value
+            .strip_prefix(prefix)
+            .is_some_and(|name| names.contains(&name))
+    };
+    let ok = match option {
+        "lua-init" => match platform {
+            Platform::Windows => {
+                value
+                    .strip_prefix('@')
+                    .is_some_and(|v| file_in(v, LUA, flowseal::LUA))
+                    || INLINE_LUA.contains(&value)
+            }
+            Platform::Linux => matches!(value, "@lua/zapret-lib.lua" | "@lua/zapret-antidpi.lua"),
+        },
+        "hostlist" | "hostlist-exclude" | "ipset" | "ipset-exclude" => match platform {
+            Platform::Windows => value.starts_with(LISTS) && !value[LISTS.len()..].contains('\\'),
+            Platform::Linux => file("", &LINUX_LISTS),
+        },
+        "blob" => value.split_once(":0x").is_some_and(|(name, hex)| {
+            !name.is_empty()
+                && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                && hex.bytes().all(|b| b.is_ascii_hexdigit())
+        }),
+        _ => !value.contains(['\\', '/', '@']),
+    };
+    if ok { Ok(()) } else { Err(Error::Template) }
+}
+
+fn file_in(value: &str, prefix: &str, names: &[&str]) -> bool {
+    value
+        .strip_prefix(prefix)
+        .is_some_and(|name| names.contains(&name))
+}
+
 impl Plan {
-    /// Relative to the verified component root. Never search PATH.
+    /// Relative to the verified zapret2 package root. Never search PATH.
     pub fn executable(&self) -> &'static str {
         match self.platform {
-            Platform::Windows => r"bin\winws.exe",
-            Platform::Linux => "nfqws",
+            Platform::Windows => "winws2.exe",
+            Platform::Linux => "nfqws2",
         }
     }
 
-    /// Additional read-only data referenced by the preset. The helper supplies
-    /// these from the verified package, separately from writable session lists.
-    pub fn resources(&self) -> BTreeSet<&str> {
-        self.args
-            .iter()
-            .filter_map(|arg| arg.split_once('=').map(|(_, value)| value))
-            .filter(|value| value.starts_with(r"bin\") || value.starts_with(r"lists\"))
-            .filter(|value| !self.lists().any(|(name, _)| name == *value))
-            .collect()
+    /// Read-only data the preset loads. On Windows it comes from the verified Flowseal
+    /// package (`bin\`, `lists\`, `lua\`); on Linux from the zapret2 package (`lua/`).
+    /// Flowseal `blobs.lua` loads every blob, so all of them are staged.
+    pub fn resources(&self) -> BTreeSet<String> {
+        match self.platform {
+            Platform::Windows => {
+                let user: BTreeSet<_> = self.lists().map(|(name, _)| name).collect();
+                self.args
+                    .iter()
+                    .filter_map(|arg| arg.split_once('=').map(|(_, value)| value))
+                    .map(|value| value.trim_start_matches('@'))
+                    .filter(|value| value.starts_with(LISTS) || value.starts_with(LUA))
+                    .filter(|value| !user.contains(value))
+                    .map(String::from)
+                    .chain(flowseal::BLOBS.iter().map(|blob| format!(r"bin\{blob}")))
+                    .collect()
+            }
+            Platform::Linux => ["lua/zapret-lib.lua", "lua/zapret-antidpi.lua"]
+                .map(String::from)
+                .into(),
+        }
     }
 
     pub fn lists(&self) -> impl Iterator<Item = (&'static str, &str)> {
         self.lists.iter().map(|(name, data)| (*name, data.as_str()))
     }
+}
+
+/// Pinned Flowseal release the Windows presets were converted from.
+pub fn flowseal_version() -> &'static str {
+    flowseal::VERSION
 }
 
 impl Settings {
@@ -152,36 +299,45 @@ impl Settings {
         let exclude = domains(&self.exclude)?;
         let tcp = matches!(self.game_filter, GameFilter::Tcp | GameFilter::All);
         let udp = matches!(self.game_filter, GameFilter::Udp | GameFilter::All);
-        // Only reviewed, embedded Flowseal argument templates. No batch interpreter,
-        // external templates, environment expansion or executable supplied by the user.
-        let template = match self.strategy {
-            Strategy::General => include_str!("general.txt"),
-            Strategy::GeneralAlt => include_str!("general-alt.txt"),
-            Strategy::NativeSplit | Strategy::NativeDisorder => {
-                return Ok(linux(self.strategy, tcp, udp, include, exclude));
-            }
+        let plan = match self.strategy.template() {
+            Some(template) => windows(template, tcp, udp, include, exclude),
+            None => linux(self.strategy, tcp, udp, include, exclude),
         };
-        let args = template
-            .split_ascii_whitespace()
-            .map(|arg| {
-                arg.replace("%BIN%", r"bin\")
-                    .replace("%LISTS%", r"lists\")
-                    .replace("%GameFilterTCP%", if tcp { "1024-65535" } else { "12" })
-                    .replace("%GameFilterUDP%", if udp { "1024-65535" } else { "12" })
-            })
-            .collect();
-        Ok(Plan {
-            platform,
-            args,
-            nft: None,
-            lists: vec![
-                (r"lists\list-general-user.txt", include),
-                (r"lists\list-exclude-user.txt", exclude),
-                (r"lists\ipset-exclude-user.txt", String::new()),
-            ],
-        })
+        for arg in &plan.args {
+            check(plan.platform, arg)?;
+        }
+        Ok(plan)
     }
 }
+
+/// Flowseal presets. The optional "YouTube WS" profile is not offered yet, so its
+/// placeholders are dropped. Port "12" is Flowseal's value for a disabled game filter.
+fn windows(template: &str, tcp: bool, udp: bool, include: String, exclude: String) -> Plan {
+    let args = template
+        .lines()
+        .filter(|line| !matches!(*line, "%YoutubeWSOptions%" | "%YoutubeWSProfile%" | ""))
+        .map(|arg| {
+            arg.replace("%GameFilterTCP%", if tcp { "1024-65535" } else { "12" })
+                .replace("%GameFilterUDP%", if udp { "1024-65535" } else { "12" })
+        })
+        .collect();
+    Plan {
+        platform: Platform::Windows,
+        args,
+        nft: None,
+        lists: vec![
+            (r"lists\list-general-user.txt", include),
+            (r"lists\list-exclude-user.txt", exclude),
+            (r"lists\ipset-exclude-user.txt", String::new()),
+        ],
+    }
+}
+
+const LINUX_LISTS: [&str; 3] = [
+    "default-hosts.txt",
+    "list-general-user.txt",
+    "list-exclude-user.txt",
+];
 
 fn linux(strategy: Strategy, tcp: bool, udp: bool, include: String, exclude: String) -> Plan {
     const QUEUE: u16 = 21770;
@@ -194,27 +350,35 @@ fn linux(strategy: Strategy, tcp: bool, udp: bool, include: String, exclude: Str
         "--hostlist=list-general-user.txt",
         "--hostlist-exclude=list-exclude-user.txt",
     ];
+    let split = if strategy == Strategy::NATIVE_DISORDER {
+        "multidisorder"
+    } else {
+        "multisplit"
+    };
     let mut args = vec![
         format!("--qnum={QUEUE}"),
-        format!("--dpi-desync-fwmark={MARK}"),
+        format!("--fwmark={MARK}"),
+        "--lua-init=@lua/zapret-lib.lua".into(),
+        "--lua-init=@lua/zapret-antidpi.lua".into(),
         format!("--filter-tcp={tcp}"),
+        "--filter-l7=tls,http".into(),
     ];
     args.extend(lists.map(String::from));
-    args.push(
-        match strategy {
-            Strategy::NativeDisorder => "--dpi-desync=multidisorder",
-            _ => "--dpi-desync=multisplit",
-        }
-        .into(),
-    );
     args.extend([
-        "--dpi-desync-split-pos=1,midsld".into(),
+        "--payload=tls_client_hello,http_req".into(),
+        format!("--lua-desync={split}:pos=1,midsld"),
         "--new".into(),
         format!("--filter-udp={udp}"),
         "--filter-l7=quic".into(),
     ]);
     args.extend(lists.map(String::from));
-    args.extend(["--dpi-desync=fake", "--dpi-desync-repeats=6"].map(String::from));
+    args.extend(
+        [
+            "--payload=quic_initial",
+            "--lua-desync=fake:blob=fake_default_quic:repeats=6",
+        ]
+        .map(String::from),
+    );
     // Submit as one exclusive transaction. Never flush or adopt a pre-existing table.
     let create = format!(
         "create table inet {TABLE}\n\
