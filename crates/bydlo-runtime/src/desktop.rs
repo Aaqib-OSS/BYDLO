@@ -35,13 +35,45 @@ use bydlo_core::{
     profile::{ImportedProfile, Protocol},
 };
 use serde::{Deserialize, Serialize};
-use std::{io, num::NonZeroU16, sync::Arc, time::Duration};
+use std::{
+    io,
+    net::{Ipv4Addr, SocketAddrV4},
+    num::NonZeroU16,
+    sync::Arc,
+    time::Duration,
+};
 use tokio::sync::{oneshot, watch};
+
+pub const LOCAL_PROXY: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 10808);
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    #[default]
+    Ru,
+    En,
+}
+
+// Earlier desktop.json files stored the language as an "english" flag.
+fn read_language<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Language, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Code(Language),
+        Legacy(bool),
+    }
+    Ok(match Stored::deserialize(input)? {
+        Stored::Code(language) => language,
+        Stored::Legacy(true) => Language::En,
+        Stored::Legacy(false) => Language::Ru,
+    })
+}
 
 #[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Preferences {
-    pub english: bool,
+    #[serde(alias = "english", deserialize_with = "read_language")]
+    pub language: Language,
     pub theme: i32,
     pub accent: i32,
     pub tinted: bool,
@@ -241,7 +273,9 @@ impl Profiles {
             let connection = Connection {
                 data: &data,
                 profile: &profile,
-                mode: Mode::Proxy(NonZeroU16::new(10808).ok_or(engines::Error::PortUnavailable)?),
+                mode: Mode::Proxy(
+                    NonZeroU16::new(LOCAL_PROXY.port()).ok_or(engines::Error::PortUnavailable)?,
+                ),
                 routing: if prefs.bypass {
                     Routing::EXCEPT_RUSSIAN
                 } else {
@@ -394,13 +428,21 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().into());
         let prefs = Preferences {
-            english: true,
+            language: Language::En,
             theme: 2,
             tinted: true,
             ..Default::default()
         };
         prefs.save(&store).unwrap();
         assert_eq!(Preferences::load(&store).unwrap(), prefs);
+        for (flag, language) in [(true, Language::En), (false, Language::Ru)] {
+            std::fs::write(
+                dir.path().join("desktop.json"),
+                format!(r#"{{"english":{flag}}}"#),
+            )
+            .unwrap();
+            assert_eq!(Preferences::load(&store).unwrap().language, language);
+        }
         std::fs::write(dir.path().join("desktop.json"), r#"{"theme":3}"#).unwrap();
         assert!(Preferences::load(&store).is_err());
     }

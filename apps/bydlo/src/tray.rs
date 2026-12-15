@@ -1,19 +1,8 @@
 //! Native menu events are consumed on the Slint thread.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct MenuState {
-    pub english: bool,
-    pub active: bool,
+    pub labels: [slint::SharedString; 3],
     pub enabled: bool,
-}
-impl MenuState {
-    fn labels(self) -> [&'static str; 3] {
-        match (self.english, self.active) {
-            (true, true) => ["Open", "Disconnect", "Quit"],
-            (true, false) => ["Open", "Connect", "Quit"],
-            (false, true) => ["Открыть", "Отключить", "Выйти"],
-            (false, false) => ["Открыть", "Подключить", "Выйти"],
-        }
-    }
 }
 #[derive(Clone, Copy)]
 pub(super) enum Action {
@@ -39,7 +28,10 @@ pub(super) fn create(mut state: MenuState) -> Option<impl FnMut(MenuState) -> Op
         menu::{Menu, MenuEvent, MenuItem},
     };
     let menu = Menu::new();
-    let items = state.labels().map(|label| MenuItem::new(label, true, None));
+    let items = state
+        .labels
+        .each_ref()
+        .map(|label| MenuItem::new(label, true, None));
     items[1].set_enabled(state.enabled);
     for item in &items {
         menu.append(item).ok()?;
@@ -54,7 +46,7 @@ pub(super) fn create(mut state: MenuState) -> Option<impl FnMut(MenuState) -> Op
         let _keep_alive = &icon;
         if state != next {
             state = next;
-            for (item, label) in items.iter().zip(state.labels()) {
+            for (item, label) in items.iter().zip(&state.labels) {
                 item.set_text(label);
             }
             items[1].set_enabled(state.enabled);
@@ -98,12 +90,12 @@ mod linux {
         }
         fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
             self.state
-                .labels()
-                .into_iter()
+                .labels
+                .iter()
                 .enumerate()
                 .map(|(i, label)| {
                     ksni::menu::StandardItem {
-                        label: label.into(),
+                        label: label.to_string(),
                         enabled: i != 1 || self.state.enabled,
                         activate: Box::new(move |tray: &mut Self| {
                             let _ = tray
@@ -123,10 +115,16 @@ mod linux {
         for pixel in pixels.as_chunks_mut::<4>().0 {
             pixel.rotate_right(1);
         }
-        let handle = Tray { state, tx, pixels }.spawn().ok()?;
+        let handle = Tray {
+            state: state.clone(),
+            tx,
+            pixels,
+        }
+        .spawn()
+        .ok()?;
         Some(move |next| {
             if state != next {
-                state = next;
+                state = next.clone();
                 handle.update(|tray| tray.state = next)?;
             }
             rx.try_recv().ok()
@@ -136,16 +134,7 @@ mod linux {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn tray_asset_and_labels() {
+    fn tray_asset() {
         assert!(super::rgba().is_some());
-        let mut state = super::MenuState {
-            english: false,
-            active: false,
-            enabled: true,
-        };
-        assert_eq!(state.labels()[1], "Подключить");
-        state.english = true;
-        state.active = true;
-        assert_eq!(state.labels()[1], "Disconnect");
     }
 }

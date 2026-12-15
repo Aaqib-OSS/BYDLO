@@ -1,0 +1,533 @@
+msgid ""
+msgstr ""
+"Language: ru\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+msgctxt "SessionSummary"
+msgid "Duration"
+msgstr "Время"
+
+msgctxt "SessionSummary"
+msgid "Received"
+msgstr "Получено"
+
+msgctxt "SessionSummary"
+msgid "Sent"
+msgstr "Отправлено"
+
+msgctxt "Desktop"
+msgid "VPN"
+msgstr "VPN"
+
+msgctxt "Desktop"
+msgid "Tools"
+msgstr "Инструменты"
+
+msgctxt "Desktop"
+msgid "Settings"
+msgstr "Настройки"
+
+msgctxt "Desktop"
+msgid "Disconnected"
+msgstr "Отключено"
+
+msgctxt "Desktop"
+msgid "Connecting…"
+msgstr "Подключение…"
+
+msgctxt "Desktop"
+msgid "Connected"
+msgstr "Подключено"
+
+msgctxt "Desktop"
+msgid "Stopping…"
+msgstr "Отключение…"
+
+msgctxt "Desktop"
+msgid "Check the link or subscription."
+msgstr "Проверьте ссылку или подписку."
+
+msgctxt "Desktop"
+msgid "Cannot read file or clipboard."
+msgstr "Файл или буфер обмена недоступен."
+
+msgctxt "Desktop"
+msgid "Choose a PNG or JPEG with one QR code."
+msgstr "Выберите PNG или JPEG с одним QR-кодом."
+
+msgctxt "Desktop"
+msgid "Duplicate or invalid entries skipped."
+msgstr "Дубликаты или неверные строки пропущены."
+
+msgctxt "Desktop"
+msgid "Install sing-box or Xray in Settings."
+msgstr "Установите sing-box или Xray в настройках."
+
+msgctxt "Desktop"
+msgid "Disabled by development safety lock."
+msgstr "Отключено защитой режима разработки."
+
+msgctxt "Desktop"
+msgid "Connection failed. Check profile and local port."
+msgstr "Проверьте профиль и локальный порт."
+
+msgctxt "Desktop"
+msgid "Download or checksum verification failed."
+msgstr "Ошибка загрузки или проверки архива."
+
+msgctxt "Desktop"
+msgid "Could not save preferences."
+msgstr "Не удалось сохранить настройки."
+
+msgctxt "Desktop"
+msgid "Telegram proxy unavailable."
+msgstr "Прокси Telegram недоступен."
+
+msgctxt "Desktop"
+msgid "Link copied."
+msgstr "Ссылка скопирована."
+
+msgctxt "Desktop"
+msgid "Proxy recovery required. Run bydlo settings restore-network."
+msgstr "Выполните bydlo settings restore-network для восстановления прокси."
+
+msgctxt "Desktop"
+msgid "Profile limit reached."
+msgstr "Достигнут лимит профилей."
+
+msgctxt "Desktop"
+msgid "Cannot unlock profiles. Check the system keyring."
+msgstr "Не удалось открыть профили. Проверьте системное хранилище ключей."
+
+msgctxt "Desktop"
+msgid "Profile recovery required. The original files are unchanged."
+msgstr "Нужно восстановить профили. Исходные файлы сохранены."
+
+msgctxt "Desktop"
+msgid "Cannot read or save profiles. Check the data directory."
+msgstr "Не удалось прочитать или записать профили. Проверьте каталог данных."
+
+msgctxt "Desktop"
+msgid "These profiles already exist."
+msgstr "Эти профили уже в списке."
+
+msgctxt "Desktop"
+msgid "Profiles changed on disk. Reopen the app before importing."
+msgstr "Профили на диске изменились. Перезапустите приложение перед импортом."
+
+msgctxt "Desktop"
+msgid "Profiles added. Selection unchanged."
+msgstr "Профили добавлены. Выбор не изменён."
+
+msgctxt "Desktop"
+msgid "OpenVPN file refused: scripts, plugins, external files or unsupported directives."
+msgstr "Файл OpenVPN отклонён: скрипты, плагины, внешние файлы или неподдерживаемые директивы."
+
+msgctxt "Desktop"
+msgid "Install the OpenVPN DCO driver in Settings first."
+msgstr "Сначала установите драйвер OpenVPN DCO в настройках."
+
+msgctxt "Desktop"
+msgid "OpenVPN is not available on this platform yet."
+msgstr "OpenVPN пока недоступен на этой платформе."
+
+msgctxt "Desktop"
+msgid "The OpenVPN component is missing from the helper installation."
+msgstr "В установке helper нет компонента OpenVPN."
+
+msgctxt "Desktop"
+msgid "Driver setup failed. If Windows asked for a restart, restart and try again."
+msgstr "Не удалось установить драйвер. Если Windows просит перезагрузку, перезагрузитесь и повторите."
+
+msgctxt "Desktop"
+msgid "OpenVPN DCO driver installed."
+msgstr "Драйвер OpenVPN DCO установлен."
+
+msgctxt "Desktop"
+msgid "OpenVPN login is missing or contains unsupported characters."
+msgstr "Логин OpenVPN не указан или содержит недопустимые символы."
+
+msgctxt "Desktop"
+msgid "Install the BYDLO helper service to use device mode and OpenVPN."
+msgstr "Для режима всего устройства и OpenVPN установите службу BYDLO helper."
+
+msgctxt "Desktop"
+msgid "Zapret did not start. Install the helper and turn off device mode."
+msgstr "Zapret не запустился. Установите helper и выключите режим устройства."
+
+msgctxt "Desktop"
+msgid "Clipboard"
+msgstr "Буфер обмена"
+
+msgctxt "Desktop"
+msgid "File"
+msgstr "Файл"
+
+msgctxt "Desktop"
+msgid "QR image"
+msgstr "QR-код"
+
+msgctxt "Desktop"
+msgid "Off"
+msgstr "Выкл."
+
+msgctxt "Desktop"
+msgid "TCP"
+msgstr "TCP"
+
+msgctxt "Desktop"
+msgid "UDP"
+msgstr "UDP"
+
+msgctxt "Desktop"
+msgid "TCP and UDP"
+msgstr "TCP и UDP"
+
+msgctxt "Desktop"
+msgid "System"
+msgstr "Системная"
+
+msgctxt "Desktop"
+msgid "Light"
+msgstr "Светлая"
+
+msgctxt "Desktop"
+msgid "Dark"
+msgstr "Тёмная"
+
+msgctxt "Desktop"
+msgid "Iris"
+msgstr "Ирис"
+
+msgctxt "Desktop"
+msgid "Jade"
+msgstr "Нефрит"
+
+msgctxt "Desktop"
+msgid "Copper"
+msgstr "Медь"
+
+msgctxt "Desktop"
+msgid "Profiles…"
+msgstr "Профили…"
+
+msgctxt "Desktop"
+msgid "Retry"
+msgstr "Повторить"
+
+msgctxt "Desktop"
+msgid "Cancel"
+msgstr "Отменить"
+
+msgctxt "Desktop"
+msgid "Disconnect"
+msgstr "Отключить"
+
+msgctxt "Desktop"
+msgid "Paste link"
+msgstr "Вставить"
+
+msgctxt "Desktop"
+msgid "Connect"
+msgstr "Подключить"
+
+msgctxt "Desktop"
+msgid "Updating profiles…"
+msgstr "Обновление профилей…"
+
+msgctxt "Desktop"
+msgid "Connection error"
+msgstr "Ошибка подключения"
+
+msgctxt "Desktop"
+msgid "Downloading component…"
+msgstr "Загрузка компонента…"
+
+msgctxt "Desktop"
+msgid "Please wait"
+msgstr "Подождите"
+
+msgctxt "Desktop"
+msgid "Profiles"
+msgstr "Профили"
+
+msgctxt "Desktop"
+msgid "Import profiles"
+msgstr "Импорт профилей"
+
+msgctxt "Desktop"
+msgid "Import for this session"
+msgstr "Импорт на время сеанса"
+
+msgctxt "Desktop"
+msgid "Import and save"
+msgstr "Импорт с сохранением"
+
+msgctxt "Desktop"
+msgid "Paste a link or import a file or QR image."
+msgstr "Вставьте ссылку или импортируйте файл или QR-код."
+
+msgctxt "Desktop"
+msgid "Routing"
+msgstr "Маршрутизация"
+
+msgctxt "Desktop"
+msgid "Except .ru, .su, .рф"
+msgstr "Кроме .ru, .su, .рф"
+
+msgctxt "Desktop"
+msgid "All domains"
+msgstr "Все домены"
+
+msgctxt "Desktop"
+msgid "Reconnect"
+msgstr "Автопереподключение"
+
+msgctxt "Desktop"
+msgid "On"
+msgstr "Вкл."
+
+msgctxt "Desktop"
+msgid "Simulation · No traffic"
+msgstr "Имитация · Без трафика"
+
+msgctxt "Desktop"
+msgid "These tools work independently of the VPN."
+msgstr "Инструменты работают независимо от VPN."
+
+msgctxt "Desktop"
+msgid "Local Telegram proxy"
+msgstr "Локальный прокси для Telegram"
+
+msgctxt "Desktop"
+msgid "Stop"
+msgstr "Остановить"
+
+msgctxt "Desktop"
+msgid "Start"
+msgstr "Запустить"
+
+msgctxt "Desktop"
+msgid "Copy Telegram link"
+msgstr "Скопировать ссылку Telegram"
+
+msgctxt "Desktop"
+msgid "Simulate Zapret"
+msgstr "Имитировать Zapret"
+
+msgctxt "Desktop"
+msgid "Not available on this platform."
+msgstr "На этой платформе недоступен."
+
+msgctxt "Desktop"
+msgid "DPI bypass with Flowseal strategies"
+msgstr "Обход DPI со стратегиями Flowseal"
+
+msgctxt "Desktop"
+msgid "DPI bypass with zapret2"
+msgstr "Обход DPI на ядре zapret2"
+
+msgctxt "Desktop"
+msgid "Strategy"
+msgstr "Стратегия"
+
+msgctxt "Desktop"
+msgid "Game filter"
+msgstr "Игровой фильтр"
+
+msgctxt "Desktop"
+msgid "If a site still does not open, stop Zapret and try another strategy."
+msgstr "Если сайт не открывается, остановите Zapret и попробуйте другую стратегию."
+
+msgctxt "Desktop"
+msgid "Appearance"
+msgstr "Оформление"
+
+msgctxt "Desktop"
+msgid "Language"
+msgstr "Язык"
+
+msgctxt "Desktop"
+msgid "Theme"
+msgstr "Тема"
+
+msgctxt "Desktop"
+msgid "Accent"
+msgstr "Акцент"
+
+msgctxt "Desktop"
+msgid "Close to tray"
+msgstr "Сворачивать в трей"
+
+msgctxt "Desktop"
+msgid "Hide advanced"
+msgstr "Скрыть дополнительные"
+
+msgctxt "Desktop"
+msgid "Advanced"
+msgstr "Дополнительно"
+
+msgctxt "Desktop"
+msgid "Blue surface palette"
+msgstr "Голубая палитра поверхностей"
+
+msgctxt "Desktop"
+msgid "Connection"
+msgstr "Подключение"
+
+msgctxt "Desktop"
+msgid "Disconnect to change these settings."
+msgstr "Чтобы изменить эти настройки, отключитесь."
+
+msgctxt "Desktop"
+msgid "Reconnect on failure"
+msgstr "Автопереподключение"
+
+msgctxt "Desktop"
+msgid "Bypass .ru, .su and .рф"
+msgstr "Исключить .ru, .su и .рф"
+
+msgctxt "Desktop"
+msgid "System proxy (sing-box)"
+msgstr "Системный прокси (sing-box)"
+
+msgctxt "Desktop"
+msgid "Components"
+msgstr "Компоненты"
+
+msgctxt "Desktop"
+msgid "Downloads are disabled in this mode."
+msgstr "В этом режиме загрузка отключена."
+
+msgctxt "Desktop"
+msgid "Downloading and verifying…"
+msgstr "Загрузка и проверка…"
+
+msgctxt "Desktop"
+msgid "Installed"
+msgstr "Установлен"
+
+msgctxt "Desktop"
+msgid "Download"
+msgstr "Скачать"
+
+msgctxt "Desktop"
+msgid "Installing…"
+msgstr "Установка…"
+
+msgctxt "Desktop"
+msgid "Install driver…"
+msgstr "Установить драйвер…"
+
+msgctxt "Desktop"
+msgid "Request log"
+msgstr "Журнал запросов"
+
+msgctxt "Desktop"
+msgid "No requests"
+msgstr "Запросов нет"
+
+msgctxt "Desktop"
+msgid "About BYDLO · {}"
+msgstr "О программе BYDLO · {}"
+
+msgctxt "Desktop"
+msgid "Thanks to {}"
+msgstr "Благодарим {}"
+
+msgctxt "Desktop"
+msgid "Quit"
+msgstr "Выйти"
+
+msgctxt "Desktop"
+msgid "Dismiss"
+msgstr "Закрыть"
+
+msgctxt "Desktop"
+msgid "OpenVPN login"
+msgstr "Вход OpenVPN"
+
+msgctxt "Desktop"
+msgid "This server asks for a username and password. They are stored encrypted with the profile."
+msgstr "Сервер запрашивает логин и пароль. Они хранятся в зашифрованном виде вместе с профилем."
+
+msgctxt "Desktop"
+msgid "Username"
+msgstr "Имя пользователя"
+
+msgctxt "Desktop"
+msgid "Password"
+msgstr "Пароль"
+
+msgctxt "Desktop"
+msgid "Install the OpenVPN DCO driver?"
+msgstr "Установить драйвер OpenVPN DCO?"
+
+msgctxt "Desktop"
+msgid "The BYDLO helper takes the signed OpenVPN DCO driver from the verified OpenVPN {} package, installs it with Windows pnputil and creates the BYDLO-OpenVPN network adapter. Other adapters are not changed. The driver stays installed; the adapter can be removed in Device Manager."
+msgstr "Служба BYDLO helper возьмёт подписанный драйвер OpenVPN DCO из проверенного пакета OpenVPN {}, установит его через pnputil Windows и создаст сетевой адаптер BYDLO-OpenVPN. Другие адаптеры не меняются. Драйвер остаётся установленным; адаптер можно удалить в диспетчере устройств."
+
+msgctxt "Dialog"
+msgid "Cancel"
+msgstr "Отмена"
+
+msgctxt "Desktop"
+msgid "Save"
+msgstr "Сохранить"
+
+msgctxt "Desktop"
+msgid "Install"
+msgstr "Установить"
+
+msgctxt "Desktop"
+msgid "Could not switch language."
+msgstr "Не удалось переключить язык."
+
+msgctxt "Desktop"
+msgid "BYDLO"
+msgstr "BYDLO"
+
+msgctxt "Desktop"
+msgid "MOCK"
+msgstr "MOCK"
+
+msgctxt "Desktop"
+msgid "SAFE DEV"
+msgstr "SAFE DEV"
+
+msgctxt "Desktop"
+msgid "SOCKS · {}"
+msgstr "SOCKS · {}"
+
+msgctxt "Desktop"
+msgid "TgWsProxy"
+msgstr "TgWsProxy"
+
+msgctxt "Desktop"
+msgid "Zapret"
+msgstr "Zapret"
+
+msgctxt "Desktop"
+msgid "Русский"
+msgstr "Русский"
+
+msgctxt "Desktop"
+msgid "English"
+msgstr "English"
+
+msgctxt "Desktop"
+msgid "sing-box"
+msgstr "sing-box"
+
+msgctxt "Desktop"
+msgid "Xray"
+msgstr "Xray"
+
+msgctxt "Desktop"
+msgid "OpenVPN DCO"
+msgstr "OpenVPN DCO"
+
+msgctxt "Desktop"
+msgid "Open"
+msgstr "Открыть"

@@ -1,6 +1,6 @@
 use crate::tray::{self, Action, MenuState};
 use bydlo_runtime::{
-    components::{Component, Engine},
+    components::{Component, Engine, Id, Package},
     desktop::{self, Preferences, ProfileError, Profiles, Session, SessionStats, openvpn},
     engines::{Error, State},
     network::Client,
@@ -29,12 +29,15 @@ use tokio::{runtime::Runtime, sync::oneshot};
 mod generated {
     slint::include_modules!();
 }
-use generated::{Desktop, ProfileRow};
+use generated::{Desktop, Language, ProfileRow};
 
 impl Desktop {
     fn prefs(&self) -> Preferences {
         Preferences {
-            english: self.get_en(),
+            language: match self.get_language() {
+                Language::Ru => desktop::Language::Ru,
+                Language::En => desktop::Language::En,
+            },
             theme: self.get_theme(),
             accent: self.get_accent(),
             tinted: self.get_tinted(),
@@ -44,8 +47,31 @@ impl Desktop {
             system_proxy: self.get_system_proxy(),
         }
     }
-    fn configure(&self, p: &Preferences) {
-        self.set_en(p.english);
+    fn configure(&self, p: &Preferences) -> Result<(), slint::SelectBundledTranslationError> {
+        self.set_app_version(
+            concat!(
+                env!("CARGO_PKG_VERSION_MAJOR"),
+                ".",
+                env!("CARGO_PKG_VERSION_MINOR")
+            )
+            .into(),
+        );
+        self.set_local_proxy(desktop::LOCAL_PROXY.to_string().into());
+        if let Ok(package) = Package::current(Id::OpenVpn) {
+            self.set_openvpn_version(package.version().into());
+        }
+        self.apply_language(match p.language {
+            desktop::Language::Ru => Language::Ru,
+            desktop::Language::En => Language::En,
+        })?;
+        let weak = self.as_weak();
+        self.on_select_language(move |language| {
+            if let Some(ui) = weak.upgrade()
+                && ui.apply_language(language).is_err()
+            {
+                ui.set_failure(29);
+            }
+        });
         self.set_theme(p.theme);
         self.set_accent(p.accent);
         self.set_tinted(p.tinted);
@@ -53,11 +79,27 @@ impl Desktop {
         self.set_retry(p.retry);
         self.set_except_ru(p.bypass);
         self.set_system_proxy(p.system_proxy);
+        Ok(())
+    }
+
+    fn apply_language(
+        &self,
+        language: Language,
+    ) -> Result<(), slint::SelectBundledTranslationError> {
+        slint::select_bundled_translation(match language {
+            Language::Ru => "ru",
+            Language::En => "en",
+        })?;
+        self.set_language(language);
+        Ok(())
     }
     fn menu(&self) -> MenuState {
         MenuState {
-            english: self.get_en(),
-            active: self.get_phase() != 0,
+            labels: [
+                self.get_tray_open(),
+                self.get_tray_toggle(),
+                self.get_tray_quit(),
+            ],
             enabled: self.get_can_toggle(),
         }
     }
@@ -715,9 +757,8 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
     ui.set_windows(cfg!(windows));
     ui.set_zap_supported(cfg!(any(windows, target_os = "linux")));
     let mut prefs = Preferences::load(&store).ok();
-    if let Some(p) = &prefs {
-        ui.configure(p);
-    } else {
+    ui.configure(prefs.as_ref().unwrap_or(&Preferences::default()))?;
+    if prefs.is_none() {
         ui.set_failure(9);
     }
     let vpn = Rc::new(RefCell::new(Vpn::default()));
@@ -986,6 +1027,16 @@ mod tests {
         let _guard = runtime.enter();
         let policy = SafetyPolicy::from_sources(|_| None, ["--mock"]);
         let ui = Desktop::new().unwrap();
+        ui.configure(&Preferences::default()).unwrap();
+        assert_eq!(ui.get_status(), "Отключено");
+        assert_eq!(ui.menu().labels, ["Открыть", "Подключить", "Выйти"]);
+        ui.invoke_select_language(Language::En);
+        assert_eq!(ui.get_status(), "Disconnected");
+        assert_eq!(ui.prefs().language, desktop::Language::En);
+        assert_eq!(ui.menu().labels, ["Open", "Connect", "Quit"]);
+        ui.invoke_select_language(Language::Ru);
+        assert_eq!(ui.get_status(), "Отключено");
+        assert_eq!(ui.prefs().language, desktop::Language::Ru);
         ui.set_mock(true);
         ui.set_windows(true);
         let mut vpn = Vpn::default();
@@ -1028,7 +1079,7 @@ mod tests {
         assert_eq!(ui.get_phase(), 2);
         assert_eq!(ui.get_received(), "—");
         assert_eq!(ui.get_sent(), "—");
-        assert!(ui.menu().active);
+        assert_eq!(ui.menu().labels[1], "Отключить");
         let tg = tools(&ui, policy, Journal::default());
         ui.invoke_telegram();
         assert!(ui.get_tg() && tg.borrow().is_none());
@@ -1047,7 +1098,20 @@ mod tests {
             };
             let page = if shot >= 16 { shot - 16 } else { shot % 3 };
             ui.set_page(page);
-            ui.set_en((3..6).contains(&shot));
+            let language = if (3..6).contains(&shot) {
+                Language::En
+            } else {
+                Language::Ru
+            };
+            ui.invoke_select_language(language);
+            assert_eq!(
+                ui.menu().labels[1],
+                if language == Language::En {
+                    "Disconnect"
+                } else {
+                    "Отключить"
+                }
+            );
             ui.set_theme(if shot < 3 || shot == 6 { 2 } else { 1 });
             snapshot(&ui, shot, width, height);
         }
@@ -1067,7 +1131,11 @@ mod tests {
             } else {
                 0
             });
-            ui.set_en(shot == 22);
+            ui.invoke_select_language(if shot == 22 {
+                Language::En
+            } else {
+                Language::Ru
+            });
             ui.set_tinted(shot == 22);
             snapshot(&ui, shot + 3, w, h);
             click(&ui, x, y);
@@ -1075,7 +1143,7 @@ mod tests {
             click(&ui, x - 75., y + 71. + 36. * source as f32);
             assert_eq!(chosen.get(), source);
         }
-        ui.set_en(false);
+        ui.invoke_select_language(Language::Ru);
         ui.set_tinted(false);
         ui.set_theme(2);
         let session = vpn.session.as_ref().unwrap().task.id();
@@ -1162,7 +1230,7 @@ mod tests {
         ui.show_profiles(&vpn.profiles, 0);
         for _ in 0..25 {
             vpn.toggle(&ui, policy, &store);
-            assert!(ui.menu().active);
+            assert_eq!(ui.menu().labels[1], "Отключить");
             vpn.toggle(&ui, policy, &store);
             for _ in 0..100 {
                 vpn.poll(&ui);
@@ -1172,7 +1240,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(2));
             }
             assert!(vpn.session.is_none() && vpn.previous.is_none());
-            assert!(!ui.menu().active);
+            assert_eq!(ui.menu().labels[1], "Подключить");
         }
         ui.hide().unwrap();
         let weak = ui.as_weak();
