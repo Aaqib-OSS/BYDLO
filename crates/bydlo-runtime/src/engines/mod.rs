@@ -11,7 +11,7 @@ mod tests;
 use crate::network::counters::{CounterClient, Meter};
 use crate::{
     components::{Binary, Component, Id, Package},
-    safety::{EngineMode, GuardedAction, SafetyError, SafetyPolicy},
+    safety::{EngineMode, GuardedAction, SafetyError, SafetyPolicy, ensure_process_allows},
 };
 use bydlo_core::{
     config_import::Engine as Kind,
@@ -427,9 +427,9 @@ pub(crate) mod helper;
 /// Explicit, consented OpenVPN DCO driver setup. The helper journals it and rolls back a
 /// partial installation. Refused in Mock Mode, under the safety lock and off Windows.
 pub fn install_openvpn_driver(policy: SafetyPolicy) -> Result<(), Error> {
-    for p in [policy, SafetyPolicy::from_process()] {
-        p.ensure_allowed(GuardedAction::PrivilegedOperation)?;
-    }
+    policy
+        .with_process()
+        .ensure_allowed(GuardedAction::PrivilegedOperation)?;
     #[cfg(windows)]
     {
         helper::install_driver()
@@ -454,19 +454,12 @@ pub(crate) fn session_with_options(
     policy: SafetyPolicy,
     system_proxy: bool,
 ) -> (impl Engine, watch::Receiver<Meter>) {
-    let process = SafetyPolicy::from_process();
-    let engine = if [process, policy]
-        .iter()
-        .any(|p| p.engine_mode() == EngineMode::Mock)
-    {
+    let policy = policy.with_process();
+    let engine = if policy.engine_mode() == EngineMode::Mock {
         Session::Mock(MockEngine::default())
     } else {
         Session::Desktop(Supervisor::new(
-            if process.is_safe_dev() {
-                process
-            } else {
-                policy
-            },
+            policy,
             #[cfg(any(windows, target_os = "linux"))]
             helper::Host(guardian::Guardian { system_proxy }),
             #[cfg(not(any(windows, target_os = "linux")))]

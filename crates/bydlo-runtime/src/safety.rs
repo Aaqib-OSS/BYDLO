@@ -173,6 +173,36 @@ impl SafetyPolicy {
         };
         Err(SafetyError { action, reason })
     }
+
+    /// This policy, tightened by the environment of the running process. A policy that callers
+    /// pass around can never loosen the lock or Mock Mode imposed on this process.
+    #[must_use]
+    pub fn with_process(self) -> Self {
+        self.tightened(Self::from_process())
+    }
+
+    fn tightened(self, other: Self) -> Self {
+        Self {
+            safe_dev: self.safe_dev || other.safe_dev,
+            mock: self.mock || other.mock,
+        }
+    }
+}
+
+/// Checks `action` against the environment of the running process only. Every boundary that
+/// starts a process or changes the system calls this, whatever policy its caller holds.
+///
+/// # Errors
+///
+/// [`SafetyError`] when the safety lock is set or the process runs in Mock Mode.
+pub fn ensure_process_allows(action: GuardedAction) -> Result<(), SafetyError> {
+    SafetyPolicy::from_process().ensure_allowed(action)
+}
+
+impl From<SafetyError> for std::io::Error {
+    fn from(error: SafetyError) -> Self {
+        Self::other(error)
+    }
 }
 
 fn is_truthy(value: Option<&OsStr>) -> bool {
@@ -280,6 +310,18 @@ mod tests {
                 .reason,
             RefusalReason::SafeDevLock
         );
+    }
+
+    #[test]
+    fn process_environment_only_tightens_a_policy() {
+        let open = policy(&[], &[]);
+        let locked = policy(&[(SAFE_DEV_VAR, "1")], &[]);
+        let mock = policy(&[], &[MOCK_FLAG]);
+        assert_eq!(open.tightened(open), open);
+        assert!(open.tightened(locked).is_safe_dev());
+        assert!(locked.tightened(open).is_safe_dev());
+        assert_eq!(open.tightened(mock).engine_mode(), EngineMode::Mock);
+        assert_eq!(mock.tightened(open).engine_mode(), EngineMode::Mock);
     }
 
     #[test]

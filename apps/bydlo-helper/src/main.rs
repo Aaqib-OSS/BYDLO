@@ -16,6 +16,8 @@ mod windows_awg;
 #[cfg(windows)]
 mod windows_openvpn;
 #[cfg(windows)]
+mod windows_process;
+#[cfg(windows)]
 mod windows_tun;
 #[cfg(windows)]
 mod windows_zapret;

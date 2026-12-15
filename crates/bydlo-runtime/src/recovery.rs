@@ -241,11 +241,10 @@ impl Backend for User {
 pub(crate) struct ProxyLease(Lease<User>);
 impl ProxyLease {
     pub(crate) fn open(policy: SafetyPolicy) -> Result<Self, Error> {
-        for guard in [policy, SafetyPolicy::from_process()] {
-            guard
-                .ensure_allowed(GuardedAction::PrivilegedOperation)
-                .map_err(|_| Error::Unavailable)?;
-        }
+        policy
+            .with_process()
+            .ensure_allowed(GuardedAction::PrivilegedOperation)
+            .map_err(|_| Error::Unavailable)?;
         let store = Store::local().map_err(|_| Error::Storage)?;
         let lease = Lease::open(&store.directory().join("user-network"), User)?;
         if lease.journal.changes.len() > 1

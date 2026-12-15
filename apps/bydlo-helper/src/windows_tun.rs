@@ -13,9 +13,9 @@ use bydlo_ipc::{Config, Refusal, TunEngine};
 use bydlo_runtime::{
     components::{Component, Engine},
     recovery::{Backend, Resource},
-    safety::{GuardedAction, SafetyPolicy},
+    safety::{GuardedAction, SafetyPolicy, ensure_process_allows},
 };
-use process_wrap::std::{ChildWrapper, CommandWrap, CreationFlags, JobObject, KillOnDrop};
+use process_wrap::std::{ChildWrapper, CommandWrap};
 use serde::{Deserialize, Serialize};
 use std::{
     cell::RefCell,
@@ -265,9 +265,7 @@ impl Backend for Windows {
 }
 impl Windows {
     fn replace_adapter(&mut self, expected: &Adapter, desired: &Adapter) -> io::Result<bool> {
-        SafetyPolicy::from_process()
-            .ensure_allowed(GuardedAction::PrivilegedOperation)
-            .map_err(io::Error::other)?;
+        ensure_process_allows(GuardedAction::PrivilegedOperation)?;
         if expected.session != desired.session
             || expected.kind != desired.kind
             || expected.up == desired.up
@@ -339,9 +337,7 @@ impl Windows {
         Ok(true)
     }
     fn start(&mut self, session: u64, config: Secret<String>) -> io::Result<()> {
-        SafetyPolicy::from_process()
-            .ensure_allowed(GuardedAction::StartEngine)
-            .map_err(io::Error::other)?;
+        ensure_process_allows(GuardedAction::StartEngine)?;
         let component = Component::current(Engine::SingBox).map_err(io::Error::other)?;
         // A fresh directory prevents reuse of an unverified extracted binary.
         let files = tempfile::tempdir_in(self.dir.join("helper-state"))?;
@@ -356,9 +352,7 @@ impl Windows {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
         });
-        cmd.wrap(CreationFlags(0x08000000))
-            .wrap(JobObject)
-            .wrap(KillOnDrop);
+        crate::windows_process::hide(&mut cmd);
         if present(session)? {
             return Err(io::ErrorKind::AlreadyExists.into());
         }

@@ -11,7 +11,7 @@ use bydlo_helper::{
 use bydlo_ipc::TunEngine;
 use bydlo_runtime::{
     components::Component,
-    safety::{GuardedAction, SafetyPolicy},
+    safety::{GuardedAction, SafetyPolicy, ensure_process_allows},
 };
 use netlink_packet_core::{
     NLM_F_ACK, NLM_F_CREATE, NLM_F_DUMP, NLM_F_EXCL, NLM_F_REQUEST, NetlinkHeader, NetlinkMessage,
@@ -40,12 +40,6 @@ use std::{
 const STATE_DIR: &str = "/var/lib/bydlo-helper";
 const RESOLV_CONF: &str = "/etc/resolv.conf";
 const RESOLVED: &str = "org.freedesktop.resolve1";
-
-fn guard() -> io::Result<()> {
-    SafetyPolicy::from_process()
-        .ensure_allowed(GuardedAction::PrivilegedOperation)
-        .map_err(io::Error::other)
-}
 
 pub(super) fn open(policy: SafetyPolicy) -> io::Result<Network<Linux<Host>>> {
     policy
@@ -112,9 +106,7 @@ impl Launcher for Host {
         Environment { ipv6, dns }
     }
     fn spawn(&mut self, engine: TunEngine, link: &str, config: Secret<String>) -> io::Result<()> {
-        SafetyPolicy::from_process()
-            .ensure_allowed(GuardedAction::StartEngine)
-            .map_err(io::Error::other)?;
+        ensure_process_allows(GuardedAction::StartEngine)?;
         if self.running.is_some() {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
@@ -215,7 +207,7 @@ impl System for Host {
             }))
     }
     fn set_address(&mut self, link: &str, cidr: &Cidr, present: bool) -> io::Result<()> {
-        guard()?;
+        ensure_process_allows(GuardedAction::PrivilegedOperation)?;
         let index = self.netlink.index(link)?.ok_or(io::ErrorKind::NotFound)?;
         let mut message = AddressMessage::default();
         message.header.family = family(cidr.family());
@@ -259,7 +251,7 @@ impl System for Host {
         Ok(!self.routes(family, table)?.is_empty())
     }
     fn set_route(&mut self, route: &Route) -> io::Result<()> {
-        guard()?;
+        ensure_process_allows(GuardedAction::PrivilegedOperation)?;
         let index = self
             .netlink
             .index(&route.link)?
@@ -304,7 +296,7 @@ impl System for Host {
             }))
     }
     fn set_rule(&mut self, rule: &Rule) -> io::Result<()> {
-        guard()?;
+        ensure_process_allows(GuardedAction::PrivilegedOperation)?;
         let message = rule_message(rule);
         if rule.present {
             self.netlink.change(
@@ -323,7 +315,7 @@ impl System for Host {
         resolved::read(index).map_err(io::Error::other)
     }
     fn set_link_dns(&mut self, link: &str, settings: &LinkDns) -> io::Result<()> {
-        guard()?;
+        ensure_process_allows(GuardedAction::PrivilegedOperation)?;
         let index = self.netlink.index(link)?.ok_or(io::ErrorKind::NotFound)?;
         resolved::write(index, settings).map_err(io::Error::other)
     }
@@ -336,7 +328,7 @@ impl System for Host {
     }
     fn set_resolv_conf(&mut self, contents: &str) -> io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
-        guard()?;
+        ensure_process_allows(GuardedAction::PrivilegedOperation)?;
         // Atomic: a reader sees the old or the new file, never a partial one.
         let mut file = tempfile::NamedTempFile::new_in("/etc")?;
         file.write_all(contents.as_bytes())?;

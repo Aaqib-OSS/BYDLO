@@ -26,7 +26,7 @@ impl Drop for Tree {
 }
 impl Tree {
     fn spawn(path: &Path, args: &[&str]) -> Result<Self, Error> {
-        SafetyPolicy::from_process().ensure_allowed(GuardedAction::StartEngine)?;
+        ensure_process_allows(GuardedAction::StartEngine)?;
         #[cfg(windows)]
         if !path
             .extension()
@@ -47,7 +47,10 @@ impl Tree {
         });
         cmd.wrap(KillOnDrop);
         #[cfg(windows)]
-        cmd.wrap(CreationFlags(0x08000000)).wrap(JobObject); // CREATE_NO_WINDOW
+        cmd.wrap(CreationFlags(
+            windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
+        ))
+        .wrap(JobObject);
         #[cfg(unix)]
         cmd.wrap(ProcessGroup::leader());
         Ok(Self {
