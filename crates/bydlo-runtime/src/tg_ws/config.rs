@@ -61,15 +61,7 @@ fn local(ip: Ipv4Addr) -> bool {
 fn domain(name: &str) -> bool {
     name.len() <= 245
         && name.contains('.')
-        && name.split('.').all(|label| {
-            !label.is_empty()
-                && label.len() <= 63
-                && !label.starts_with('-')
-                && !label.ends_with('-')
-                && label
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        })
+        && bydlo_core::valid_domain(name)
         && name
             .rsplit('.')
             .next()

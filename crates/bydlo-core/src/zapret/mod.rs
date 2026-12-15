@@ -138,7 +138,7 @@ impl std::fmt::Debug for Plan {
 }
 
 fn domains(text: &str) -> Result<String, Error> {
-    if text.len() > 256 * 1024 {
+    if text.len() > crate::limits::DOMAIN_LIST_BYTES {
         return Err(Error::Size);
     }
     let mut names = BTreeSet::new();
@@ -148,19 +148,7 @@ fn domains(text: &str) -> Result<String, Error> {
             continue;
         }
         let name = name.strip_suffix('.').unwrap_or(name);
-        if name.len() > 253
-            || !name.contains('.')
-            || name.parse::<std::net::IpAddr>().is_ok()
-            || name.split('.').any(|label| {
-                label.is_empty()
-                    || label.len() > 63
-                    || label.starts_with('-')
-                    || label.ends_with('-')
-                    || !label
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-            })
-        {
+        if !name.contains('.') || !crate::valid_domain(name) {
             return Err(Error::Domain(i + 1));
         }
         names.insert(name.to_ascii_lowercase());

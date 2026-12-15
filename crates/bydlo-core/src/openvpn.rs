@@ -15,7 +15,7 @@ use std::{fmt::Write as _, net::IpAddr, num::NonZeroU16};
 use thiserror::Error;
 
 /// Largest accepted configuration, including inline key material.
-pub const MAX_INPUT: usize = 256 * 1024;
+pub use crate::limits::OPENVPN_BYTES as MAX_INPUT;
 const MAX_LOGIN: usize = 512;
 const MAX_REMOTES: usize = 64;
 const MAX_OPTIONS: usize = 256;

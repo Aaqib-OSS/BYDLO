@@ -3,7 +3,7 @@ mod amneziawg;
 mod device;
 use crate::{
     engine::Engine,
-    profile::{Credentials, ImportedProfile, Protocol, Secret},
+    profile::{Credentials, ImportedProfile, Profile, Protocol, Secret},
     tunnel_import::WireGuard,
 };
 pub use amneziawg::{Device as AmneziaWg, Prefix, amneziawg, amneziawg_conf};
@@ -25,7 +25,7 @@ pub enum Routing<'a> {
     ExceptRussian(&'a [&'a str]),
 }
 impl Routing<'static> {
-    /// Offline suffixes for .ru, .su and .рф. No GeoIP lookup or network access.
+    /// Offline suffixes for .ru, .su and .СЂС„. No GeoIP lookup or network access.
     pub const EXCEPT_RUSSIAN: Self = Self::ExceptRussian(&["ru", "su", "xn--p1ai"]);
 }
 
@@ -81,20 +81,7 @@ fn base(engine: Engine, mode: Mode, routing: Routing<'_>) -> Result<Value> {
         }
     };
     if let Routing::ExceptRussian(domains) = routing {
-        if domains.is_empty()
-            || domains.iter().any(|d| {
-                d.len() > 253
-                    || d.parse::<std::net::IpAddr>().is_ok()
-                    || d.split('.').any(|label| {
-                        !(1..=63).contains(&label.len())
-                            || label.starts_with('-')
-                            || label.ends_with('-')
-                            || !label
-                                .bytes()
-                                .all(|c| c.is_ascii_alphanumeric() || c == b'-')
-                    })
-            })
-        {
+        if domains.is_empty() || domains.iter().any(|d| !crate::valid_domain(d)) {
             return Err(Error::Rules);
         }
 
@@ -148,17 +135,43 @@ pub fn generate(
     routing: Routing<'_>,
 ) -> Result<Secret<String>> {
     let mut doc = base(engine, mode, routing)?;
+    let (kind, mut auth) = credentials(engine, input)?;
+    let stream = stream_settings(engine, input, kind, &mut auth)?;
+    let outbound = match engine {
+        Engine::SingBox => sing_box_outbound(&input.profile, kind, auth, stream),
+        Engine::Xray => xray_outbound(&input.profile, kind, auth, stream),
+    };
+    doc["outbounds"]
+        .as_array_mut()
+        .ok_or(Error::Schema)?
+        .insert(0, outbound);
+    Ok(Secret::new(doc.to_string()))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    Socks,
+    Http,
+    Vless,
+    Vmess,
+    Trojan,
+    Shadowsocks,
+    Hysteria2,
+    Tuic,
+}
+
+fn credentials(engine: Engine, input: &ImportedProfile) -> Result<(Kind, Value)> {
     let p = &input.profile;
-    let sing = matches!(engine, Engine::SingBox);
-    let mut server = json!({"address":p.host,"port":p.port});
-    let (kind, mut auth) = match (&p.protocol, &input.credentials) {
+    let sing = engine == Engine::SingBox;
+    Ok(match (&p.protocol, &input.credentials) {
         // OpenVPN is a separate engine and never becomes a proxy outbound.
         (Protocol::OpenVpn, _) => return Err(Error::Protocol),
         (Protocol::Socks | Protocol::Http, credentials) => {
             let kind = if matches!(p.protocol, Protocol::Socks) {
-                "socks"
+                Kind::Socks
             } else {
-                "http"
+                Kind::Http
             };
             let auth = match credentials {
                 Credentials::Anonymous => json!({}),
@@ -172,58 +185,81 @@ pub fn generate(
             };
             (kind, auth)
         }
-        (Protocol::Vless, Credentials::Uuid(id)) => {
-            ("vless", json!({"uuid":id.expose().to_string()}))
-        }
+        (Protocol::Vless, Credentials::Uuid(id)) => (
+            Kind::Vless,
+            if sing {
+                json!({"uuid":id.expose()})
+            } else {
+                json!({"id":id.expose(),"encryption":"none"})
+            },
+        ),
         (Protocol::Vmess { alter_id, cipher }, Credentials::Uuid(id)) => (
-            "vmess",
-            json!({"uuid":id.expose().to_string(),"alter_id":alter_id,"security":cipher.as_deref().unwrap_or("auto")}),
+            Kind::Vmess,
+            if sing {
+                json!({"uuid":id.expose(),"alter_id":alter_id,"security":cipher.as_deref().unwrap_or("auto")})
+            } else {
+                json!({"id":id.expose(),"alterId":alter_id,"security":cipher.as_deref().unwrap_or("auto")})
+            },
         ),
         (Protocol::Trojan, Credentials::Password(password)) => {
-            ("trojan", json!({"password":password.expose()}))
+            (Kind::Trojan, json!({"password":password.expose()}))
         }
         (Protocol::Shadowsocks { method }, Credentials::Password(password)) => (
-            "shadowsocks",
+            Kind::Shadowsocks,
             json!({"method":method,"password":password.expose()}),
         ),
         (Protocol::Hysteria2, Credentials::Password(password)) => {
-            ("hysteria2", json!({"password":password.expose()}))
+            (Kind::Hysteria2, json!({"password":password.expose()}))
         }
         (Protocol::Tuic, Credentials::Tuic { uuid, password }) => (
-            "tuic",
-            json!({"uuid":uuid.expose().to_string(),"password":password.expose()}),
+            Kind::Tuic,
+            json!({"uuid":uuid.expose(),"password":password.expose()}),
         ),
         _ => return Err(Error::Credentials),
-    };
-    let quic = matches!(kind, "hysteria2" | "tuic");
+    })
+}
+
+struct Stream<'a> {
+    security: &'a str,
+    tls: Value,
+    websocket: Option<Value>,
+}
+
+fn stream_settings<'a>(
+    engine: Engine,
+    input: &'a ImportedProfile,
+    kind: Kind,
+    auth: &mut Value,
+) -> Result<Stream<'a>> {
+    let p = &input.profile;
+    let sing = engine == Engine::SingBox;
+    let quic = matches!(kind, Kind::Hysteria2 | Kind::Tuic);
     if quic && !sing {
         return Err(Error::Protocol);
     }
     let ws = match p.transport.as_deref() {
         None | Some("tcp" | "raw") => false,
-        Some("ws") if matches!(kind, "vless" | "vmess" | "trojan") => true,
+        Some("ws") if matches!(kind, Kind::Vless | Kind::Vmess | Kind::Trojan) => true,
         _ => return Err(Error::Option),
     };
-    let required = quic || kind == "trojan";
+    let required = quic || kind == Kind::Trojan;
     let security = p
         .security
         .as_deref()
         .unwrap_or(if required { "tls" } else { "none" });
-    let reality = security == "reality" && kind == "vless";
-    let mut tls = match security {
-        "none" if !required => Value::Null,
-        "tls" if kind != "shadowsocks" => json!({}),
-        _ if reality => json!({}),
+    let reality = security == "reality" && kind == Kind::Vless;
+    match security {
+        "none" if !required => (),
+        "tls" if kind != Kind::Shadowsocks => (),
+        _ if reality => (),
         _ => return Err(Error::Option),
-    };
+    }
     let mut websocket = json!({});
-    let mut fingerprint = None;
-    let mut public_key = None;
-    let mut short_id = "";
+    let mut options = TlsOptions::default();
     for (key, value) in input.options.expose() {
         match key.as_str() {
-            "encryption" if kind == "vless" && value == "none" => (),
-            "flow" if kind == "vless" => auth["flow"] = json!(value),
+            "encryption" if kind == Kind::Vless && value == "none" => (),
+            "flow" if kind == Kind::Vless => auth["flow"] = json!(value),
             "path" | "host" if ws && value.chars().any(char::is_control) => {
                 return Err(Error::Option);
             }
@@ -231,94 +267,123 @@ pub fn generate(
             "host" if ws && sing => websocket["headers"] = json!({"Host":value}),
             "host" if ws => websocket["host"] = json!(value),
             "serviceName" | "path" | "host" | "type"
-                if kind == "vmess" && (value.is_empty() || value == "none") => {}
-            "fp" if !tls.is_null() => fingerprint = Some(value.as_str()),
-            "pbk" if reality && !value.is_empty() => public_key = Some(value),
-            "sid" if reality => short_id = value,
-            "alpn" if !tls.is_null() => tls["alpn"] = json!(value.split(',').collect::<Vec<_>>()),
+                if kind == Kind::Vmess && (value.is_empty() || value == "none") => {}
+            "fp" if security != "none" => options.fingerprint = Some(value),
+            "pbk" if reality && !value.is_empty() => options.public_key = Some(value),
+            "sid" if reality => options.short_id = value,
+            "alpn" if security != "none" => options.alpn = Some(value),
             _ => return Err(Error::Option),
         }
     }
-    if !tls.is_null() {
-        if let Some(name) = &p.server_name {
-            tls[if sing { "server_name" } else { "serverName" }] = json!(name)
+    let tls = if security == "none" {
+        Value::Null
+    } else {
+        tls_settings(engine, p, reality, options)?
+    };
+    Ok(Stream {
+        security,
+        tls,
+        websocket: ws.then_some(websocket),
+    })
+}
+
+#[derive(Default)]
+struct TlsOptions<'a> {
+    fingerprint: Option<&'a str>,
+    public_key: Option<&'a str>,
+    short_id: &'a str,
+    alpn: Option<&'a str>,
+}
+
+fn tls_settings(
+    engine: Engine,
+    p: &Profile,
+    reality: bool,
+    options: TlsOptions<'_>,
+) -> Result<Value> {
+    let TlsOptions {
+        mut fingerprint,
+        public_key,
+        short_id,
+        alpn,
+    } = options;
+    let sing = engine == Engine::SingBox;
+    let mut tls = json!({});
+    if let Some(alpn) = alpn {
+        tls["alpn"] = json!(alpn.split(',').collect::<Vec<_>>());
+    }
+    if let Some(name) = &p.server_name {
+        tls[if sing { "server_name" } else { "serverName" }] = json!(name)
+    }
+    if reality {
+        let key = public_key.ok_or(Error::Option)?;
+        if sing {
+            tls["reality"] = json!({"enabled":true,"public_key":key,"short_id":short_id})
+        } else {
+            tls["password"] = json!(key);
+            tls["shortId"] = json!(short_id)
         }
-        if reality {
-            let key = public_key.ok_or(Error::Option)?;
-            if sing {
-                tls["reality"] = json!({"enabled":true,"public_key":key,"short_id":short_id})
-            } else {
-                tls["password"] = json!(key);
-                tls["shortId"] = json!(short_id)
-            }
-            fingerprint.get_or_insert("chrome");
-        }
-        if !sing && !reality {
-            // Xray verifies against its bundled roots unless told otherwise; use
-            // the system store like sing-box, so user-installed CAs are trusted.
-            tls["useSystemCA"] = json!(true)
-        }
-        if let Some(fp) = fingerprint {
-            if sing {
-                tls["utls"] = json!({"enabled":true,"fingerprint":fp})
-            } else {
-                tls["fingerprint"] = json!(fp)
-            }
+        fingerprint.get_or_insert("chrome");
+    }
+    if !sing && !reality {
+        // Xray verifies against its bundled roots unless told otherwise; use
+        // the system store like sing-box, so user-installed CAs are trusted.
+        tls["useSystemCA"] = json!(true)
+    }
+    if let Some(fp) = fingerprint {
+        if sing {
+            tls["utls"] = json!({"enabled":true,"fingerprint":fp})
+        } else {
+            tls["fingerprint"] = json!(fp)
         }
     }
-    let outbound = if sing {
-        auth["type"] = json!(kind);
-        auth["tag"] = json!("proxy");
-        auth["server"] = json!(p.host);
-        auth["server_port"] = json!(p.port);
-        if !tls.is_null() {
-            tls["enabled"] = json!(true);
-            auth["tls"] = tls
-        }
-        if ws {
-            websocket["type"] = json!("ws");
-            auth["transport"] = websocket
-        }
-        auth
+    Ok(tls)
+}
+
+fn sing_box_outbound(p: &Profile, kind: Kind, mut auth: Value, stream: Stream<'_>) -> Value {
+    let Stream {
+        mut tls, websocket, ..
+    } = stream;
+    auth["type"] = json!(kind);
+    auth["tag"] = json!("proxy");
+    auth["server"] = json!(p.host);
+    auth["server_port"] = json!(p.port);
+    if !tls.is_null() {
+        tls["enabled"] = json!(true);
+        auth["tls"] = tls
+    }
+    if let Some(mut websocket) = websocket {
+        websocket["type"] = json!("ws");
+        auth["transport"] = websocket
+    }
+    auth
+}
+
+fn xray_outbound(p: &Profile, kind: Kind, mut auth: Value, stream: Stream<'_>) -> Value {
+    let Stream {
+        security,
+        tls,
+        websocket,
+    } = stream;
+    let settings = if matches!(kind, Kind::Vless | Kind::Vmess) {
+        json!({"vnext":[{"address":p.host,"port":p.port,"users":[auth]}]})
     } else {
-        let settings = if matches!(kind, "vless" | "vmess") {
-            auth["id"] = auth["uuid"].take();
-            auth.as_object_mut()
-                .ok_or(Error::Credentials)?
-                .remove("uuid");
-            if kind == "vless" {
-                auth["encryption"] = json!("none")
-            } else {
-                auth["alterId"] = auth
-                    .as_object_mut()
-                    .and_then(|a| a.remove("alter_id"))
-                    .ok_or(Error::Credentials)?
-            }
-            server["users"] = json!([auth]);
-            json!({"vnext":[server]})
-        } else {
-            auth["address"] = json!(p.host);
-            auth["port"] = json!(p.port);
-            json!({"servers":[auth]})
-        };
-        let mut stream = json!({"network":if ws{"ws"}else{"raw"},"security":security});
-        if ws {
-            stream["wsSettings"] = websocket
-        }
-        if !tls.is_null() {
-            stream[if reality {
-                "realitySettings"
-            } else {
-                "tlsSettings"
-            }] = tls
-        }
-        json!({"protocol":kind,"tag":"proxy","settings":settings,"streamSettings":stream})
+        auth["address"] = json!(p.host);
+        auth["port"] = json!(p.port);
+        json!({"servers":[auth]})
     };
-    doc["outbounds"]
-        .as_array_mut()
-        .ok_or(Error::Schema)?
-        .insert(0, outbound);
-    Ok(Secret::new(doc.to_string()))
+    let mut stream = json!({"network":if websocket.is_some(){"ws"}else{"raw"},"security":security});
+    if let Some(websocket) = websocket {
+        stream["wsSettings"] = websocket
+    }
+    if !tls.is_null() {
+        stream[if security == "reality" {
+            "realitySettings"
+        } else {
+            "tlsSettings"
+        }] = tls
+    }
+    json!({"protocol":kind,"tag":"proxy","settings":settings,"streamSettings":stream})
 }
 
 pub fn wireguard(wg: &WireGuard, mode: Mode, routing: Routing<'_>) -> Result<Secret<String>> {

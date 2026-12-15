@@ -31,10 +31,9 @@ pub struct Clash {
     pub profiles: Vec<ImportedProfile>,
     pub warnings: Vec<Warning>,
 }
-const MAX_BYTES: usize = 4 * 1024 * 1024;
 
 pub fn clash(input: &str) -> Result<Clash, ConfigError> {
-    if input.len() > MAX_BYTES {
+    if input.len() > crate::limits::CONFIG_BYTES {
         return Err(ConfigError::List);
     }
     let doc: Value = serde_saphyr::from_str(input).map_err(|_| ConfigError::List)?;
@@ -199,7 +198,7 @@ pub fn custom_json(engine: Engine, input: &str) -> Result<Secret<String>, Config
         Engine::SingBox => "type",
         Engine::Xray => "protocol",
     };
-    if input.len() > MAX_BYTES {
+    if input.len() > crate::limits::CONFIG_BYTES {
         return Err(ConfigError::Outbounds);
     }
     let doc: Value = serde_json::from_str(input).map_err(|_| ConfigError::Outbounds)?;
