@@ -1,5 +1,7 @@
 import { ComboBox, LineEdit, ListView, ScrollView, Palette } from "std-widgets.slint";
 
+export enum Language { ru, en }
+
 export struct ProfileRow {
     name: string,
     protocol: string,
@@ -148,8 +150,14 @@ export component Desktop inherits Window {
     preferred-width: 820px;
     preferred-height: 580px;
     default-font-size: 14px;
-    in property <int> language-index;
-    callback select-language(int);
+    in property <Language> language;
+    callback select-language(Language);
+    in property <string> app-version;
+    in property <string> openvpn-version;
+    in property <string> local-proxy;
+    out property <string> tray-open: @tr("Open");
+    out property <string> tray-toggle: phase == 0 ? @tr("Connect") : @tr("Disconnect");
+    out property <string> tray-quit: @tr("Quit");
     in-out property <int> theme;
     in-out property <int> accent;
     in-out property <bool> tinted;
@@ -483,7 +491,7 @@ export component Desktop inherits Window {
                             ink: root.ink; muted: root.muted;
                         }
                         if root.phase != 0 && (root.wide || root.phase != 2) : Text {
-                            text: root.mock ? @tr("Simulation · No traffic") : @tr("SOCKS · 127.0.0.1:10808");
+                            text: root.mock ? @tr("Simulation · No traffic") : @tr("SOCKS · {}", root.local-proxy);
                             color: root.muted; font-size: 13px; height: 28px; vertical-alignment: center;
                         }
                     }
@@ -585,8 +593,14 @@ export component Desktop inherits Window {
                         height: 40px;
                         Text { text: @tr("Language"); color: root.ink; vertical-alignment: center; }
                         ComboBox {
-                            width: 168px; model: [@tr("Русский"), @tr("English")]; current-index: root.language-index;
-                            selected(_) => { root.select-language(self.current-index); }
+                            width: 168px;
+                            private property <string> russian: @tr("Русский");
+                            private property <string> english: @tr("English");
+                            model: [self.russian, self.english];
+                            current-value: root.language == Language.ru ? self.russian : self.english;
+                            selected(name) => {
+                                root.select-language(name == self.russian ? Language.ru : Language.en);
+                            }
                         }
                     }
                     HorizontalLayout {
@@ -667,14 +681,14 @@ export component Desktop inherits Window {
                             width: 160px;
                             label: root.driver-busy ? @tr("Installing…") : @tr("Install driver…");
                             ink: root.highlight; outlined: self.enabled;
-                            enabled: !root.driver-busy && root.phase == 0 && !root.mock && !root.safe;
+                            enabled: !root.driver-busy && root.openvpn-version != "" && root.phase == 0 && !root.mock && !root.safe;
                             activate => { root.consent-open = true; }
                         }
                     }
                     Rectangle { height: 1px; background: root.line; }
                     SectionLabel { text: @tr("Request log"); color: root.muted; }
                     Text { text: root.journal == "" ? @tr("No requests") : root.journal; color: root.ink; wrap: word-wrap; }
-                    SectionLabel { text: @tr("About BYDLO · 0.9"); color: root.muted; }
+                    SectionLabel { text: @tr("About BYDLO · {}", root.app-version); color: root.muted; }
                     Text { text: @tr("Thanks to {}", "SagerNet, XTLS, OpenVPN, bol-van, Flowseal, TgWsProxy, Slint"); color: root.ink; wrap: word-wrap; }
                     Action { label: @tr("Quit"); ink: root.ink; outlined: true; activate => { root.quit(); } }
                 }
@@ -732,7 +746,7 @@ export component Desktop inherits Window {
                     color: root.ink; font-size: 16px; font-weight: 600;
                 }
                 if root.consent-open : Text {
-                    text: @tr("The BYDLO helper takes the signed OpenVPN DCO driver from the verified OpenVPN 2.7.10 package, installs it with Windows pnputil and creates the BYDLO-OpenVPN network adapter. Other adapters are not changed. The driver stays installed; the adapter can be removed in Device Manager.");
+                    text: @tr("The BYDLO helper takes the signed OpenVPN DCO driver from the verified OpenVPN {} package, installs it with Windows pnputil and creates the BYDLO-OpenVPN network adapter. Other adapters are not changed. The driver stays installed; the adapter can be removed in Device Manager.", root.openvpn-version);
                     color: root.muted; wrap: word-wrap; font-size: 13px;
                 }
                 HorizontalLayout {
