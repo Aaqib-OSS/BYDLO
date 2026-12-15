@@ -648,7 +648,7 @@ export component Desktop inherits Window {
                 }
                 password := LineEdit {
                     visible: root.login-open; height: root.login-open ? self.preferred-height : 0px;
-                    placeholder-text: root.en ? "Password" : "Пароль"; input-type: password;
+                    placeholder-text: root.en ? "Password" : "Пароль"; input-type: InputType.password;
                 }
                 if root.consent-open : Text {
                     text: root.en ? "Install the OpenVPN DCO driver?" : "Установить драйвер OpenVPN DCO?";
