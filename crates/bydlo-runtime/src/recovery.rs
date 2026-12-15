@@ -159,6 +159,17 @@ impl<B: Backend> Lease<B> {
         }
     }
 
+    /// Keep every applied change, for example a driver the user chose to install.
+    /// Sessions never commit: their changes are always rolled back.
+    pub fn commit(&mut self) -> Result<(), Error> {
+        let changes = std::mem::take(&mut self.journal.changes);
+        if let Err(error) = self.save() {
+            self.journal.changes = changes;
+            return Err(error);
+        }
+        Ok(())
+    }
+
     pub fn restore(&mut self) -> Result<Report, Error> {
         let mut report = Report::default();
         for index in (0..self.journal.changes.len()).rev() {

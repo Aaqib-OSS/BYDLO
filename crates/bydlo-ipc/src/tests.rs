@@ -19,6 +19,9 @@ fn every_request_round_trips() {
             config: Config("{}".into()),
         },
         Request::StopTun {},
+        Request::InstallDriver {
+            engine: TunEngine::OpenVpn,
+        },
         Request::StartZapret {
             settings: ZapretSettings {
                 strategy: Strategy::GENERAL,
@@ -44,6 +47,8 @@ fn unknown_operations_and_fields_are_rejected() {
     for body in [
         r#"{"op":"run-command","command":"sh"}"#,
         r#"{"op":"stop-tun","path":"/bin/sh"}"#,
+        r#"{"op":"install-driver","engine":"openvpn","inf":"C:\\x.inf"}"#,
+        r#"{"op":"install-driver"}"#,
         r#"{"op":"start-tun","engine":"custom","version":"1","config":"{}"}"#,
         r#"{"op":"start-tun","engine":"xray","version":"1","config":"{}","args":["-x"]}"#,
         "not json",

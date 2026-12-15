@@ -34,6 +34,9 @@ tokio-tungstenite = { version = "0.28", features = ["rustls-tls-native-roots"] }
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 tar = { version = "0.4.46", default-features = false }
 flate2 = "1.1.11"
+# OpenVPN for Windows ships only as an MSI. Read its cabinet without running the installer.
+msi = "0.8"
+cab = "0.6"
 process-wrap = { version = "11.1.0", features = ["tokio1"] }
 
 [target.'cfg(windows)'.dependencies]

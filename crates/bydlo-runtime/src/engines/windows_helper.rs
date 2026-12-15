@@ -159,12 +159,12 @@ impl Runner for Host {
         request: TunRequest,
         _: broadcast::Sender<Event>,
     ) -> Result<Child, Error> {
-        if request.engine != Kind::SingBox {
+        if !matches!(request.engine, TunEngine::SingBox | TunEngine::OpenVpn) {
             return Err(Error::HelperRequired);
         }
         let mut pipe = handshake().await?.ok_or(Error::HelperRequired)?;
         let start = Request::StartTun {
-            engine: TunEngine::SingBox,
+            engine: request.engine,
             version: request.version,
             config: Config(request.config.expose().clone()),
         };
@@ -175,7 +175,13 @@ impl Runner for Host {
             } => return Err(Error::Busy),
             Response::Refused {
                 reason: bydlo_ipc::Refusal::Component,
+            } if request.engine == TunEngine::OpenVpn => return Err(Error::OpenVpnMissing),
+            Response::Refused {
+                reason: bydlo_ipc::Refusal::Component,
             } => return Err(Error::Missing(Kind::SingBox)),
+            Response::Refused {
+                reason: bydlo_ipc::Refusal::Driver,
+            } => return Err(Error::DriverRequired),
             _ => return Err(Error::Process),
         }
         let (stop, rx) = oneshot::channel();

@@ -165,6 +165,8 @@ pub fn generate(
     let sing = matches!(engine, Engine::SingBox);
     let mut server = json!({"address":p.host,"port":p.port});
     let (kind, mut auth) = match (&p.protocol, &input.credentials) {
+        // OpenVPN is a separate engine and never becomes a proxy outbound.
+        (Protocol::OpenVpn, _) => return Err(Error::Protocol),
         (Protocol::Socks | Protocol::Http, credentials) => {
             let kind = if matches!(p.protocol, Protocol::Socks) {
                 "socks"

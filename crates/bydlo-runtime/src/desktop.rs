@@ -190,6 +190,7 @@ impl Profiles {
                 Protocol::Shadowsocks { .. } => "Shadowsocks",
                 Protocol::Hysteria2 => "Hysteria 2",
                 Protocol::Tuic => "TUIC",
+                Protocol::OpenVpn => "OpenVPN",
             };
             (name, protocol)
         })

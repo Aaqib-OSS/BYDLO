@@ -19,6 +19,9 @@ pub trait Services {
         config: &Config,
     ) -> Result<(), Refusal>;
     fn stop_tun(&mut self) -> Result<(), Refusal>;
+    fn install_driver(&mut self, _engine: TunEngine) -> Result<(), Refusal> {
+        Err(Refusal::Unsupported)
+    }
     fn start_zapret(&mut self, settings: &Settings) -> Result<(), Refusal>;
     fn stop_zapret(&mut self) -> Result<(), Refusal>;
     fn restore_network(&mut self) -> Result<(), Refusal>;
@@ -136,6 +139,7 @@ impl Connection {
                 services.stop_tun()
             }
             Request::StopTun {} => Err(Refusal::NotRunning),
+            Request::InstallDriver { engine } => services.install_driver(*engine),
             Request::StartZapret { settings } => services.start_zapret(settings),
             Request::StopZapret {} => services.stop_zapret(),
             Request::RestoreNetwork {} => services.restore_network(),

@@ -10,6 +10,8 @@
 //! development or Mock session. Unsupported platforms refuse changes.
 
 #[cfg(windows)]
+mod windows_openvpn;
+#[cfg(windows)]
 mod windows_tun;
 use bydlo_helper::dispatch;
 mod install;

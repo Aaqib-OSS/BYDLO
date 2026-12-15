@@ -249,8 +249,108 @@ fn tool_catalog_matches_supported_platforms() {
             }
         }
     }
-    for id in [Id::AmneziaWg, Id::OpenVpn] {
-        assert!(Package::current(id).is_err());
+    assert!(Package::current(Id::AmneziaWg).is_err());
+    for os in ["linux", "windows", "macos"] {
+        for arch in ["x86_64", "aarch64"] {
+            let p = Package::for_target(Id::OpenVpn, format!("{os}-{arch}"));
+            assert_eq!(p.is_ok(), os == "windows", "{os}-{arch}");
+            if let Ok(p) = p {
+                assert!(p.url().starts_with("https://build.openvpn.net/downloads/releases/"));
+                assert!(p.url().contains(&format!("OpenVPN-{}-", p.version())));
+                assert!(p.filename().ends_with(".msi"));
+                assert_eq!(p.license(), "GPL-2.0-only");
+            }
+        }
+    }
+}
+
+fn msi(stream: &str, files: &[(&str, &str)]) -> Vec<u8> {
+    let mut builder = cab::CabinetBuilder::new();
+    let folder = builder.add_folder(cab::CompressionType::MsZip);
+    for (name, _) in files {
+        folder.add_file(*name);
+    }
+    let mut writer = builder.build(Cursor::new(Vec::new())).unwrap();
+    let mut data = files.iter();
+    while let Some(mut file) = writer.next_file().unwrap() {
+        file.write_all(data.next().unwrap().1.as_bytes()).unwrap();
+    }
+    let cabinet = writer.finish().unwrap().into_inner();
+    let mut package =
+        msi::Package::create(msi::PackageType::Installer, Cursor::new(Vec::new())).unwrap();
+    package
+        .write_stream(stream)
+        .unwrap()
+        .write_all(&cabinet)
+        .unwrap();
+    package.flush().unwrap();
+    package.into_inner().unwrap().into_inner()
+}
+
+#[test]
+fn openvpn_installs_only_the_engine_libraries_and_dco_from_the_msi() {
+    let dco = "1057B5BE_89F7_469C_A3FD_D6662CD1D229";
+    let names = [
+        ("bin.openvpn.exe", "engine"),
+        ("libcrypto_3_x64.dll", "crypto"),
+        ("libcrypto_3_arm64.dll", "wrong arch"),
+        ("libssl_3_x64.dll", "ssl"),
+        ("libpkcs11_helper_1.dll", "pkcs11"),
+        ("vcruntime140.dll", "runtime"),
+        ("tapctl.exe", "tapctl"),
+        ("license.txt", "GPL"),
+        ("bin.openvpn_gui.exe", "gui"),
+        ("openvpnserv.exe", "service"),
+        ("sh.exe", "shell"),
+        ("easyrsa", "script"),
+    ];
+    let mut files: Vec<(String, String)> = names
+        .iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect();
+    for (key, inf) in [("nx20", "ovpndco"), ("nx21", "ovpndco_nx21")] {
+        files.push((format!("{inf}.inf.{dco}"), format!("{key} inf")));
+        files.push((format!("ovpndco_{key}.sys.{dco}"), format!("{key} sys")));
+        files.push((format!("ovpndco_{key}.cat.{dco}"), format!("{key} cat")));
+    }
+    let files: Vec<(&str, &str)> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let bytes = msi("openvpn.cab", &files);
+    let tmp = tempfile::tempdir().unwrap();
+    let p = package(Id::OpenVpn, "windows-x86_64", &bytes);
+    let binary = p.install(tmp.path(), &bytes).unwrap();
+    assert!(binary.path().ends_with("openvpn.exe"));
+    let root = p.root(tmp.path()).unwrap();
+    let mut found = walk(&root);
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            "LICENSE.txt",
+            "dco/win10/ovpn-dco.cat",
+            "dco/win10/ovpn-dco.inf",
+            "dco/win10/ovpn-dco.sys",
+            "dco/win11/ovpn-dco.cat",
+            "dco/win11/ovpn-dco.inf",
+            "dco/win11/ovpn-dco.sys",
+            "libcrypto-3-x64.dll",
+            "libpkcs11-helper-1.dll",
+            "libssl-3-x64.dll",
+            "openvpn.exe",
+            "tapctl.exe",
+            "vcruntime140.dll",
+        ]
+    );
+    assert_eq!(fs::read_to_string(root.join("dco/win11/ovpn-dco.sys")).unwrap(), "nx21 sys");
+    // A package without the expected cabinet or engine never publishes a directory.
+    for bad in [
+        msi("other.cab", &files),
+        msi("openvpn.cab", &[("tapctl.exe", "x")]),
+        b"not an msi".to_vec(),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = package(Id::OpenVpn, "windows-x86_64", &bad);
+        assert!(matches!(p.install(tmp.path(), &bad), Err(Error::Archive)));
+        assert!(p.root(tmp.path()).is_err());
     }
 }
 

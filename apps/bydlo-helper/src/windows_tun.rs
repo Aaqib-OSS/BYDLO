@@ -1,5 +1,7 @@
 //! Windows device sessions use one disposable, randomly named adapter per job.
 //! Never change the configuration of an existing interface or kill a stored PID.
+//! OpenVPN sessions use the dedicated adapter created by the explicit driver setup.
+use crate::windows_openvpn;
 use bydlo_core::{generate, profile::Secret};
 use bydlo_helper::network::{Network, Platform};
 use bydlo_ipc::{Config, Refusal, TunEngine};
@@ -47,22 +49,44 @@ pub(super) fn open(policy: SafetyPolicy) -> io::Result<Network<Windows>> {
     Network::open(&state, Windows { dir, running: None }, policy).map_err(io::Error::other)
 }
 
+/// What a journal entry owns. Entries written before OpenVPN support are sing-box.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(super) enum Kind {
+    #[default]
+    SingBox,
+    /// An OpenVPN process on the dedicated adapter.
+    #[serde(rename = "openvpn")]
+    OpenVpn,
+    /// The dedicated OpenVPN DCO adapter itself, created by the explicit driver setup.
+    #[serde(rename = "openvpn-adapter")]
+    OpenVpnAdapter,
+}
+impl Kind {
+    fn is_sing_box(&self) -> bool {
+        *self == Self::SingBox
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Adapter {
     session: u64,
     up: bool,
+    #[serde(default, skip_serializing_if = "Kind::is_sing_box")]
+    kind: Kind,
     #[serde(skip)]
     config: RefCell<Option<Secret<String>>>,
 }
 impl PartialEq for Adapter {
     fn eq(&self, other: &Self) -> bool {
-        self.session == other.session && self.up == other.up
+        self.session == other.session && self.up == other.up && self.kind == other.kind
     }
 }
 impl Eq for Adapter {}
 struct Running {
     session: u64,
+    kind: Kind,
     child: Box<dyn ChildWrapper>,
     _files: tempfile::TempDir,
 }
@@ -71,16 +95,16 @@ pub(super) struct Windows {
     running: Option<Running>,
 }
 
-#[allow(unsafe_code)]
 fn present(session: u64) -> io::Result<bool> {
+    exists(&format!("BYDLO-{session:016x}"))
+}
+#[allow(unsafe_code)]
+fn exists(alias: &str) -> io::Result<bool> {
     use windows_sys::Win32::{
         Foundation::{ERROR_INVALID_PARAMETER, ERROR_NOT_FOUND, ERROR_SUCCESS},
         NetworkManagement::{IpHelper::ConvertInterfaceAliasToLuid, Ndis::NET_LUID_LH},
     };
-    let alias: Vec<_> = format!("BYDLO-{session:016x}")
-        .encode_utf16()
-        .chain([0])
-        .collect();
+    let alias: Vec<_> = alias.encode_utf16().chain([0]).collect();
     let mut luid = NET_LUID_LH::default();
     // SAFETY: alias is NUL terminated, luid is a valid out parameter. No mutation.
     match unsafe { ConvertInterfaceAliasToLuid(alias.as_ptr(), &mut luid) } {
@@ -104,9 +128,34 @@ impl Platform for Windows {
         // SAFETY: the live child owns this handle, and a zero timeout never blocks.
         #[allow(unsafe_code)]
         let running = unsafe { WaitForSingleObject(child.as_raw_handle(), 0) } == WAIT_TIMEOUT;
-        running && matches!(present(job.session), Ok(true))
+        running
+            && match job.kind {
+                Kind::OpenVpn => matches!(exists(windows_openvpn::ADAPTER), Ok(true)),
+                _ => matches!(present(job.session), Ok(true)),
+            }
+    }
+    fn plan_driver(engine: TunEngine) -> Result<Vec<Adapter>, Refusal> {
+        if engine != TunEngine::OpenVpn {
+            return Err(Refusal::Unsupported);
+        }
+        Ok(vec![Adapter {
+            session: 0,
+            up: true,
+            kind: Kind::OpenVpnAdapter,
+            config: RefCell::default(),
+        }])
     }
     fn plan(engine: TunEngine, version: &str, config: &Config) -> Result<Vec<Adapter>, Refusal> {
+        if engine == TunEngine::OpenVpn {
+            let installed = exists(windows_openvpn::ADAPTER).map_err(|_| Refusal::Failed)?;
+            let checked = windows_openvpn::plan(version, config, installed)?;
+            return Ok(vec![Adapter {
+                session: getrandom::u64().map_err(|_| Refusal::Failed)?,
+                up: true,
+                kind: Kind::OpenVpn,
+                config: RefCell::new(Some(checked)),
+            }]);
+        }
         if engine != TunEngine::SingBox {
             return Err(Refusal::Unsupported);
         }
@@ -120,6 +169,7 @@ impl Platform for Windows {
         Ok(vec![Adapter {
             session,
             up: true,
+            kind: Kind::SingBox,
             config: RefCell::new(Some(checked)),
         }])
     }
@@ -130,12 +180,24 @@ impl Backend for Windows {
         Resource::Tun
     }
     fn capture(&self, target: &Adapter) -> io::Result<Adapter> {
-        if self.running.is_some() || present(target.session)? {
-            return Err(io::ErrorKind::AlreadyExists.into());
-        }
+        let up = match target.kind {
+            // An existing adapter, ours or not, is kept as it is and never journaled.
+            Kind::OpenVpnAdapter => exists(windows_openvpn::ADAPTER)?,
+            Kind::OpenVpn if self.running.is_some() => {
+                return Err(io::ErrorKind::AlreadyExists.into());
+            }
+            Kind::OpenVpn => false,
+            Kind::SingBox => {
+                if self.running.is_some() || present(target.session)? {
+                    return Err(io::ErrorKind::AlreadyExists.into());
+                }
+                false
+            }
+        };
         Ok(Adapter {
             session: target.session,
-            up: false,
+            up,
+            kind: target.kind,
             config: RefCell::default(),
         })
     }
@@ -143,8 +205,36 @@ impl Backend for Windows {
         SafetyPolicy::from_process()
             .ensure_allowed(GuardedAction::PrivilegedOperation)
             .map_err(io::Error::other)?;
-        if expected.session != desired.session || expected.up == desired.up {
+        if expected.session != desired.session
+            || expected.kind != desired.kind
+            || expected.up == desired.up
+        {
             return Err(io::ErrorKind::InvalidData.into());
+        }
+        if desired.kind == Kind::OpenVpnAdapter {
+            if exists(windows_openvpn::ADAPTER)? != expected.up {
+                return Ok(false);
+            }
+            if desired.up {
+                windows_openvpn::install(&self.dir)?;
+            } else {
+                windows_openvpn::remove(&self.dir)?;
+            }
+            return Ok(exists(windows_openvpn::ADAPTER)? == desired.up);
+        }
+        if desired.kind == Kind::OpenVpn && desired.up {
+            if self.running.is_some() {
+                return Ok(false);
+            }
+            let config = desired.config.take().ok_or(io::ErrorKind::InvalidData)?;
+            let (child, files) = windows_openvpn::start(&self.dir, config)?;
+            self.running = Some(Running {
+                session: desired.session,
+                kind: Kind::OpenVpn,
+                child,
+                _files: files,
+            });
+            return Ok(true);
         }
         if desired.up {
             if self.running.is_some() || present(desired.session)? {
@@ -171,6 +261,10 @@ impl Backend for Windows {
                 std::thread::sleep(Duration::from_millis(25));
             }
             self.running.take();
+        }
+        if expected.kind == Kind::OpenVpn {
+            // The dedicated adapter outlives sessions; the process tree is gone.
+            return Ok(true);
         }
         let deadline = Instant::now() + Duration::from_secs(1);
         while present(expected.session)? {
@@ -211,6 +305,7 @@ impl Windows {
         let mut input = child.stdin().take().ok_or(io::ErrorKind::BrokenPipe)?;
         self.running = Some(Running {
             session,
+            kind: Kind::SingBox,
             child,
             _files: files,
         });
@@ -263,5 +358,39 @@ mod tests {
         assert!(!bytes.contains("fake-secret"));
         let restored: Vec<Adapter> = serde_json::from_str(&bytes).unwrap();
         assert!(restored[0].config.borrow().is_none());
+        assert_eq!(restored[0].kind, Kind::SingBox);
+        // Journals written before OpenVPN support stay readable as sing-box entries.
+        let old: Adapter = serde_json::from_str(r#"{"session":7,"up":true}"#).unwrap();
+        assert_eq!(old.kind, Kind::SingBox);
+        assert!(serde_json::from_str::<Adapter>(r#"{"session":7,"up":true,"kind":"x"}"#).is_err());
+    }
+
+    #[test]
+    fn openvpn_journal_entries_never_contain_keys_or_logins() {
+        let version = bydlo_runtime::components::Package::current(
+            bydlo_runtime::components::Id::OpenVpn,
+        )
+        .unwrap()
+        .version()
+        .to_owned();
+        let request = Config(
+            "client\ndev tun\nremote vpn.example.org 1194\n<ca>\n-----BEGIN CERTIFICATE-----\n\
+             YWJj\n-----END CERTIFICATE-----\n</ca>\n<auth-user-pass>\nalice\nfake-secret\n\
+             </auth-user-pass>\n"
+                .into(),
+        );
+        let checked = windows_openvpn::plan(&version, &request, true).unwrap();
+        let entry = Adapter {
+            session: 1,
+            up: true,
+            kind: Kind::OpenVpn,
+            config: RefCell::new(Some(checked)),
+        };
+        let driver = Windows::plan_driver(TunEngine::OpenVpn).unwrap();
+        assert_eq!(driver[0].kind, Kind::OpenVpnAdapter);
+        assert!(Windows::plan_driver(TunEngine::SingBox).is_err());
+        let bytes = serde_json::to_string(&(entry, driver)).unwrap();
+        assert!(!bytes.contains("fake-secret") && !bytes.contains("alice") && !bytes.contains("YWJj"));
+        assert!(bytes.contains(r#""kind":"openvpn""#));
     }
 }

@@ -7,7 +7,7 @@ use std::sync::{
 
 #[derive(Default)]
 struct Fake {
-    tun: Option<Kind>,
+    tun: Option<bydlo_ipc::TunEngine>,
     starts: usize,
     stops: Arc<AtomicUsize>,
     hang_start: bool,
@@ -27,7 +27,19 @@ impl Runner for Fake {
         _: broadcast::Sender<Event>,
     ) -> Result<Child, Error> {
         self.tun = Some(req.engine);
-        assert_eq!(req.version, generate::schema(req.engine).unwrap());
+        let kind = match req.engine {
+            bydlo_ipc::TunEngine::SingBox => Kind::SingBox,
+            bydlo_ipc::TunEngine::Xray => Kind::Xray,
+            _ => {
+                assert!(req.config.expose().starts_with("client\ndev tun\n"));
+                return Ok(Child {
+                    stops: self.stops.clone(),
+                    hang: false,
+                    crash: false,
+                });
+            }
+        };
+        assert_eq!(req.version, generate::schema(kind).unwrap());
         assert!(req.config.expose().contains("\"tun\""));
         Ok(Child {
             stops: self.stops.clone(),
@@ -185,7 +197,7 @@ async fn tun_requires_managed_component_and_never_uses_local_runner() {
         )
         .unwrap();
         s.start(&c).await.unwrap();
-        assert_eq!(s.runner.tun, Some(kind));
+        assert_eq!(s.runner.tun, Some(tun_engine(kind)));
         assert_eq!(s.runner.starts, 0);
         s.stop().await.unwrap();
     }

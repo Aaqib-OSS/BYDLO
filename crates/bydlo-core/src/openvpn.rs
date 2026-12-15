@@ -7,7 +7,10 @@
 //!
 //! The same parser runs again in the privileged helper on the text it receives, so state on disk
 //! cannot widen what reaches the engine.
-use crate::{import::host, profile::Secret};
+use crate::{
+    import::host,
+    profile::{Credentials, ImportedProfile, Profile, Protocol, Secret},
+};
 use std::{fmt::Write as _, net::IpAddr, num::NonZeroU16};
 use thiserror::Error;
 
@@ -569,6 +572,25 @@ impl Config {
         }
         self.credentials = Some((Secret::new(user.to_owned()), Secret::new(password.to_owned())));
         Ok(())
+    }
+
+    /// Profile for storage: only the first remote is public, everything else stays secret.
+    pub fn into_profile(self, name: Option<String>) -> Result<ImportedProfile, Error> {
+        let first = self.remotes.first().ok_or(Error::Missing("remote"))?;
+        let profile = Profile {
+            name,
+            host: first.host.clone(),
+            port: first.port,
+            protocol: Protocol::OpenVpn,
+            transport: Some(first.proto.unwrap_or(self.proto).as_str().to_owned()),
+            security: None,
+            server_name: None,
+        };
+        Ok(ImportedProfile {
+            profile,
+            credentials: Credentials::OpenVpn(self.render()),
+            options: Secret::new(Vec::new()),
+        })
     }
 
     /// Canonical text: allow-listed directives and inline blocks only. [`parse`] accepts it again.
