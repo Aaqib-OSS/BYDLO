@@ -251,7 +251,12 @@ impl<H: Host> Platform for Linux<H> {
             None => false,
         }
     }
-    fn plan(engine: TunEngine, version: &str, config: &Config) -> Result<Vec<Snapshot>, Refusal> {
+    fn plan(
+        &self,
+        engine: TunEngine,
+        version: &str,
+        config: &Config,
+    ) -> Result<Vec<Snapshot>, Refusal> {
         let kind = match engine {
             TunEngine::SingBox => Engine::SingBox,
             TunEngine::Xray => Engine::Xray,
@@ -392,15 +397,17 @@ mod tests {
     #[test]
     fn plan_refuses_unknown_versions_and_never_serializes_the_config() {
         let request = config(Engine::SingBox);
+        let host = FakeHost::default();
+        let linux = backend(&host);
         assert!(matches!(
-            Linux::<FakeHost>::plan(TunEngine::SingBox, "other", &request),
+            linux.plan(TunEngine::SingBox, "other", &request),
             Err(Refusal::VersionMismatch)
         ));
         assert!(matches!(
-            Linux::<FakeHost>::plan(TunEngine::Xray, "test", &request),
+            linux.plan(TunEngine::Xray, "test", &request),
             Err(Refusal::InvalidConfig)
         ));
-        let plan = Linux::<FakeHost>::plan(TunEngine::SingBox, "test", &request).unwrap();
+        let plan = linux.plan(TunEngine::SingBox, "test", &request).unwrap();
         let text = serde_json::to_string(&plan).unwrap();
         assert!(!text.contains("fake-secret"));
         let restored: Vec<Snapshot> = serde_json::from_str(&text).unwrap();
@@ -480,9 +487,9 @@ mod tests {
         host.0.borrow_mut().net.resolv_conf = "nameserver 192.168.1.1\n".into();
         let dir = tempfile::tempdir().unwrap();
         {
-            let plan =
-                Linux::<FakeHost>::plan(TunEngine::SingBox, "test", &config(Engine::SingBox))
-                    .unwrap();
+            let plan = backend(&host)
+                .plan(TunEngine::SingBox, "test", &config(Engine::SingBox))
+                .unwrap();
             let mut lease = Lease::open(dir.path(), backend(&host)).unwrap();
             lease.apply(plan).unwrap();
             // The helper dies without rollback; systemd ends the engine with its cgroup.
@@ -516,9 +523,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let link;
         {
-            let plan =
-                Linux::<FakeHost>::plan(TunEngine::SingBox, "test", &config(Engine::SingBox))
-                    .unwrap();
+            let plan = backend(&host)
+                .plan(TunEngine::SingBox, "test", &config(Engine::SingBox))
+                .unwrap();
             let mut lease = Lease::open(dir.path(), backend(&host)).unwrap();
             lease.apply(plan).unwrap();
             link = host.0.borrow_mut().child.take().unwrap();
