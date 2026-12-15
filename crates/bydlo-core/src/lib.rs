@@ -7,6 +7,7 @@
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod config_import;
+pub mod engine;
 pub mod generate;
 pub mod import;
 pub mod legacy04;

@@ -3,8 +3,7 @@ use crate::{
     network::{Client, Purpose, RequestError, Transport, Trigger},
     storage::Settings,
 };
-pub use bydlo_core::config_import::Engine;
-use bydlo_core::generate;
+pub use bydlo_core::engine::Engine;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -72,8 +71,8 @@ impl From<Engine> for Id {
 impl Id {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::SingBox => "sing-box",
-            Self::Xray => "xray",
+            Self::SingBox => Engine::SingBox.as_str(),
+            Self::Xray => Engine::Xray.as_str(),
             Self::Zapret2 => "zapret2",
             Self::FlowsealZapret => "flowseal-zapret",
             Self::AmneziaWg => "amneziawg",
@@ -169,8 +168,8 @@ impl Package {
         let mut release = catalog.remove(id.as_str()).ok_or(Error::Unsupported)?;
         let asset = release.assets.remove(&platform).ok_or(Error::Unsupported)?;
         let version = match id {
-            Id::SingBox => generate::schema(Engine::SingBox).ok(),
-            Id::Xray => generate::schema(Engine::Xray).ok(),
+            Id::SingBox => Some(Engine::SingBox.schema().to_owned()),
+            Id::Xray => Some(Engine::Xray.schema().to_owned()),
             _ => release.version,
         }
         .ok_or(Error::Unsupported)?;

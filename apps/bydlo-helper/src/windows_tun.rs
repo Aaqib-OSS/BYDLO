@@ -405,7 +405,7 @@ mod tests {
         )
         .unwrap();
         let request = Config(config.expose().clone());
-        let version = generate::schema(Engine::SingBox).unwrap();
+        let version = Engine::SingBox.schema();
         let dir = tempfile::tempdir().unwrap();
         let windows = Windows {
             dir: dir.path().into(),
@@ -415,16 +415,14 @@ mod tests {
             },
         };
         assert!(matches!(
-            windows.plan(TunEngine::Xray, &version, &request),
+            windows.plan(TunEngine::Xray, version, &request),
             Err(Refusal::Unsupported)
         ));
         assert!(matches!(
             windows.plan(TunEngine::SingBox, "wrong", &request),
             Err(Refusal::VersionMismatch)
         ));
-        let plan = windows
-            .plan(TunEngine::SingBox, &version, &request)
-            .unwrap();
+        let plan = windows.plan(TunEngine::SingBox, version, &request).unwrap();
         let bytes = serde_json::to_string(&plan).unwrap();
         assert!(!bytes.contains("fake-secret"));
         // Journals written before AmneziaWG existed still parse as sing-box entries.

@@ -13,9 +13,8 @@ pub(super) fn run(policy: SafetyPolicy, args: Vec<OsString>) -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::FAILURE;
     };
-    let engine = match name.to_str() {
-        Some("sing-box") => Engine::SingBox,
-        Some("xray") => Engine::Xray,
+    let engine = match name.to_str().map(str::parse::<Engine>) {
+        Some(Ok(engine)) => engine,
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::FAILURE;

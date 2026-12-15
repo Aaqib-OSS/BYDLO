@@ -1,5 +1,6 @@
 use bydlo_core::{
-    config_import::{Engine, Warning, clash, custom_json},
+    config_import::{Warning, clash, custom_json},
+    engine::Engine,
     profile::Credentials,
     tunnel_import::wireguard,
 };

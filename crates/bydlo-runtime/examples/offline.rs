@@ -1,5 +1,5 @@
 //! Offline release assembly from pre-fetched, pinned inputs. Never starts an engine.
-use bydlo_core::config_import::Engine;
+use bydlo_core::engine::Engine;
 use bydlo_runtime::components::{Component, Id, Package};
 use flate2::{Compression, write::GzEncoder};
 use sha2::{Digest, Sha256};
@@ -58,10 +58,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         0o644,
     )?;
     let stage = tempfile::tempdir()?;
-    for (engine, id, source) in [
-        (Engine::SingBox, "sing-box", "sing-box-source.tar.gz"),
-        (Engine::Xray, "xray", "Xray-core-source.tar.gz"),
+    for (engine, source) in [
+        (Engine::SingBox, "sing-box-source.tar.gz"),
+        (Engine::Xray, "Xray-core-source.tar.gz"),
     ] {
+        let id = engine.as_str();
         let c = Component::current(engine)?;
         let bytes = fs::read(inputs.join(c.filename()))?;
         // Validate the same bytes we ship and extract the upstream license.

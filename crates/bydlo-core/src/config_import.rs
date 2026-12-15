@@ -1,5 +1,6 @@
 //! Clash proxy lists and opaque, engine-specific JSON. Never run imported data.
 use crate::{
+    engine::Engine,
     import::host,
     profile::{Credentials, ImportedProfile, Profile, Protocol, Secret},
 };
@@ -190,12 +191,6 @@ fn proxy(p: &Value) -> Option<(ImportedProfile, bool)> {
         },
         !fields.is_empty(),
     ))
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Engine {
-    SingBox,
-    Xray,
 }
 
 /// Structural validation only. An opaque config is not authorization to start an engine.

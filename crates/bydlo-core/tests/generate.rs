@@ -1,6 +1,7 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bydlo_core::{
-    config_import::{Engine, custom_json},
+    config_import::custom_json,
+    engine::Engine,
     generate::{Error, Mode, Routing, generate, wireguard},
     import::{parse_link, parse_qr_image},
     tunnel_import,

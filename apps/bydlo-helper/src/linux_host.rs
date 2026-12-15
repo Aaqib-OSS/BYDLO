@@ -2,7 +2,7 @@
 //! systemd-resolved over D-Bus, `/etc/resolv.conf`, and the one engine child.
 //! Every write checks the process safety policy again, so a development shell with
 //! `BYDLO_SAFE_DEV=1` cannot change anything even through a misconfigured caller.
-use bydlo_core::{config_import::Engine, profile::Secret};
+use bydlo_core::{engine::Engine, profile::Secret};
 use bydlo_helper::{
     linux_net::{Cidr, DnsMode, Family, LinkDns, MAX_RESOLV_CONF, Route, Rule, System},
     linux_tun::{Environment, Launcher, Linux},

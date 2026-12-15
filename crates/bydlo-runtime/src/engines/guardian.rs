@@ -68,10 +68,7 @@ impl Runner for Guardian {
         // Do not kill the guardian on drop: it must outlive us to finish cleanup.
         let mut child = cmd
             .arg("--proxy-guardian")
-            .arg(match plan.component.engine() {
-                Kind::SingBox => "sing-box",
-                Kind::Xray => "xray",
-            })
+            .arg(plan.component.engine().as_str())
             .arg(port.to_string())
             .arg(plan.binary.path())
             .stdin(Stdio::piped())
@@ -152,11 +149,10 @@ fn read_plan(args: &[OsString], mut input: impl Read) -> Result<(Plan, bool), Er
     let [kind, port, path] = args else {
         return Err(Error::Process);
     };
-    let kind = match kind.to_str() {
-        Some("sing-box") => Kind::SingBox,
-        Some("xray") => Kind::Xray,
-        _ => return Err(Error::Process),
-    };
+    let kind: Kind = kind
+        .to_str()
+        .and_then(|name| name.parse().ok())
+        .ok_or(Error::Process)?;
     let port = port
         .to_str()
         .and_then(|p| p.parse().ok())

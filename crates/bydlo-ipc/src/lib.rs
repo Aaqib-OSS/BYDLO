@@ -13,7 +13,8 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// Largest accepted frame body. Generated configs and Zapret lists fit well below it.
 pub const MAX_FRAME: usize = 1024 * 1024;
 
-/// Engines the helper may start for device mode.
+/// Engines the helper may start for device mode: a closed subset of the component catalog.
+/// Wire names equal the catalog identifiers (checked by a runtime test).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TunEngine {
