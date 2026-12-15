@@ -38,7 +38,13 @@ fn uapi_snapshot() {
     // Default routes are split so the system default route is never replaced.
     assert_eq!(
         text(&device.routes),
-        ["0.0.0.0/1", "10.9.0.0/24", "128.0.0.0/1", "::/1", "8000::/1"]
+        [
+            "0.0.0.0/1",
+            "10.9.0.0/24",
+            "128.0.0.0/1",
+            "::/1",
+            "8000::/1"
+        ]
     );
     assert_eq!(device.endpoints, ["203.0.113.7:51820".parse().unwrap()]);
     assert_eq!(device.dns, ["1.1.1.1".parse::<std::net::IpAddr>().unwrap()]);
@@ -48,8 +54,17 @@ fn uapi_snapshot() {
 fn ipv6_endpoint_is_bracketed_and_names_are_refused() {
     let wg = wireguard(&source("[2001:db8::1]:443", "10.0.0.0/8")).unwrap();
     let device = amneziawg(&wg).unwrap();
-    assert!(device.uapi.expose().contains("endpoint=[2001:db8::1]:443\n"));
-    assert!(amneziawg_conf(&wg).expose().contains("Endpoint=[2001:db8::1]:443\n"));
+    assert!(
+        device
+            .uapi
+            .expose()
+            .contains("endpoint=[2001:db8::1]:443\n")
+    );
+    assert!(
+        amneziawg_conf(&wg)
+            .expose()
+            .contains("Endpoint=[2001:db8::1]:443\n")
+    );
     // UAPI needs a literal address; resolving names is the app's job after a user action.
     let named = wireguard(&source("vpn.example.org:443", "10.0.0.0/8")).unwrap();
     assert!(matches!(amneziawg(&named), Err(Error::Option)));

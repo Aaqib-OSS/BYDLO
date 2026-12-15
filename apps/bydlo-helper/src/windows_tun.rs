@@ -1,7 +1,7 @@
 //! Windows device sessions use one disposable, randomly named adapter per job.
 //! Never change the configuration of an existing interface or kill a stored PID.
-use bydlo_core::{generate, profile::Secret};
 use crate::windows_awg::WindowsAwg;
+use bydlo_core::{generate, profile::Secret};
 use bydlo_helper::awg::Os as _;
 use bydlo_helper::{
     awg::{self, Awg, Step},
@@ -104,10 +104,7 @@ fn present(session: u64) -> io::Result<bool> {
         Foundation::{ERROR_INVALID_PARAMETER, ERROR_NOT_FOUND, ERROR_SUCCESS},
         NetworkManagement::{IpHelper::ConvertInterfaceAliasToLuid, Ndis::NET_LUID_LH},
     };
-    let alias: Vec<_> = awg::adapter(session)
-        .encode_utf16()
-        .chain([0])
-        .collect();
+    let alias: Vec<_> = awg::adapter(session).encode_utf16().chain([0]).collect();
     let mut luid = NET_LUID_LH::default();
     // SAFETY: alias is NUL terminated, luid is a valid out parameter. No mutation.
     match unsafe { ConvertInterfaceAliasToLuid(alias.as_ptr(), &mut luid) } {

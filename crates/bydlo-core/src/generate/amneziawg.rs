@@ -35,11 +35,16 @@ impl Prefix {
                 IpAddr::V4(Ipv4Addr::from(u32::from(ip) & mask))
             }
             IpAddr::V6(ip) => {
-                let mask = u128::MAX.checked_shl(128 - u32::from(self.bits)).unwrap_or(0);
+                let mask = u128::MAX
+                    .checked_shl(128 - u32::from(self.bits))
+                    .unwrap_or(0);
                 IpAddr::V6(Ipv6Addr::from(u128::from(ip) & mask))
             }
         };
-        Self { ip, bits: self.bits }
+        Self {
+            ip,
+            bits: self.bits,
+        }
     }
     /// Host route to one address.
     pub fn host(ip: IpAddr) -> Self {
@@ -118,7 +123,10 @@ pub fn amneziawg(wg: &WireGuard) -> Result<Device> {
                 } else {
                     IpAddr::V6(Ipv6Addr::new(0x8000, 0, 0, 0, 0, 0, 0, 0))
                 };
-                routes.push(Prefix { ip: prefix.ip, bits: 1 });
+                routes.push(Prefix {
+                    ip: prefix.ip,
+                    bits: 1,
+                });
                 routes.push(Prefix { ip: half, bits: 1 });
             } else {
                 routes.push(prefix);

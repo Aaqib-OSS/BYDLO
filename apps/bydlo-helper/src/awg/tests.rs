@@ -89,7 +89,8 @@ impl Os for Fake {
         self.check(Fail::Set)
     }
     fn configure(&mut self, name: &str, device: &AmneziaWg) -> io::Result<()> {
-        self.log.push(format!("configure {name} {} routes", device.routes.len()));
+        self.log
+            .push(format!("configure {name} {} routes", device.routes.len()));
         self.check(Fail::Configure)
     }
     fn stop(&mut self, name: &str) -> io::Result<()> {
@@ -155,7 +156,10 @@ fn plan_checks_engine_version_and_config() {
     }
     // A full tunnel needs a bypass route for the endpoint, a split tunnel that excludes it does not.
     let steps = awg.plan(TunEngine::AmneziaWg, version, &full).unwrap();
-    assert!(matches!(steps.as_slice(), [Step::Bypass { .. }, Step::Device { .. }]));
+    assert!(matches!(
+        steps.as_slice(),
+        [Step::Bypass { .. }, Step::Device { .. }]
+    ));
     let steps = awg
         .plan(TunEngine::AmneziaWg, version, &conf("10.0.0.0/8"))
         .unwrap();

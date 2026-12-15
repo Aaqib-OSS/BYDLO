@@ -208,7 +208,9 @@ impl<O: Os> Backend for Awg<O> {
             }
             (
                 Step::Device {
-                    session: a, up: before, ..
+                    session: a,
+                    up: before,
+                    ..
                 },
                 Step::Device {
                     session: b,
@@ -239,7 +241,12 @@ impl<O: Os> Platform for Awg<O> {
     fn alive(&self) -> bool {
         self.os.running()
     }
-    fn plan(&self, engine: TunEngine, version: &str, config: &Config) -> Result<Vec<Step>, Refusal> {
+    fn plan(
+        &self,
+        engine: TunEngine,
+        version: &str,
+        config: &Config,
+    ) -> Result<Vec<Step>, Refusal> {
         if engine != TunEngine::AmneziaWg {
             return Err(Refusal::Unsupported);
         }

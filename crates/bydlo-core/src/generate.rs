@@ -6,8 +6,8 @@ use crate::{
     profile::{Credentials, ImportedProfile, Protocol, Secret},
     tunnel_import::WireGuard,
 };
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 pub use amneziawg::{Device as AmneziaWg, Prefix, amneziawg, amneziawg_conf};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 pub use device::windows_tun;
 use serde_json::{Value, json};
 use std::num::NonZeroU16;
