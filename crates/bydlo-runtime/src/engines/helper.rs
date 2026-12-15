@@ -35,7 +35,7 @@ async fn connect() -> Result<Option<Pipe>, Error> {
     ensure_process_allows(GuardedAction::PrivilegedOperation)?;
     let scm = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
         .map_err(|_| Error::HelperRequired)?;
-    let service = match scm.open_service("BYDLOHelper", ServiceAccess::QUERY_STATUS) {
+    let service = match scm.open_service(bydlo_ipc::WINDOWS_SERVICE, ServiceAccess::QUERY_STATUS) {
         Ok(service) => service,
         Err(windows_service::Error::Winapi(e)) if e.raw_os_error() == Some(1060) => {
             return Ok(None);
@@ -43,7 +43,7 @@ async fn connect() -> Result<Option<Pipe>, Error> {
         Err(_) => return Err(Error::HelperRequired),
     };
     let pipe = ClientOptions::new()
-        .open(r"\\.\pipe\bydlo-helper")
+        .open(bydlo_ipc::WINDOWS_PIPE)
         .map_err(|_| Error::HelperRequired)?;
     let mut pid = 0;
     // SAFETY: the connected pipe outlives the call and pid is a valid out parameter.
@@ -60,7 +60,7 @@ async fn connect() -> Result<Option<Pipe>, Error> {
 /// lives in root-owned `/run`, and the peer credentials must name UID 0.
 #[cfg(target_os = "linux")]
 async fn connect() -> Result<Option<Pipe>, Error> {
-    const SOCKET: &str = "/run/bydlo-helper.sock";
+    use bydlo_ipc::UNIX_SOCKET as SOCKET;
     ensure_process_allows(GuardedAction::PrivilegedOperation)?;
     match std::path::Path::new(SOCKET).symlink_metadata() {
         Ok(meta) => {
@@ -81,7 +81,6 @@ async fn connect() -> Result<Option<Pipe>, Error> {
     Ok(Some(stream))
 }
 
-/// Engines the platform's helper can run in device mode.
 /// Engines the helper on this platform can run in device mode.
 fn allowed(engine: TunEngine) -> bool {
     match engine {

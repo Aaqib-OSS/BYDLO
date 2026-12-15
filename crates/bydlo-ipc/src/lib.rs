@@ -13,6 +13,17 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// Largest accepted frame body. Generated configs and Zapret lists fit well below it.
 pub const MAX_FRAME: usize = 1024 * 1024;
 
+/// Name of the Windows service that hosts the helper.
+pub const WINDOWS_SERVICE: &str = "BYDLOHelper";
+/// Named pipe the Windows helper listens on.
+pub const WINDOWS_PIPE: &str = r"\\.\pipe\bydlo-helper";
+/// Unix socket of the helper, in a root-owned runtime directory.
+#[cfg(target_os = "macos")]
+pub const UNIX_SOCKET: &str = "/var/run/bydlo-helper.sock";
+/// Unix socket of the helper, in a root-owned runtime directory.
+#[cfg(not(target_os = "macos"))]
+pub const UNIX_SOCKET: &str = "/run/bydlo-helper.sock";
+
 /// Engines the helper may start for device mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
