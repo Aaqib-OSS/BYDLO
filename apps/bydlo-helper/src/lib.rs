@@ -7,3 +7,4 @@ pub mod linux_net;
 #[cfg(any(windows, target_os = "linux"))]
 pub mod linux_tun;
 pub mod network;
+pub mod zapret;
