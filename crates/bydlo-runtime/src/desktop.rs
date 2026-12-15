@@ -45,6 +45,8 @@ use std::{
 use tokio::sync::{oneshot, watch};
 
 pub const LOCAL_PROXY: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 10808);
+const RECONNECT_ATTEMPTS: u8 = 3;
+const RECONNECT_DELAY: Duration = Duration::from_secs(2);
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -286,8 +288,8 @@ impl Profiles {
             engines::run_connection(
                 engine,
                 &connection,
-                if prefs.retry { 3 } else { 0 },
-                Duration::from_secs(2),
+                if prefs.retry { RECONNECT_ATTEMPTS } else { 0 },
+                RECONNECT_DELAY,
                 shutdown,
             )
             .await

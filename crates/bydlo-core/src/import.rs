@@ -358,11 +358,6 @@ pub fn parse_subscription(input: &str) -> Result<Subscription> {
     Ok(Subscription { profiles, skipped })
 }
 
-/// Input is already recognized QR text, never an image or a URL to fetch.
-pub fn parse_qr_text(input: &str) -> Result<Subscription> {
-    parse_subscription(input)
-}
-
 /// Bound both the compressed input and the decoded raster before QR detection.
 pub fn parse_qr_image(bytes: &[u8]) -> Result<Subscription> {
     use image::{ImageFormat, ImageReader, Limits};
@@ -387,5 +382,5 @@ pub fn parse_qr_image(bytes: &[u8]) -> Result<Subscription> {
         return Err(E::Qr);
     }
     let data = code.decode().map_err(|_| E::Qr)?;
-    parse_qr_text(std::str::from_utf8(&data.payload).map_err(|_| E::Encoding)?)
+    parse_subscription(std::str::from_utf8(&data.payload).map_err(|_| E::Encoding)?)
 }

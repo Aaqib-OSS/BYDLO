@@ -2,7 +2,7 @@
 //! to the actor making the change. Never consume a user journal as root.
 use crate::{
     safety::{GuardedAction, SafetyPolicy},
-    storage::{Store, atomic},
+    storage::{Store, atomic, exclusive_lock},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
@@ -72,15 +72,7 @@ pub struct Lease<B: Backend> {
 
 impl<B: Backend> Lease<B> {
     pub fn open(dir: &Path, backend: B) -> Result<Self, Error> {
-        fs::create_dir_all(dir).map_err(|_| Error::Storage)?;
-        let lock = fs::File::options()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(dir.join("session.lock"))
-            .map_err(|_| Error::Storage)?;
-        lock.try_lock().map_err(|e| match e {
+        let lock = exclusive_lock(dir, "session.lock").map_err(|e| match e {
             fs::TryLockError::WouldBlock => Error::Active,
             _ => Error::Storage,
         })?;
@@ -238,6 +230,10 @@ impl Backend for User {
     }
 }
 
+// WinINet PROXY_TYPE_DIRECT | PROXY_TYPE_PROXY.
+const DIRECT_AND_PROXY: u32 = 0x01 | 0x02;
+const LOOPBACK_PREFIX: &str = "127.0.0.1:";
+
 pub(crate) struct ProxyLease(Lease<User>);
 impl ProxyLease {
     pub(crate) fn open(policy: SafetyPolicy) -> Result<Self, Error> {
@@ -250,10 +246,10 @@ impl ProxyLease {
         if lease.journal.changes.len() > 1
             || lease.journal.changes.iter().any(|change| {
                 let applied = &change.applied;
-                applied.flags != 3
+                applied.flags != DIRECT_AND_PROXY
                     || applied
                         .server
-                        .strip_prefix("127.0.0.1:")
+                        .strip_prefix(LOOPBACK_PREFIX)
                         .and_then(|port| port.parse::<std::num::NonZeroU16>().ok())
                         .is_none()
             })
@@ -264,8 +260,8 @@ impl ProxyLease {
     }
     pub(crate) fn enable(&mut self, port: std::num::NonZeroU16) -> Result<(), Error> {
         self.0.apply(vec![Proxy {
-            flags: 3,
-            server: format!("127.0.0.1:{port}"),
+            flags: DIRECT_AND_PROXY,
+            server: format!("{LOOPBACK_PREFIX}{port}"),
         }])
     }
     pub(crate) fn restore(&mut self) -> Result<Report, Error> {

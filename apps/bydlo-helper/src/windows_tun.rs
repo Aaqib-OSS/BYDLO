@@ -11,7 +11,7 @@ use bydlo_helper::{
 };
 use bydlo_ipc::{Config, Refusal, TunEngine};
 use bydlo_runtime::{
-    components::{Component, Engine},
+    components::{Id, Package},
     recovery::{Backend, Resource},
     safety::{GuardedAction, SafetyPolicy, ensure_process_allows},
 };
@@ -200,7 +200,7 @@ impl Platform for Windows {
             }
             _ => return Err(Refusal::Unsupported),
         }
-        let component = Component::current(Engine::SingBox).map_err(|_| Refusal::Component)?;
+        let component = Package::current(Id::SingBox).map_err(|_| Refusal::Component)?;
         if version != component.version() {
             return Err(Refusal::VersionMismatch);
         }
@@ -338,7 +338,7 @@ impl Windows {
     }
     fn start(&mut self, session: u64, config: Secret<String>) -> io::Result<()> {
         ensure_process_allows(GuardedAction::StartEngine)?;
-        let component = Component::current(Engine::SingBox).map_err(io::Error::other)?;
+        let component = Package::current(Id::SingBox).map_err(io::Error::other)?;
         // A fresh directory prevents reuse of an unverified extracted binary.
         let files = tempfile::tempdir_in(self.dir.join("helper-state"))?;
         let binary = component
@@ -388,6 +388,7 @@ impl Windows {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bydlo_runtime::components::Engine;
     #[test]
     fn journal_never_contains_credentials_and_cannot_replay_a_start() {
         let p = bydlo_core::import::parse_link("https://user:fake-secret@example.org:443").unwrap();

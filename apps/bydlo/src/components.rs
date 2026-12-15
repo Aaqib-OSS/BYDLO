@@ -1,5 +1,5 @@
 use bydlo_runtime::{
-    components::{Component, Engine, Error},
+    components::{Engine, Error, Package},
     network::Client,
     safety::SafetyPolicy,
     storage::{Settings, Store},
@@ -25,7 +25,7 @@ pub(super) fn run(policy: SafetyPolicy, args: Vec<OsString>) -> ExitCode {
         return ExitCode::FAILURE;
     };
     let data = store.directory();
-    let Ok(c) = Component::current(engine) else {
+    let Ok(c) = Package::current(engine.into()) else {
         eprintln!("Недоступно для этой платформы / Unsupported platform");
         return ExitCode::FAILURE;
     };

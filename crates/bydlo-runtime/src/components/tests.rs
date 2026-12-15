@@ -13,8 +13,8 @@ fn zip(files: &[(&str, &str)]) -> Vec<u8> {
     }
     writer.finish().unwrap().into_inner()
 }
-fn fixture(bytes: &[u8]) -> Component {
-    let mut c = Component::for_target(Engine::Xray, "windows-x86_64".into()).unwrap();
+fn fixture(bytes: &[u8]) -> Package {
+    let mut c = Package::for_target(Id::Xray, "windows-x86_64".into()).unwrap();
     c.asset.sha256 = format!("{:x}", Sha256::digest(bytes));
     c.asset.size = bytes.len() as u64;
     c
@@ -168,7 +168,7 @@ fn component_and_proxy_domains_share_one_request_log() {
 #[test]
 fn tar_installs_only_regular_members() {
     for link in [false, true] {
-        let mut c = Component::for_target(Engine::SingBox, "linux-aarch64".into()).unwrap();
+        let mut c = Package::for_target(Id::SingBox, "linux-aarch64".into()).unwrap();
         let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
             Vec::new(),
             flate2::Compression::fast(),
@@ -197,7 +197,8 @@ fn desktop_catalog_is_complete() {
     for os in ["linux", "windows", "macos"] {
         for arch in ["x86_64", "aarch64"] {
             for engine in [Engine::SingBox, Engine::Xray] {
-                let c = Component::for_target(engine, format!("{os}-{arch}")).unwrap();
+                let component = Component::for_target(engine, format!("{os}-{arch}")).unwrap();
+                let c = component.package();
                 assert!(c.url().starts_with("https://github.com/"));
                 assert!(c.url().contains(&format!("/v{}/", c.version())));
                 assert!(
