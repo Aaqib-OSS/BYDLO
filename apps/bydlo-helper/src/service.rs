@@ -67,8 +67,10 @@ fn service_main(_: Vec<OsString>) {
         .map(|runtime| {
             runtime.block_on(async {
                 let network = crate::windows_tun::open(policy)?;
+                let zapret = crate::windows_zapret::open(policy)?;
+                let services = bydlo_helper::zapret::WithZapret::new(network, zapret);
                 tokio::select! {
-                    result = server::serve(owner, policy, network) => result,
+                    result = server::serve(owner, policy, services) => result,
                     _ = stopped => Ok(()),
                 }
             })

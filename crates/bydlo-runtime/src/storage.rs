@@ -61,7 +61,7 @@ pub(crate) fn writer_lock(dir: &Path) -> io::Result<fs::File> {
     Ok(file)
 }
 
-pub(crate) fn atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     fs::create_dir_all(parent)?;
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
