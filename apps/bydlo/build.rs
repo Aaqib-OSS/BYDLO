@@ -1,5 +1,14 @@
-fn main() -> Result<(), slint_build::CompileError> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(windows)]
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        const ICON: &str = "../../ui/assets/bydlo.ico";
+        println!("cargo:rerun-if-changed={ICON}");
+        winresource::WindowsResource::new()
+            .set_icon(ICON)
+            .compile_for("bydlo")?;
+    }
     let config = slint_build::CompilerConfiguration::new()
         .with_bundled_translations("../../ui/translations");
-    slint_build::compile_with_config("desktop.slint", config)
+    slint_build::compile_with_config("desktop.slint", config)?;
+    Ok(())
 }

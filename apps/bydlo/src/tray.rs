@@ -11,11 +11,13 @@ pub(super) enum Action {
     Quit,
 }
 fn rgba() -> Option<Vec<u8>> {
-    let mut reader = png::Decoder::new(std::io::Cursor::new(include_bytes!(
-        "../../../ui/assets/bydlo-256.png"
-    )))
-    .read_info()
-    .ok()?;
+    #[cfg(target_os = "macos")]
+    let data = include_bytes!("../../../ui/assets/tray-black.png");
+    #[cfg(not(target_os = "macos"))]
+    let data = include_bytes!("../../../ui/assets/bydlo-256.png");
+    let mut reader = png::Decoder::new(std::io::Cursor::new(data))
+        .read_info()
+        .ok()?;
     let mut pixels = vec![0; reader.output_buffer_size()?];
     let frame = reader.next_frame(&mut pixels).ok()?;
     (frame.width == 256 && frame.height == 256 && pixels.len() == 256 * 256 * 4).then_some(pixels)
@@ -36,12 +38,13 @@ pub(super) fn create(mut state: MenuState) -> Option<impl FnMut(MenuState) -> Op
     for item in &items {
         menu.append(item).ok()?;
     }
-    let icon = TrayIconBuilder::new()
-        .with_tooltip("BYDLO")
-        .with_icon(Icon::from_rgba(rgba()?, 256, 256).ok()?)
-        .with_menu(Box::new(menu))
-        .build()
-        .ok()?;
+    let image = Icon::from_rgba(rgba()?, 256, 256).ok()?;
+    let builder = TrayIconBuilder::new().with_tooltip("BYDLO");
+    #[cfg(target_os = "macos")]
+    let builder = builder.with_icon_templated(image);
+    #[cfg(windows)]
+    let builder = builder.with_icon(image);
+    let icon = builder.with_menu(Box::new(menu)).build().ok()?;
     Some(move |next: MenuState| {
         let _keep_alive = &icon;
         if state != next {
