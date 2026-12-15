@@ -422,12 +422,12 @@ fn zapret(ui: &Desktop) -> Box<dyn Fn(&Desktop)> {
     ui.on_zapret(move || {
         let Some(ui) = weak.upgrade() else { return };
         ui.set_failure(0);
-        if ui.get_mock() {
+        let mock = ui.get_mock();
+        if mock {
             ui.set_zap(!ui.get_zap());
-            return;
         }
         #[cfg(windows)]
-        {
+        if !mock {
             use bydlo_runtime::zapret::{GameFilter, Settings, Strategy, ZapretSession};
             if ui.get_zap_busy() {
                 return;
