@@ -1,4 +1,6 @@
 //! BYDLO desktop application. Desktop and CLI entry points.
+//! Keep console diagnostics bilingual. Recovery can run before preferences are
+//! loaded, and startup errors may prevent Slint from initializing translations.
 
 mod components;
 mod desktop;

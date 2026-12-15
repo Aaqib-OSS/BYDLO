@@ -34,7 +34,7 @@ use generated::{Desktop, ProfileRow};
 impl Desktop {
     fn prefs(&self) -> Preferences {
         Preferences {
-            english: self.get_en(),
+            english: self.get_language_index() == 1,
             theme: self.get_theme(),
             accent: self.get_accent(),
             tinted: self.get_tinted(),
@@ -44,8 +44,16 @@ impl Desktop {
             system_proxy: self.get_system_proxy(),
         }
     }
-    fn configure(&self, p: &Preferences) {
-        self.set_en(p.english);
+    fn configure(&self, p: &Preferences) -> Result<(), slint::SelectBundledTranslationError> {
+        self.apply_language(p.english)?;
+        let weak = self.as_weak();
+        self.on_select_language(move |index| {
+            if let Some(ui) = weak.upgrade()
+                && ui.apply_language(index == 1).is_err()
+            {
+                ui.set_failure(29);
+            }
+        });
         self.set_theme(p.theme);
         self.set_accent(p.accent);
         self.set_tinted(p.tinted);
@@ -53,10 +61,17 @@ impl Desktop {
         self.set_retry(p.retry);
         self.set_except_ru(p.bypass);
         self.set_system_proxy(p.system_proxy);
+        Ok(())
+    }
+
+    fn apply_language(&self, english: bool) -> Result<(), slint::SelectBundledTranslationError> {
+        slint::select_bundled_translation(if english { "en" } else { "ru" })?;
+        self.set_language_index(i32::from(english));
+        Ok(())
     }
     fn menu(&self) -> MenuState {
         MenuState {
-            english: self.get_en(),
+            english: self.get_language_index() == 1,
             active: self.get_phase() != 0,
             enabled: self.get_can_toggle(),
         }
@@ -715,9 +730,8 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
     ui.set_windows(cfg!(windows));
     ui.set_zap_supported(cfg!(any(windows, target_os = "linux")));
     let mut prefs = Preferences::load(&store).ok();
-    if let Some(p) = &prefs {
-        ui.configure(p);
-    } else {
+    ui.configure(prefs.as_ref().unwrap_or(&Preferences::default()))?;
+    if prefs.is_none() {
         ui.set_failure(9);
     }
     let vpn = Rc::new(RefCell::new(Vpn::default()));
@@ -986,6 +1000,14 @@ mod tests {
         let _guard = runtime.enter();
         let policy = SafetyPolicy::from_sources(|_| None, ["--mock"]);
         let ui = Desktop::new().unwrap();
+        ui.configure(&Preferences::default()).unwrap();
+        assert_eq!(ui.get_status(), "Отключено");
+        ui.invoke_select_language(1);
+        assert_eq!(ui.get_status(), "Disconnected");
+        assert!(ui.prefs().english && ui.menu().english);
+        ui.invoke_select_language(0);
+        assert_eq!(ui.get_status(), "Отключено");
+        assert!(!ui.prefs().english && !ui.menu().english);
         ui.set_mock(true);
         ui.set_windows(true);
         let mut vpn = Vpn::default();
@@ -1047,7 +1069,7 @@ mod tests {
             };
             let page = if shot >= 16 { shot - 16 } else { shot % 3 };
             ui.set_page(page);
-            ui.set_en((3..6).contains(&shot));
+            ui.invoke_select_language(i32::from((3..6).contains(&shot)));
             ui.set_theme(if shot < 3 || shot == 6 { 2 } else { 1 });
             snapshot(&ui, shot, width, height);
         }
@@ -1067,7 +1089,7 @@ mod tests {
             } else {
                 0
             });
-            ui.set_en(shot == 22);
+            ui.invoke_select_language(i32::from(shot == 22));
             ui.set_tinted(shot == 22);
             snapshot(&ui, shot + 3, w, h);
             click(&ui, x, y);
@@ -1075,7 +1097,7 @@ mod tests {
             click(&ui, x - 75., y + 71. + 36. * source as f32);
             assert_eq!(chosen.get(), source);
         }
-        ui.set_en(false);
+        ui.invoke_select_language(0);
         ui.set_tinted(false);
         ui.set_theme(2);
         let session = vpn.session.as_ref().unwrap().task.id();
