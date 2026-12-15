@@ -48,13 +48,16 @@
     `THIRD_PARTY_NOTICES.md`.
 13. **e2e-проверки в CI** (ADR-0008, #581): подключения через loopback на трёх ОС и режим «Всё устройство»
     на Linux — только на раннерах GitHub Actions. После задач 4 и 6.
+14. **Android** ([ADR-0012](adr/0012-android.md)): `apps/bydlo-android` (Kotlin + Rust + Slint), `VpnService`
+    с libbox, libXray и amneziawg-go в APK, ключ секретов в Android Keystore, адаптивная раскладка интерфейса,
+    сборка APK в CI, подписанный APK в релизах. Начинается с прототипа: окно Slint, `VpnService` и libbox в Mock.
 
 Устаревшие issues и ветки разбираются по ходу, без отдельного этапа; ветки удаляются только с согласия мейнтейнера.
 
 ## После 0.9.0
 
 Возвращаются только через новый issue с ответами на пять вопросов из ADR-0006. Кандидаты: резервные копии,
-CLI, Android, автоподбор стратегии Zapret, регистрация схем ссылок. Прежние обсуждения — в закрытых
+CLI, автоподбор стратегии Zapret, регистрация схем ссылок. Прежние обсуждения — в закрытых
 [#455](https://github.com/endercodezz/BYDLO/issues/455), [#86](https://github.com/endercodezz/BYDLO/issues/86)
 и [#21](https://github.com/endercodezz/BYDLO/issues/21).
 

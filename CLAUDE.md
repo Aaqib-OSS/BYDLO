@@ -102,7 +102,8 @@ source scripts/env.sh
 
 PowerShell: `. ./scripts/env.ps1; ./scripts/check.ps1`. CI (`.github/workflows/rust.yml`) runs the same on
 Windows and Linux plus `cargo deny`; pull requests check macOS code with a Linux cross-clippy, and the full
-macOS run happens on `main`, nightly and on demand. Android comes after 0.9.0.
+macOS run happens on `main`, nightly and on demand. Android is part of 0.9.0 (ADR-0012); its CI job builds the APK
+and runs the Rust tests for the Android targets, never the `VpnService` or engines.
 
 ## 4. Architecture rules
 
@@ -116,6 +117,7 @@ macOS run happens on `main`, nightly and on demand. Android comes after 0.9.0.
   the single network client and its local request journal (ADR-0005).
 - Privileged operations (TUN, system proxy, DNS, routes, drivers) run only in the helper behind a whitelist IPC with a
   rollback journal (ADR-0004), and are guarded by the safety policy. They are never activated during development.
+  On Android the `VpnService` takes the helper's place (ADR-0012); agents never start it on a device or emulator.
 - `thiserror` in libraries, `anyhow` only in binaries; no `unwrap()`/`expect()` outside tests; `unsafe` is denied
   workspace-wide and needs a justified, local `allow`. A new dependency needs a reason in the PR and must pass `cargo deny`.
 - Do not claim support for a feature on a platform where it is not implemented. The UI says so, and
