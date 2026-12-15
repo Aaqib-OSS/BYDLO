@@ -158,6 +158,8 @@ export component Desktop inherits Window {
     in-out property <bool> except-ru;
     in-out property <bool> system-proxy;
     in property <bool> windows;
+    /// Zapret has a helper backend here: Windows and Linux. zapret2 does not support macOS.
+    in property <bool> zap-supported;
     in property <bool> mock;
     in property <bool> safe;
     in property <bool> has-tray;
@@ -493,15 +495,15 @@ export component Desktop inherits Window {
                         label: root.en ? "Simulate Zapret" : "Имитировать Zapret";
                         ink: root.ink; accent: root.accent-color; checked <=> root.zap;
                     }
-                    if !root.mock && !root.windows : VerticalLayout {
+                    if !root.mock && !root.zap-supported : VerticalLayout {
                         spacing: 5px;
                         Text { text: "Zapret"; color: root.ink; font-size: 16px; font-weight: 500; }
                         Text {
-                            text: root.en ? "Not available on this platform yet." : "На этой платформе пока недоступен.";
+                            text: root.en ? "Not available on this platform." : "На этой платформе недоступен.";
                             color: root.muted; wrap: word-wrap;
                         }
                     }
-                    if !root.mock && root.windows : VerticalLayout {
+                    if !root.mock && root.zap-supported : VerticalLayout {
                         spacing: 10px;
                         HorizontalLayout {
                             spacing: 12px;
@@ -509,7 +511,7 @@ export component Desktop inherits Window {
                                 spacing: 5px;
                                 Text { text: "Zapret"; color: root.ink; font-size: 16px; font-weight: 500; }
                                 Text {
-                                    text: root.en ? "DPI bypass with Flowseal strategies" : "Обход DPI со стратегиями Flowseal";
+                                    text: root.windows ? (root.en ? "DPI bypass with Flowseal strategies" : "Обход DPI со стратегиями Flowseal") : (root.en ? "DPI bypass with zapret2" : "Обход DPI на ядре zapret2");
                                     color: root.muted; wrap: word-wrap; font-size: 13px;
                                 }
                             }

@@ -333,6 +333,13 @@ fn windows(template: &str, tcp: bool, udp: bool, include: String, exclude: Strin
     }
 }
 
+/// Private nftables table of the Linux backend.
+const TABLE: &str = "bydlo_zapret";
+/// Removes the private table whether or not it still exists, so a rollback after a
+/// crash or an external deletion never gets stuck. Only run while the helper journal
+/// records that this helper created the table.
+pub const NFT_REMOVE: &str = "add table inet bydlo_zapret\ndelete table inet bydlo_zapret\n";
+
 const LINUX_LISTS: [&str; 3] = [
     "default-hosts.txt",
     "list-general-user.txt",
@@ -342,7 +349,6 @@ const LINUX_LISTS: [&str; 3] = [
 fn linux(strategy: Strategy, tcp: bool, udp: bool, include: String, exclude: String) -> Plan {
     const QUEUE: u16 = 21770;
     const MARK: &str = "0x40000000";
-    const TABLE: &str = "bydlo_zapret";
     let tcp = if tcp { "80,443,1024-65535" } else { "80,443" };
     let udp = if udp { "443,1024-65535" } else { "443" };
     let lists = [
@@ -392,7 +398,7 @@ fn linux(strategy: Strategy, tcp: bool, udp: bool, include: String, exclude: Str
         args,
         nft: Some(Nft {
             create,
-            remove: format!("delete table inet {TABLE}\n"),
+            remove: NFT_REMOVE.into(),
         }),
         lists: vec![
             (

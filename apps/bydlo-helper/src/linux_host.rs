@@ -37,7 +37,7 @@ use std::{
 
 /// Root-only state: the journal, its lock and extracted components. Created by systemd
 /// (`StateDirectory=`), never the desktop data directory.
-const STATE_DIR: &str = "/var/lib/bydlo-helper";
+pub(super) const STATE_DIR: &str = "/var/lib/bydlo-helper";
 const RESOLV_CONF: &str = "/etc/resolv.conf";
 const RESOLVED: &str = "org.freedesktop.resolve1";
 
