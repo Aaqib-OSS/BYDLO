@@ -85,17 +85,13 @@ where
     }
 }
 
-#[cfg(target_os = "macos")]
-pub(crate) const SOCKET: &str = "/var/run/bydlo-helper.sock";
-#[cfg(all(unix, not(target_os = "macos")))]
-pub(crate) const SOCKET: &str = "/run/bydlo-helper.sock";
-
 #[cfg(unix)]
 pub(crate) async fn serve<S: Services + Send + 'static>(
     owner: Owner,
     policy: SafetyPolicy,
     services: S,
 ) -> io::Result<()> {
+    use bydlo_ipc::UNIX_SOCKET as SOCKET;
     use std::os::unix::fs::{FileTypeExt, PermissionsExt};
     use tokio::net::UnixListener;
 
@@ -131,9 +127,6 @@ pub(crate) async fn serve<S: Services + Send + 'static>(
 }
 
 #[cfg(windows)]
-pub(crate) const PIPE: &str = r"\\.\pipe\bydlo-helper";
-
-#[cfg(windows)]
 pub(crate) async fn serve<S: Services + Send + 'static>(
     owner: Owner,
     policy: SafetyPolicy,
@@ -143,7 +136,7 @@ pub(crate) async fn serve<S: Services + Send + 'static>(
     let services = Arc::new(Mutex::new(services));
     let mut first = true;
     loop {
-        let server = windows::create_pipe(PIPE, &sddl, first)?;
+        let server = windows::create_pipe(bydlo_ipc::WINDOWS_PIPE, &sddl, first)?;
         first = false;
         if server.connect().await.is_err() {
             continue;
