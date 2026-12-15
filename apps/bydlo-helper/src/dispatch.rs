@@ -63,12 +63,17 @@ pub enum Next {
 pub struct Connection {
     greeted: bool,
     owns_tun: bool,
+    owns_zapret: bool,
 }
 
 impl Connection {
     pub fn disconnect(&mut self, services: &mut impl Services) {
         if std::mem::take(&mut self.owns_tun) {
             let _ = services.stop_tun();
+        }
+        // A failed cleanup stays visible as Activity::Zapret; RestoreNetwork retries it.
+        if std::mem::take(&mut self.owns_zapret) {
+            let _ = services.stop_zapret();
         }
     }
 
@@ -108,7 +113,7 @@ impl Connection {
                 );
             }
             Request::Status {} => {
-                if self.owns_tun && !services.alive() {
+                if (self.owns_tun || self.owns_zapret) && !services.alive() {
                     self.disconnect(services);
                 }
                 return (
@@ -140,8 +145,14 @@ impl Connection {
             }
             Request::StopTun {} => Err(Refusal::NotRunning),
             Request::InstallDriver { engine } => services.install_driver(*engine),
-            Request::StartZapret { settings } => services.start_zapret(settings),
-            Request::StopZapret {} => services.stop_zapret(),
+            Request::StartZapret { settings } => services
+                .start_zapret(settings)
+                .map(|()| self.owns_zapret = true),
+            Request::StopZapret {} if self.owns_zapret => {
+                self.owns_zapret = false;
+                services.stop_zapret()
+            }
+            Request::StopZapret {} => Err(Refusal::NotRunning),
             Request::RestoreNetwork {} => services.restore_network(),
             Request::Hello { .. } | Request::Status {} => Err(Refusal::Failed),
         };
@@ -288,7 +299,41 @@ mod tests {
                 reason: Refusal::Failed
             }
         );
-        assert_eq!(services.0, ["start-tun", "stop-zapret"]);
+        assert_eq!(services.0, ["start-tun"]);
+    }
+
+    #[test]
+    fn zapret_belongs_to_the_connection_that_started_it() {
+        let policy = policy(false);
+        let settings = Settings {
+            strategy: bydlo_runtime::zapret::Strategy::GENERAL,
+            game_filter: bydlo_runtime::zapret::GameFilter::Off,
+            include: String::new(),
+            exclude: String::new(),
+        };
+        let start = Request::StartZapret { settings };
+        let mut services = Recorder::default();
+        let mut owner = Connection::default();
+        let mut other = Connection::default();
+        owner.handle(&policy, &mut services, &HELLO);
+        other.handle(&policy, &mut services, &HELLO);
+        assert_eq!(
+            owner.handle(&policy, &mut services, &start).0,
+            Response::Done
+        );
+        assert_eq!(
+            other
+                .handle(&policy, &mut services, &Request::StopZapret {})
+                .0,
+            Response::Refused {
+                reason: Refusal::NotRunning
+            }
+        );
+        other.disconnect(&mut services);
+        assert_eq!(services.0, ["start-zapret"]);
+        owner.disconnect(&mut services);
+        owner.disconnect(&mut services);
+        assert_eq!(services.0, ["start-zapret", "stop-zapret"]);
     }
 
     #[test]

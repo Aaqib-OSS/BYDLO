@@ -2,6 +2,7 @@
 //!
 //! The UI talks only to this crate; it never starts processes or touches the OS directly.
 
+pub mod amneziawg;
 pub mod components;
 pub mod engines;
 pub mod safety;

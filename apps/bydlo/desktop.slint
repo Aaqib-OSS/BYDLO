@@ -172,7 +172,11 @@ export component Desktop inherits Window {
     }
     in-out property <int> selected;
     in-out property <int> page;
-    private property <bool> zap;
+    in-out property <bool> zap;
+    in property <bool> zap-busy;
+    in property <[string]> zap-strategies;
+    in-out property <int> zap-strategy;
+    in-out property <int> zap-game;
     in property <int> phase;
     in property <bool> loading;
     in property <bool> tool-busy;
@@ -197,6 +201,7 @@ export component Desktop inherits Window {
     callback login-cancel();
     callback install-driver();
     callback telegram();
+    callback zapret();
     callback copy-link();
     callback import-source(int);
     callback download(bool);
@@ -220,8 +225,8 @@ export component Desktop inherits Window {
     background: canvas;
     animate background { duration: 160ms; }
     private property <[string]> errors: en ?
-        ["", "Check the link or subscription.", "Cannot read file or clipboard.", "Choose a PNG or JPEG with one QR code.", "Duplicate or invalid entries skipped.", "Install sing-box or Xray in Settings.", "Disabled by development safety lock.", "Connection failed. Check profile and local port.", "Download or checksum verification failed.", "Could not save preferences.", "Telegram proxy unavailable.", "Link copied.", "Proxy recovery required. Run bydlo settings restore-network.", "Profile limit reached.", "Cannot unlock profiles. Check the system keyring.", "Profile recovery required. The original files are unchanged.", "Cannot read or save profiles. Check the data directory.", "These profiles already exist.", "Profiles changed on disk. Reopen the app before importing.", "Profiles added. Selection unchanged.", "OpenVPN file refused: scripts, plugins, external files or unsupported directives.", "Install the OpenVPN DCO driver in Settings first.", "OpenVPN is not available on this platform yet.", "The OpenVPN component is missing from the helper installation.", "Driver setup failed. If Windows asked for a restart, restart and try again.", "OpenVPN DCO driver installed.", "OpenVPN login is missing or contains unsupported characters.", "Install the BYDLO helper service to use device mode and OpenVPN."] :
-        ["", "Проверьте ссылку или подписку.", "Файл или буфер обмена недоступен.", "Выберите PNG или JPEG с одним QR-кодом.", "Дубликаты или неверные строки пропущены.", "Установите sing-box или Xray в настройках.", "Отключено защитой режима разработки.", "Проверьте профиль и локальный порт.", "Ошибка загрузки или проверки архива.", "Не удалось сохранить настройки.", "Прокси Telegram недоступен.", "Ссылка скопирована.", "Выполните bydlo settings restore-network для восстановления прокси.", "Достигнут лимит профилей.", "Не удалось открыть профили. Проверьте системное хранилище ключей.", "Нужно восстановить профили. Исходные файлы сохранены.", "Не удалось прочитать или записать профили. Проверьте каталог данных.", "Эти профили уже в списке.", "Профили на диске изменились. Перезапустите приложение перед импортом.", "Профили добавлены. Выбор не изменён.", "Файл OpenVPN отклонён: скрипты, плагины, внешние файлы или неподдерживаемые директивы.", "Сначала установите драйвер OpenVPN DCO в настройках.", "OpenVPN пока недоступен на этой платформе.", "В установке helper нет компонента OpenVPN.", "Не удалось установить драйвер. Если Windows просит перезагрузку, перезагрузитесь и повторите.", "Драйвер OpenVPN DCO установлен.", "Логин OpenVPN не указан или содержит недопустимые символы.", "Для режима всего устройства и OpenVPN установите службу BYDLO helper."];
+        ["", "Check the link or subscription.", "Cannot read file or clipboard.", "Choose a PNG or JPEG with one QR code.", "Duplicate or invalid entries skipped.", "Install sing-box or Xray in Settings.", "Disabled by development safety lock.", "Connection failed. Check profile and local port.", "Download or checksum verification failed.", "Could not save preferences.", "Telegram proxy unavailable.", "Link copied.", "Proxy recovery required. Run bydlo settings restore-network.", "Profile limit reached.", "Cannot unlock profiles. Check the system keyring.", "Profile recovery required. The original files are unchanged.", "Cannot read or save profiles. Check the data directory.", "These profiles already exist.", "Profiles changed on disk. Reopen the app before importing.", "Profiles added. Selection unchanged.", "OpenVPN file refused: scripts, plugins, external files or unsupported directives.", "Install the OpenVPN DCO driver in Settings first.", "OpenVPN is not available on this platform yet.", "The OpenVPN component is missing from the helper installation.", "Driver setup failed. If Windows asked for a restart, restart and try again.", "OpenVPN DCO driver installed.", "OpenVPN login is missing or contains unsupported characters.", "Install the BYDLO helper service to use device mode and OpenVPN.", "Zapret did not start. Install the helper and turn off device mode."] :
+        ["", "Проверьте ссылку или подписку.", "Файл или буфер обмена недоступен.", "Выберите PNG или JPEG с одним QR-кодом.", "Дубликаты или неверные строки пропущены.", "Установите sing-box или Xray в настройках.", "Отключено защитой режима разработки.", "Проверьте профиль и локальный порт.", "Ошибка загрузки или проверки архива.", "Не удалось сохранить настройки.", "Прокси Telegram недоступен.", "Ссылка скопирована.", "Выполните bydlo settings restore-network для восстановления прокси.", "Достигнут лимит профилей.", "Не удалось открыть профили. Проверьте системное хранилище ключей.", "Нужно восстановить профили. Исходные файлы сохранены.", "Не удалось прочитать или записать профили. Проверьте каталог данных.", "Эти профили уже в списке.", "Профили на диске изменились. Перезапустите приложение перед импортом.", "Профили добавлены. Выбор не изменён.", "Файл OpenVPN отклонён: скрипты, плагины, внешние файлы или неподдерживаемые директивы.", "Сначала установите драйвер OpenVPN DCO в настройках.", "OpenVPN пока недоступен на этой платформе.", "В установке helper нет компонента OpenVPN.", "Не удалось установить драйвер. Если Windows просит перезагрузку, перезагрузитесь и повторите.", "Драйвер OpenVPN DCO установлен.", "Логин OpenVPN не указан или содержит недопустимые символы.", "Для режима всего устройства и OpenVPN установите службу BYDLO helper.", "Zapret не запустился. Установите helper и выключите режим устройства."];
     VerticalLayout {
         x: 0px; y: 0px; width: root.width; height: root.height;
         HorizontalLayout {
@@ -488,12 +493,54 @@ export component Desktop inherits Window {
                         label: root.en ? "Simulate Zapret" : "Имитировать Zapret";
                         ink: root.ink; accent: root.accent-color; checked <=> root.zap;
                     }
-                    if !root.mock : VerticalLayout {
+                    if !root.mock && !root.windows : VerticalLayout {
                         spacing: 5px;
-                        Text { text: "Zapret"; color: root.ink; font-size: 16px; }
+                        Text { text: "Zapret"; color: root.ink; font-size: 16px; font-weight: 500; }
                         Text {
-                            text: root.en ? "Unavailable in this version of the helper." : "В этой версии helper запуск недоступен.";
+                            text: root.en ? "Not available on this platform yet." : "На этой платформе пока недоступен.";
                             color: root.muted; wrap: word-wrap;
+                        }
+                    }
+                    if !root.mock && root.windows : VerticalLayout {
+                        spacing: 10px;
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                spacing: 5px;
+                                Text { text: "Zapret"; color: root.ink; font-size: 16px; font-weight: 500; }
+                                Text {
+                                    text: root.en ? "DPI bypass with Flowseal strategies" : "Обход DPI со стратегиями Flowseal";
+                                    color: root.muted; wrap: word-wrap; font-size: 13px;
+                                }
+                            }
+                            Action {
+                                width: 116px; enabled: !root.zap-busy; ink: root.zap ? root.ink : root.highlight; outlined: true;
+                                label: root.zap-busy ? (root.en ? "Please wait" : "Подождите") : root.zap ? (root.en ? "Stop" : "Остановить") : (root.en ? "Start" : "Запустить");
+                                activate => { root.zapret(); }
+                            }
+                        }
+                        HorizontalLayout {
+                            height: 40px;
+                            Text { text: root.en ? "Strategy" : "Стратегия"; color: root.ink; vertical-alignment: center; }
+                            ComboBox {
+                                width: 200px; enabled: !root.zap && !root.zap-busy;
+                                model: root.zap-strategies; current-index: root.zap-strategy;
+                                selected(_) => { root.zap-strategy = self.current-index; }
+                            }
+                        }
+                        HorizontalLayout {
+                            height: 40px;
+                            Text { text: root.en ? "Game filter" : "Игровой фильтр"; color: root.ink; vertical-alignment: center; }
+                            ComboBox {
+                                width: 200px; enabled: !root.zap && !root.zap-busy;
+                                model: root.en ? ["Off", "TCP", "UDP", "TCP and UDP"] : ["Выкл.", "TCP", "UDP", "TCP и UDP"];
+                                current-index: root.zap-game;
+                                selected(_) => { root.zap-game = self.current-index; }
+                            }
+                        }
+                        Text {
+                            text: root.en ? "If a site still does not open, stop Zapret and try another strategy." : "Если сайт не открывается, остановите Zapret и попробуйте другую стратегию.";
+                            color: root.muted; wrap: word-wrap; font-size: 13px;
                         }
                     }
                 }

@@ -1,16 +1,11 @@
-//! Device mode owns a single authenticated service pipe until rollback.
+//! Device mode owns a single authenticated helper connection until rollback.
+//! Windows: the service's named pipe, checked against the service PID.
+//! Linux: the root-owned Unix socket, checked with the peer's credentials.
 use super::*;
 use bydlo_ipc::{
     Activity, Config, PROTOCOL_VERSION, Request, Response, TunEngine, body_len, decode, encode,
 };
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::windows::named_pipe::{ClientOptions, NamedPipeClient},
-};
-use windows_service::{
-    service::ServiceAccess,
-    service_manager::{ServiceManager, ServiceManagerAccess},
-};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 pub(super) struct Host(pub(super) guardian::Guardian);
 pub(super) enum Child {
@@ -21,9 +16,21 @@ pub(super) enum Child {
     },
 }
 
+#[cfg(windows)]
+type Pipe = tokio::net::windows::named_pipe::NamedPipeClient;
+#[cfg(target_os = "linux")]
+type Pipe = tokio::net::UnixStream;
+
+/// None when the helper is not installed.
+#[cfg(windows)]
 #[allow(unsafe_code)]
-fn connect() -> Result<Option<NamedPipeClient>, Error> {
+async fn connect() -> Result<Option<Pipe>, Error> {
     use std::os::windows::io::AsRawHandle;
+    use tokio::net::windows::named_pipe::ClientOptions;
+    use windows_service::{
+        service::ServiceAccess,
+        service_manager::{ServiceManager, ServiceManagerAccess},
+    };
     use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
     SafetyPolicy::from_process().ensure_allowed(GuardedAction::PrivilegedOperation)?;
     let scm = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
@@ -48,7 +55,43 @@ fn connect() -> Result<Option<NamedPipeClient>, Error> {
     }
     Ok(Some(pipe))
 }
-async fn exchange(pipe: &mut NamedPipeClient, req: Request) -> Result<Response, Error> {
+
+/// None when the helper is not installed. Only a root server is trusted: the socket
+/// lives in root-owned `/run`, and the peer credentials must name UID 0.
+#[cfg(target_os = "linux")]
+async fn connect() -> Result<Option<Pipe>, Error> {
+    const SOCKET: &str = "/run/bydlo-helper.sock";
+    SafetyPolicy::from_process().ensure_allowed(GuardedAction::PrivilegedOperation)?;
+    match std::path::Path::new(SOCKET).symlink_metadata() {
+        Ok(meta) => {
+            use std::os::unix::fs::FileTypeExt;
+            if !meta.file_type().is_socket() {
+                return Err(Error::HelperRequired);
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(Error::HelperRequired),
+    }
+    let stream = Pipe::connect(SOCKET)
+        .await
+        .map_err(|_| Error::HelperRequired)?;
+    if !stream.peer_cred().is_ok_and(|cred| cred.uid() == 0) {
+        return Err(Error::HelperRequired);
+    }
+    Ok(Some(stream))
+}
+
+/// Engines the platform's helper can run in device mode.
+/// Engines the helper on this platform can run in device mode.
+fn allowed(engine: TunEngine) -> bool {
+    match engine {
+        TunEngine::SingBox => true,
+        // Xray has no automatic routing; only the Linux helper routes for it.
+        TunEngine::Xray => cfg!(target_os = "linux"),
+        TunEngine::OpenVpn | TunEngine::AmneziaWg => cfg!(windows),
+    }
+}
+async fn exchange(pipe: &mut Pipe, req: Request) -> Result<Response, Error> {
     let frame = encode(&req).map_err(|_| Error::Process)?;
     pipe.write_all(&frame).await.map_err(|_| Error::Process)?;
     let mut len = [0; 4];
@@ -61,8 +104,8 @@ async fn exchange(pipe: &mut NamedPipeClient, req: Request) -> Result<Response, 
         .map_err(|_| Error::Process)?;
     decode(&body).map_err(|_| Error::Process)
 }
-async fn handshake() -> Result<Option<NamedPipeClient>, Error> {
-    let Some(mut pipe) = connect()? else {
+async fn handshake() -> Result<Option<Pipe>, Error> {
+    let Some(mut pipe) = connect().await? else {
         return Ok(None);
     };
     let hello = exchange(
@@ -113,6 +156,7 @@ pub(crate) fn restore() -> Result<bool, Error> {
     })
 }
 /// One consented driver setup on a dedicated thread, like [`restore`].
+#[cfg(windows)]
 pub(crate) fn install_driver() -> Result<(), Error> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -140,29 +184,26 @@ pub(crate) fn install_driver() -> Result<(), Error> {
         .map_err(|_| Error::Process)?
     })
 }
-async fn monitor(mut pipe: NamedPipeClient, mut stop: oneshot::Receiver<()>) -> Result<(), Error> {
+/// Poll the helper while `active` holds and send `halt` on stop.
+async fn monitor(
+    mut pipe: Pipe,
+    mut stop: oneshot::Receiver<()>,
+    active: Activity,
+    halt: fn() -> Request,
+) -> Result<(), Error> {
     loop {
         // Finish each frame before sending another one, including during stop.
         let stopping = tokio::select! {
             _=&mut stop=>true,
             _=tokio::time::sleep(Duration::from_secs(2))=>false,
         };
-        let request = if stopping {
-            Request::StopTun {}
-        } else {
-            Request::Status {}
-        };
+        let request = if stopping { halt() } else { Request::Status {} };
         let response = timeout(Duration::from_secs(3), exchange(&mut pipe, request))
             .await
             .map_err(|_| Error::Process)??;
         match (stopping, response) {
             (true, Response::Done) => return Ok(()),
-            (
-                false,
-                Response::Status {
-                    activity: Activity::Tun,
-                },
-            ) => (),
+            (false, Response::Status { activity }) if activity == active => (),
             (
                 false,
                 Response::Status {
@@ -187,7 +228,7 @@ impl Runner for Host {
         request: TunRequest,
         _: broadcast::Sender<Event>,
     ) -> Result<Child, Error> {
-        if !matches!(request.engine, TunEngine::SingBox | TunEngine::OpenVpn) {
+        if !allowed(request.engine) {
             return Err(Error::HelperRequired);
         }
         let mut pipe = handshake().await?.ok_or(Error::HelperRequired)?;
@@ -203,10 +244,13 @@ impl Runner for Host {
             } => return Err(Error::Busy),
             Response::Refused {
                 reason: bydlo_ipc::Refusal::Component,
-            } if request.engine == TunEngine::OpenVpn => return Err(Error::OpenVpnMissing),
-            Response::Refused {
-                reason: bydlo_ipc::Refusal::Component,
-            } => return Err(Error::Missing(Kind::SingBox)),
+            } => {
+                return Err(match request.engine {
+                    TunEngine::OpenVpn => Error::OpenVpnMissing,
+                    TunEngine::Xray => Error::Missing(Kind::Xray),
+                    _ => Error::Missing(Kind::SingBox),
+                });
+            }
             Response::Refused {
                 reason: bydlo_ipc::Refusal::Driver,
             } => return Err(Error::DriverRequired),
@@ -215,7 +259,7 @@ impl Runner for Host {
         let (stop, rx) = oneshot::channel();
         Ok(Child::Tun {
             stop: Some(stop),
-            task: tokio::spawn(monitor(pipe, rx)),
+            task: tokio::spawn(monitor(pipe, rx, Activity::Tun, || Request::StopTun {})),
         })
     }
 }
@@ -236,5 +280,46 @@ impl Process for Child {
                 task.await.map_err(|_| Error::Process)?
             }
         }
+    }
+}
+
+/// Zapret run by the helper. The helper stops it when this pipe closes,
+/// so dropping the session without `stop` still ends interception.
+#[allow(missing_debug_implementations)]
+pub struct ZapretSession {
+    stop: Option<oneshot::Sender<()>>,
+    task: JoinHandle<Result<(), Error>>,
+}
+impl ZapretSession {
+    pub async fn start(settings: crate::zapret::Settings) -> Result<Self, Error> {
+        SafetyPolicy::from_process().ensure_allowed(GuardedAction::StartEngine)?;
+        let mut pipe = handshake().await?.ok_or(Error::HelperRequired)?;
+        match exchange(&mut pipe, Request::StartZapret { settings }).await? {
+            Response::Done => (),
+            Response::Refused {
+                reason: bydlo_ipc::Refusal::Busy,
+            } => return Err(Error::Busy),
+            Response::Refused {
+                reason: bydlo_ipc::Refusal::Unsupported,
+            } => return Err(Error::HelperRequired),
+            _ => return Err(Error::Process),
+        }
+        let (stop, rx) = oneshot::channel();
+        Ok(Self {
+            stop: Some(stop),
+            task: tokio::spawn(monitor(pipe, rx, Activity::Zapret, || {
+                Request::StopZapret {}
+            })),
+        })
+    }
+    /// True once the helper reported an exit or the pipe broke.
+    pub fn is_finished(&self) -> bool {
+        self.task.is_finished()
+    }
+    pub async fn stop(mut self) -> Result<(), Error> {
+        if let Some(tx) = self.stop.take() {
+            let _ = tx.send(());
+        }
+        (&mut self.task).await.map_err(|_| Error::Process)?
     }
 }

@@ -9,6 +9,10 @@
 //! The safety policy is checked before anything else, so the helper never acts in a
 //! development or Mock session. Unsupported platforms refuse changes.
 
+#[cfg(target_os = "linux")]
+mod linux_host;
+#[cfg(windows)]
+mod windows_awg;
 #[cfg(windows)]
 mod windows_openvpn;
 #[cfg(windows)]
@@ -66,7 +70,17 @@ fn execute(command: Command, policy: SafetyPolicy) -> Result<()> {
     }
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
+fn serve(owner: Owner, policy: SafetyPolicy) -> Result<()> {
+    let network = linux_host::open(policy).context("cannot open the helper journal")?;
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(server::serve(owner, policy, network))
+        .context("helper server stopped")
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
 fn serve(owner: Owner, policy: SafetyPolicy) -> Result<()> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()

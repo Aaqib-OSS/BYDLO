@@ -1,12 +1,14 @@
 //! Pure engine configuration. No engine execution or system routing here.
+mod amneziawg;
 mod device;
 use crate::{
     config_import::Engine,
     profile::{Credentials, ImportedProfile, Protocol, Secret},
     tunnel_import::WireGuard,
 };
+pub use amneziawg::{Device as AmneziaWg, Prefix, amneziawg, amneziawg_conf};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-pub use device::windows_tun;
+pub use device::{DEVICE_DNS, linux_tun, windows_tun};
 use serde_json::{Value, json};
 use std::num::NonZeroU16;
 use thiserror::Error;

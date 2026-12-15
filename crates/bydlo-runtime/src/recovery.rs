@@ -277,12 +277,12 @@ impl ProxyLease {
 /// Settings → Restore network. Never stop an active engine or reset the OS.
 pub fn restore_network(policy: SafetyPolicy) -> Result<Report, Error> {
     let report = ProxyLease::open(policy)?.restore()?;
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
-        use crate::engines::{Error as EngineError, windows_helper};
+        use crate::engines::{Error as EngineError, helper};
         let mut report = report;
         match std::thread::Builder::new()
-            .spawn(windows_helper::restore)
+            .spawn(helper::restore)
             .ok()
             .and_then(|task| task.join().ok())
         {
@@ -293,7 +293,7 @@ pub fn restore_network(policy: SafetyPolicy) -> Result<Report, Error> {
         }
         Ok(report)
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     Ok(report)
 }
 

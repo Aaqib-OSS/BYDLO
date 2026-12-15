@@ -235,6 +235,15 @@ fn tool_catalog_matches_supported_platforms() {
             &["windows-x86_64", "linux-x86_64", "linux-aarch64"][..],
         ),
         (Id::FlowsealZapret, &["windows-x86_64"][..]),
+        (
+            Id::AmneziaWg,
+            &[
+                "windows-x86_64",
+                "windows-aarch64",
+                "linux-x86_64",
+                "linux-aarch64",
+            ][..],
+        ),
     ] {
         for os in ["linux", "windows", "macos"] {
             for arch in ["x86_64", "aarch64"] {
@@ -249,7 +258,6 @@ fn tool_catalog_matches_supported_platforms() {
             }
         }
     }
-    assert!(Package::current(Id::AmneziaWg).is_err());
     for os in ["linux", "windows", "macos"] {
         for arch in ["x86_64", "aarch64"] {
             let p = Package::for_target(Id::OpenVpn, format!("{os}-{arch}"));
@@ -360,6 +368,55 @@ fn openvpn_installs_only_the_engine_libraries_and_dco_from_the_msi() {
         let p = package(Id::OpenVpn, "windows-x86_64", &bad);
         assert!(matches!(p.install(tmp.path(), &bad), Err(Error::Archive)));
         assert!(p.root(tmp.path()).is_err());
+    }
+}
+
+fn tar_gz(files: &[(&str, &str)]) -> Vec<u8> {
+    let mut tar = tar::Builder::new(Vec::new());
+    for (name, data) in files {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(data.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        tar.append_data(&mut header, name, data.as_bytes()).unwrap();
+    }
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gz.write_all(&tar.into_inner().unwrap()).unwrap();
+    gz.finish().unwrap()
+}
+
+#[test]
+fn amneziawg_layout_keeps_daemon_wintun_and_licenses_only() {
+    for (platform, exe, wintun) in [
+        ("windows-x86_64", "amneziawg-go.exe", true),
+        ("linux-aarch64", "amneziawg-go", false),
+    ] {
+        let mut p = Package::for_target(Id::AmneziaWg, platform.into()).unwrap();
+        assert_eq!(p.license(), "MIT");
+        assert!(p.filename().ends_with(&format!("{platform}.tar.gz")));
+        let prefix = format!("amneziawg-go-{}-{platform}", p.version());
+        let names = [
+            format!("{prefix}/{exe}"),
+            format!("{prefix}/LICENSE"),
+            format!("{prefix}/wintun.dll"),
+            format!("{prefix}/LICENSE-Wintun"),
+            format!("{prefix}/awg-quick"),
+            format!("{prefix}/sub/evil.exe"),
+        ];
+        let bytes = tar_gz(&names.iter().map(|n| (n.as_str(), "x")).collect::<Vec<_>>());
+        p.asset.sha256 = format!("{:x}", Sha256::digest(&bytes));
+        p.asset.size = bytes.len() as u64;
+        let dir = tempfile::tempdir().unwrap();
+        let binary = p.install(dir.path(), &bytes).unwrap();
+        let root = binary.path().parent().unwrap();
+        let mut got = walk(root);
+        got.sort();
+        let mut want = vec![exe, "LICENSE"];
+        if wintun {
+            want.extend(["LICENSE-Wintun", "wintun.dll"]);
+        }
+        want.sort();
+        assert_eq!(got, want);
     }
 }
 

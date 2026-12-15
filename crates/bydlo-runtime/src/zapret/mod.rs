@@ -1,5 +1,8 @@
 //! Helper-side orchestration. The helper registers one Backend per platform.
 //! Only Settings may cross IPC. Plans and ownership records stay inside the helper.
+/// Desktop side: start Zapret through the installed helper.
+#[cfg(windows)]
+pub use crate::engines::helper::ZapretSession;
 use crate::safety::{GuardedAction, SafetyError, SafetyPolicy};
 pub use bydlo_core::zapret::{GameFilter, Nft, Plan, Platform, Settings, Strategy};
 use thiserror::Error;

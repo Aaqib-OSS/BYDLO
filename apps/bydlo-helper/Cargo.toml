@@ -10,19 +10,29 @@ publish.workspace = true
 
 [dependencies]
 anyhow = "1"
+bydlo-core.workspace = true
+serde = { version = "1", features = ["derive"] }
 bydlo-ipc.workspace = true
 bydlo-runtime.workspace = true
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 
-[target.'cfg(windows)'.dependencies]
-bydlo-core.workspace = true
-serde = { version = "1", features = ["derive"] }
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+getrandom = "0.4"
 serde_json = "1"
 tempfile = "3"
-getrandom = "0.4"
+
+# Linux device mode: routes and rules over netlink instead of shelling out to iproute2,
+# systemd-resolved over D-Bus (zbus is already in the tree through the desktop tray).
+[target.'cfg(target_os = "linux")'.dependencies]
+netlink-packet-core = "0.9"
+netlink-packet-route = "0.34"
+netlink-sys = "0.9"
+zbus = "5"
+
+[target.'cfg(windows)'.dependencies]
 process-wrap = { version = "11.1.0", features = ["std"] }
 windows-service = "0.8"
-windows-sys = { version = "0.61.2", features = ["Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+windows-sys = { version = "0.61.2", features = ["Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Pipes", "Win32_System_Threading", "Win32_System_Registry", "Win32_System_SystemInformation"] }
 
 [dev-dependencies]
 serde_json = "1"

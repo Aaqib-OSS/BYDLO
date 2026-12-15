@@ -15,6 +15,7 @@ pub trait Platform: Backend {
         true
     }
     fn plan(
+        &self,
         engine: TunEngine,
         version: &str,
         config: &Config,
@@ -82,7 +83,7 @@ impl<B: Platform> Services for Network<B> {
         if self.activity != Activity::Idle {
             return Err(Refusal::Busy);
         }
-        let targets = B::plan(engine, version, config)?;
+        let targets = self.lease.backend().plan(engine, version, config)?;
         if targets.is_empty() {
             return Err(Refusal::InvalidConfig);
         }

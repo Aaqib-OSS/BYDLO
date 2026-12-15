@@ -421,8 +421,8 @@ impl<R: Runner> Engine for Supervisor<R> {
     }
 }
 
-#[cfg(windows)]
-pub(crate) mod windows_helper;
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) mod helper;
 
 /// Explicit, consented OpenVPN DCO driver setup. The helper journals it and rolls back a
 /// partial installation. Refused in Mock Mode, under the safety lock and off Windows.
@@ -432,7 +432,7 @@ pub fn install_openvpn_driver(policy: SafetyPolicy) -> Result<(), Error> {
     }
     #[cfg(windows)]
     {
-        windows_helper::install_driver()
+        helper::install_driver()
     }
     #[cfg(not(windows))]
     {
@@ -467,9 +467,9 @@ pub(crate) fn session_with_options(
             } else {
                 policy
             },
-            #[cfg(windows)]
-            windows_helper::Host(guardian::Guardian { system_proxy }),
-            #[cfg(not(windows))]
+            #[cfg(any(windows, target_os = "linux"))]
+            helper::Host(guardian::Guardian { system_proxy }),
+            #[cfg(not(any(windows, target_os = "linux")))]
             guardian::Guardian { system_proxy },
         ))
     };
@@ -481,9 +481,9 @@ pub(crate) fn session_with_options(
 }
 enum Session {
     Mock(MockEngine),
-    #[cfg(windows)]
-    Desktop(Supervisor<windows_helper::Host>),
-    #[cfg(not(windows))]
+    #[cfg(any(windows, target_os = "linux"))]
+    Desktop(Supervisor<helper::Host>),
+    #[cfg(not(any(windows, target_os = "linux")))]
     Desktop(Supervisor<guardian::Guardian>),
 }
 impl Engine for Session {

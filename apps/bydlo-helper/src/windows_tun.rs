@@ -1,9 +1,14 @@
 //! Windows device sessions use one disposable, randomly named adapter per job.
 //! Never change the configuration of an existing interface or kill a stored PID.
 //! OpenVPN sessions use the dedicated adapter created by the explicit driver setup.
+use crate::windows_awg::WindowsAwg;
 use crate::windows_openvpn;
 use bydlo_core::{generate, profile::Secret};
-use bydlo_helper::network::{Network, Platform};
+use bydlo_helper::awg::Os as _;
+use bydlo_helper::{
+    awg::{self, Awg, Step},
+    network::{Network, Platform},
+};
 use bydlo_ipc::{Config, Refusal, TunEngine};
 use bydlo_runtime::{
     components::{Component, Engine},
@@ -46,7 +51,19 @@ pub(super) fn open(policy: SafetyPolicy) -> io::Result<Network<Windows>> {
             _ => (),
         }
     }
-    Network::open(&state, Windows { dir, running: None }, policy).map_err(io::Error::other)
+    let awg = Awg {
+        os: WindowsAwg::new(dir.clone()),
+    };
+    Network::open(
+        &state,
+        Windows {
+            dir,
+            running: None,
+            awg,
+        },
+        policy,
+    )
+    .map_err(io::Error::other)
 }
 
 /// What a journal entry owns. Entries written before OpenVPN support are sing-box.
@@ -84,6 +101,15 @@ impl PartialEq for Adapter {
     }
 }
 impl Eq for Adapter {}
+
+/// One journal entry. Untagged so sing-box entries keep their original shape.
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(super) enum Change {
+    /// sing-box or OpenVPN process, or the dedicated OpenVPN adapter.
+    Adapter(Adapter),
+    Awg(Step),
+}
 struct Running {
     session: u64,
     kind: Kind,
@@ -93,10 +119,12 @@ struct Running {
 pub(super) struct Windows {
     dir: PathBuf,
     running: Option<Running>,
+    awg: Awg<WindowsAwg>,
 }
 
+// Same adapter name as AmneziaWG sessions, so neither engine reuses the other's adapter.
 fn present(session: u64) -> io::Result<bool> {
-    exists(&format!("BYDLO-{session:016x}"))
+    exists(&awg::adapter(session))
 }
 #[allow(unsafe_code)]
 fn exists(alias: &str) -> io::Result<bool> {
@@ -115,6 +143,9 @@ fn exists(alias: &str) -> io::Result<bool> {
 }
 impl Platform for Windows {
     fn alive(&self) -> bool {
+        if self.awg.os.running() {
+            return self.awg.alive();
+        }
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::{
             Foundation::WAIT_TIMEOUT, System::Threading::WaitForSingleObject,
@@ -134,30 +165,40 @@ impl Platform for Windows {
                 _ => matches!(present(job.session), Ok(true)),
             }
     }
-    fn plan_driver(engine: TunEngine) -> Result<Vec<Adapter>, Refusal> {
+    fn plan_driver(engine: TunEngine) -> Result<Vec<Change>, Refusal> {
         if engine != TunEngine::OpenVpn {
             return Err(Refusal::Unsupported);
         }
-        Ok(vec![Adapter {
+        Ok(vec![Change::Adapter(Adapter {
             session: 0,
             up: true,
             kind: Kind::OpenVpnAdapter,
             config: RefCell::default(),
-        }])
+        })])
     }
-    fn plan(engine: TunEngine, version: &str, config: &Config) -> Result<Vec<Adapter>, Refusal> {
-        if engine == TunEngine::OpenVpn {
-            let installed = exists(windows_openvpn::ADAPTER).map_err(|_| Refusal::Failed)?;
-            let checked = windows_openvpn::plan(version, config, installed)?;
-            return Ok(vec![Adapter {
-                session: getrandom::u64().map_err(|_| Refusal::Failed)?,
-                up: true,
-                kind: Kind::OpenVpn,
-                config: RefCell::new(Some(checked)),
-            }]);
-        }
-        if engine != TunEngine::SingBox {
-            return Err(Refusal::Unsupported);
+    fn plan(
+        &self,
+        engine: TunEngine,
+        version: &str,
+        config: &Config,
+    ) -> Result<Vec<Change>, Refusal> {
+        match engine {
+            TunEngine::SingBox => (),
+            TunEngine::AmneziaWg => {
+                let steps = self.awg.plan(engine, version, config)?;
+                return Ok(steps.into_iter().map(Change::Awg).collect());
+            }
+            TunEngine::OpenVpn => {
+                let installed = exists(windows_openvpn::ADAPTER).map_err(|_| Refusal::Failed)?;
+                let checked = windows_openvpn::plan(version, config, installed)?;
+                return Ok(vec![Change::Adapter(Adapter {
+                    session: getrandom::u64().map_err(|_| Refusal::Failed)?,
+                    up: true,
+                    kind: Kind::OpenVpn,
+                    config: RefCell::new(Some(checked)),
+                })]);
+            }
+            _ => return Err(Refusal::Unsupported),
         }
         let component = Component::current(Engine::SingBox).map_err(|_| Refusal::Component)?;
         if version != component.version() {
@@ -166,42 +207,64 @@ impl Platform for Windows {
         let session = getrandom::u64().map_err(|_| Refusal::Failed)?;
         let checked =
             generate::windows_tun(&config.0, session).map_err(|_| Refusal::InvalidConfig)?;
-        Ok(vec![Adapter {
+        Ok(vec![Change::Adapter(Adapter {
             session,
             up: true,
             kind: Kind::SingBox,
             config: RefCell::new(Some(checked)),
-        }])
+        })])
     }
 }
 impl Backend for Windows {
-    type Snapshot = Adapter;
-    fn resource(_: &Adapter) -> Resource {
-        Resource::Tun
+    type Snapshot = Change;
+    fn resource(change: &Change) -> Resource {
+        match change {
+            Change::Adapter(_) => Resource::Tun,
+            Change::Awg(step) => Awg::<WindowsAwg>::resource(step),
+        }
     }
-    fn capture(&self, target: &Adapter) -> io::Result<Adapter> {
+    fn capture(&self, target: &Change) -> io::Result<Change> {
+        let target = match target {
+            Change::Adapter(adapter) => adapter,
+            Change::Awg(step) => {
+                if self.running.is_some() {
+                    return Err(io::ErrorKind::AlreadyExists.into());
+                }
+                return self.awg.capture(step).map(Change::Awg);
+            }
+        };
+        let busy = self.running.is_some() || self.awg.os.running();
         let up = match target.kind {
             // An existing adapter, ours or not, is kept as it is and never journaled.
             Kind::OpenVpnAdapter => exists(windows_openvpn::ADAPTER)?,
-            Kind::OpenVpn if self.running.is_some() => {
-                return Err(io::ErrorKind::AlreadyExists.into());
-            }
+            Kind::OpenVpn if busy => return Err(io::ErrorKind::AlreadyExists.into()),
             Kind::OpenVpn => false,
             Kind::SingBox => {
-                if self.running.is_some() || present(target.session)? {
+                if busy || present(target.session)? {
                     return Err(io::ErrorKind::AlreadyExists.into());
                 }
                 false
             }
         };
-        Ok(Adapter {
+        Ok(Change::Adapter(Adapter {
             session: target.session,
             up,
             kind: target.kind,
             config: RefCell::default(),
-        })
+        }))
     }
-    fn replace(&mut self, expected: &Adapter, desired: &Adapter) -> io::Result<bool> {
+    fn replace(&mut self, expected: &Change, desired: &Change) -> io::Result<bool> {
+        match (expected, desired) {
+            (Change::Adapter(expected), Change::Adapter(desired)) => {
+                self.replace_adapter(expected, desired)
+            }
+            (Change::Awg(expected), Change::Awg(desired)) => self.awg.replace(expected, desired),
+            _ => Err(io::ErrorKind::InvalidData.into()),
+        }
+    }
+}
+impl Windows {
+    fn replace_adapter(&mut self, expected: &Adapter, desired: &Adapter) -> io::Result<bool> {
         SafetyPolicy::from_process()
             .ensure_allowed(GuardedAction::PrivilegedOperation)
             .map_err(io::Error::other)?;
@@ -275,8 +338,6 @@ impl Backend for Windows {
         }
         Ok(true)
     }
-}
-impl Windows {
     fn start(&mut self, session: u64, config: Secret<String>) -> io::Result<()> {
         SafetyPolicy::from_process()
             .ensure_allowed(GuardedAction::StartEngine)
@@ -345,26 +406,41 @@ mod tests {
         .unwrap();
         let request = Config(config.expose().clone());
         let version = generate::schema(Engine::SingBox).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let windows = Windows {
+            dir: dir.path().into(),
+            running: None,
+            awg: Awg {
+                os: WindowsAwg::new(dir.path().into()),
+            },
+        };
         assert!(matches!(
-            Windows::plan(TunEngine::Xray, &version, &request),
+            windows.plan(TunEngine::Xray, &version, &request),
             Err(Refusal::Unsupported)
         ));
         assert!(matches!(
-            Windows::plan(TunEngine::SingBox, "wrong", &request),
+            windows.plan(TunEngine::SingBox, "wrong", &request),
             Err(Refusal::VersionMismatch)
         ));
-        let plan = Windows::plan(TunEngine::SingBox, &version, &request).unwrap();
+        let plan = windows
+            .plan(TunEngine::SingBox, &version, &request)
+            .unwrap();
         let bytes = serde_json::to_string(&plan).unwrap();
         assert!(!bytes.contains("fake-secret"));
-        let restored: Vec<Adapter> = serde_json::from_str(&bytes).unwrap();
-        assert!(restored[0].config.borrow().is_none());
-        assert_eq!(restored[0].kind, Kind::SingBox);
+        // Journals written before AmneziaWG existed still parse as sing-box entries.
+        let restored: Vec<Change> = serde_json::from_str(&bytes).unwrap();
+        assert!(matches!(
+            &restored[0],
+            Change::Adapter(a) if a.config.borrow().is_none() && a.kind == Kind::SingBox
+        ));
+        let step: Change =
+            serde_json::from_str(r#"{"awg":"device","session":1,"up":true}"#).unwrap();
+        assert!(matches!(step, Change::Awg(Step::Device { .. })));
         // Journals written before OpenVPN support stay readable as sing-box entries.
-        let old: Adapter = serde_json::from_str(r#"{"session":7,"up":true}"#).unwrap();
-        assert_eq!(old.kind, Kind::SingBox);
+        let old: Change = serde_json::from_str(r#"{"session":7,"up":true}"#).unwrap();
+        assert!(matches!(old, Change::Adapter(a) if a.kind == Kind::SingBox));
         assert!(serde_json::from_str::<Adapter>(r#"{"session":7,"up":true,"kind":"x"}"#).is_err());
     }
-
     #[test]
     fn openvpn_journal_entries_never_contain_keys_or_logins() {
         let version =
@@ -386,7 +462,7 @@ mod tests {
             config: RefCell::new(Some(checked)),
         };
         let driver = Windows::plan_driver(TunEngine::OpenVpn).unwrap();
-        assert_eq!(driver[0].kind, Kind::OpenVpnAdapter);
+        assert!(matches!(&driver[0], Change::Adapter(a) if a.kind == Kind::OpenVpnAdapter));
         assert!(Windows::plan_driver(TunEngine::SingBox).is_err());
         let bytes = serde_json::to_string(&(entry, driver)).unwrap();
         assert!(

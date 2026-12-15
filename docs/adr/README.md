@@ -15,6 +15,7 @@
 | [0008](0008-ci-e2e.md) | e2e-проверки подключений — только в GitHub Actions | Принято |
 | [0009](0009-tg-ws-proxy.md) | Расширение TgWsProxy, LAN, PROXY v1 и резервные транспорты | Принято |
 | [0010](0010-zapret2.md) | Zapret на ядре zapret2 | Принято |
+| [0011](0011-amneziawg.md) | AmneziaWG: воспроизводимая сборка amneziawg-go и UAPI из helper | Принято |
 
 ## Как писать ADR
 

@@ -326,7 +326,22 @@ impl Package {
                     cabinet: Some("openvpn.cab"),
                 }
             }
-            Id::AmneziaWg => return Err(Error::Unsupported),
+            // Reproducible BYDLO build of upstream amneziawg-go (ADR-0011), with Wintun on Windows.
+            Id::AmneziaWg => {
+                let executable = format!("amneziawg-go{exe}");
+                let mut files = same(&["LICENSE"]);
+                if windows {
+                    files.extend(same(&["wintun.dll", "LICENSE-Wintun"]));
+                }
+                files.push((executable.clone(), executable.clone()));
+                Layout {
+                    prefix: format!("amneziawg-go-{}-{}/", self.version, self.platform),
+                    executable,
+                    files,
+                    dirs: Vec::new(),
+                    cabinet: None,
+                }
+            }
         })
     }
     fn directory(&self, data: &Path) -> Result<PathBuf, Error> {

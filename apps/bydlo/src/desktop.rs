@@ -468,6 +468,88 @@ fn tools(ui: &Desktop, policy: SafetyPolicy, journal: Journal) -> Rc<RefCell<Opt
     tool
 }
 
+/// Zapret runs in the helper. Returns the poll step for the UI timer.
+fn zapret(ui: &Desktop) -> Box<dyn Fn(&Desktop)> {
+    use bydlo_runtime::zapret::Platform;
+    let strategies = Platform::Windows.strategies();
+    let labels: Vec<slint::SharedString> = strategies.iter().map(|s| s.label().into()).collect();
+    ui.set_zap_strategies(Rc::new(slint::VecModel::from(labels)).into());
+    #[cfg(windows)]
+    let slot = Rc::new(RefCell::new(None::<bydlo_runtime::zapret::ZapretSession>));
+    #[cfg(windows)]
+    let state = slot.clone();
+    let weak = ui.as_weak();
+    ui.on_zapret(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        ui.set_failure(0);
+        if ui.get_mock() {
+            ui.set_zap(!ui.get_zap());
+            return;
+        }
+        #[cfg(windows)]
+        {
+            use bydlo_runtime::zapret::{GameFilter, Settings, Strategy, ZapretSession};
+            if ui.get_zap_busy() {
+                return;
+            }
+            let settings = Settings {
+                strategy: usize::try_from(ui.get_zap_strategy())
+                    .ok()
+                    .and_then(|i| strategies.get(i).copied())
+                    .unwrap_or(Strategy::GENERAL),
+                game_filter: match ui.get_zap_game() {
+                    1 => GameFilter::Tcp,
+                    2 => GameFilter::Udp,
+                    3 => GameFilter::All,
+                    _ => GameFilter::Off,
+                },
+                include: String::new(),
+                exclude: String::new(),
+            };
+            ui.set_zap_busy(true);
+            let state = state.clone();
+            let weak = weak.clone();
+            if slint::spawn_local(async move {
+                let current = state.borrow_mut().take();
+                let (running, ok) = match current {
+                    Some(session) => {
+                        let stopped = tokio::spawn(session.stop()).await;
+                        (false, matches!(stopped, Ok(Ok(()))))
+                    }
+                    None => match tokio::spawn(ZapretSession::start(settings)).await {
+                        Ok(Ok(session)) => {
+                            *state.borrow_mut() = Some(session);
+                            (true, true)
+                        }
+                        _ => (false, false),
+                    },
+                };
+                let Some(ui) = weak.upgrade() else { return };
+                ui.set_zap(running);
+                ui.set_zap_busy(false);
+                if !ok {
+                    ui.set_failure(28);
+                }
+            })
+            .is_err()
+            {
+                ui.set_zap_busy(false);
+                ui.set_failure(28);
+            }
+        }
+    });
+    #[cfg(windows)]
+    return Box::new(move |ui: &Desktop| {
+        if slot.borrow().as_ref().is_some_and(|s| s.is_finished()) {
+            slot.borrow_mut().take();
+            ui.set_zap(false);
+            ui.set_failure(28);
+        }
+    });
+    #[cfg(not(windows))]
+    Box::new(|_: &Desktop| {})
+}
+
 #[derive(Default)]
 struct Vpn {
     profiles: Profiles,
@@ -643,6 +725,7 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
     let journal = Journal::default();
     components(&ui, policy, &store, journal.clone());
     let tg = tools(&ui, policy, journal.clone());
+    let zap = zapret(&ui);
     let weak = ui.as_weak();
     let state = vpn.clone();
     let profiles_store = store.clone();
@@ -712,6 +795,7 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
         move || {
             let Some(ui) = weak.upgrade() else { return };
             state.borrow_mut().poll(&ui);
+            zap(&ui);
             if telegram
                 .borrow()
                 .as_ref()
@@ -939,6 +1023,12 @@ mod tests {
         let tg = tools(&ui, policy, Journal::default());
         ui.invoke_telegram();
         assert!(ui.get_tg() && tg.borrow().is_none());
+        let zap = zapret(&ui);
+        ui.invoke_zapret();
+        zap(&ui);
+        assert!(ui.get_zap() && !ui.get_zap_busy());
+        ui.invoke_zapret();
+        assert!(!ui.get_zap());
         for shot in (0..9).chain(16..19) {
             let (width, height) = match shot {
                 0..=2 => (1000., 660.),
