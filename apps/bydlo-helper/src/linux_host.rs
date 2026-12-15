@@ -92,7 +92,7 @@ pub(super) struct Host {
 
 impl Launcher for Host {
     fn version(engine: TunEngine) -> Option<String> {
-        Component::current(kind(engine))
+        Component::current(kind(engine)?)
             .ok()
             .map(|c| c.version().to_owned())
     }
@@ -118,7 +118,8 @@ impl Launcher for Host {
         if self.running.is_some() {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
-        let component = Component::current(kind(engine)).map_err(io::Error::other)?;
+        let kind = kind(engine).ok_or(io::ErrorKind::Unsupported)?;
+        let component = Component::current(kind).map_err(io::Error::other)?;
         // A fresh directory prevents reuse of an unverified extracted binary.
         let files = tempfile::tempdir_in(&self.state)?;
         let binary = component
@@ -128,6 +129,9 @@ impl Launcher for Host {
         let args: &[&str] = match engine {
             TunEngine::SingBox => &["run", "-c", "stdin"],
             TunEngine::Xray => &["run", "-config", "stdin:"],
+            TunEngine::AmneziaWg | TunEngine::OpenVpn => {
+                return Err(io::ErrorKind::Unsupported.into());
+            }
         };
         let mut child = Command::new(binary.path())
             .args(args)
@@ -179,10 +183,11 @@ impl Launcher for Host {
     }
 }
 
-fn kind(engine: TunEngine) -> Engine {
+fn kind(engine: TunEngine) -> Option<Engine> {
     match engine {
-        TunEngine::SingBox => Engine::SingBox,
-        TunEngine::Xray => Engine::Xray,
+        TunEngine::SingBox => Some(Engine::SingBox),
+        TunEngine::Xray => Some(Engine::Xray),
+        TunEngine::AmneziaWg | TunEngine::OpenVpn => None,
     }
 }
 

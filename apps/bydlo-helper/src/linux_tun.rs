@@ -255,6 +255,8 @@ impl<H: Host> Platform for Linux<H> {
         let kind = match engine {
             TunEngine::SingBox => Engine::SingBox,
             TunEngine::Xray => Engine::Xray,
+            // Their Linux backends reuse linux_net but are not implemented yet.
+            TunEngine::AmneziaWg | TunEngine::OpenVpn => return Err(Refusal::Unsupported),
         };
         if H::version(engine).ok_or(Refusal::Component)? != version {
             return Err(Refusal::VersionMismatch);
