@@ -371,8 +371,8 @@ impl<R: Runner> Engine for Supervisor<R> {
     }
 }
 
-#[cfg(windows)]
-pub(crate) mod windows_helper;
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) mod helper;
 
 /// Session factory. Mock selection happens before resolving a component or reading a profile.
 pub fn session(policy: SafetyPolicy) -> impl Engine {
@@ -401,9 +401,9 @@ pub(crate) fn session_with_options(
             } else {
                 policy
             },
-            #[cfg(windows)]
-            windows_helper::Host(guardian::Guardian { system_proxy }),
-            #[cfg(not(windows))]
+            #[cfg(any(windows, target_os = "linux"))]
+            helper::Host(guardian::Guardian { system_proxy }),
+            #[cfg(not(any(windows, target_os = "linux")))]
             guardian::Guardian { system_proxy },
         ))
     };
@@ -415,9 +415,9 @@ pub(crate) fn session_with_options(
 }
 enum Session {
     Mock(MockEngine),
-    #[cfg(windows)]
-    Desktop(Supervisor<windows_helper::Host>),
-    #[cfg(not(windows))]
+    #[cfg(any(windows, target_os = "linux"))]
+    Desktop(Supervisor<helper::Host>),
+    #[cfg(not(any(windows, target_os = "linux")))]
     Desktop(Supervisor<guardian::Guardian>),
 }
 impl Engine for Session {

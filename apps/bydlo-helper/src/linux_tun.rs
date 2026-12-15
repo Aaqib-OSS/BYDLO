@@ -1,0 +1,576 @@
+//! Linux device mode: one disposable, randomly named TUN link per session.
+//!
+//! The engine (sing-box or Xray) only creates the link and moves packets; it never
+//! routes. The helper adds the routes, policy rules and DNS itself through
+//! [`crate::linux_net`], each change journaled before it is made. Engine sockets carry
+//! the policy mark, so the helper's `not fwmark` rule lets them bypass the tunnel.
+//!
+//! Like the network module, this is generic over the OS ([`Host`]) and compiled on every
+//! helper platform so the fake-backed tests run everywhere. The real host is Linux-only.
+use crate::{
+    linux_net::{self, Address, Cidr, DnsMode, Family, Net, Policy, System},
+    network::Platform,
+};
+use bydlo_core::{config_import::Engine, generate, profile::Secret};
+use bydlo_ipc::{Config, Refusal, TunEngine};
+use bydlo_runtime::{
+    recovery::{Backend, Resource},
+    safety::{GuardedAction, SafetyPolicy},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    cell::RefCell,
+    io,
+    net::IpAddr,
+    time::{Duration, Instant},
+};
+
+/// Table, mark and priorities of device mode. The mark doubles as the table id.
+pub const POLICY: Policy = Policy {
+    table: 0x6279,
+    mark: 0x6279,
+    priority: 30990,
+};
+
+/// The generator's TUN addresses. sing-box assigns them itself; Xray does not.
+fn tun_addresses(family: Family) -> Cidr {
+    match family {
+        Family::V4 => Cidr {
+            addr: IpAddr::from([172, 19, 0, 1]),
+            prefix: 30,
+        },
+        Family::V6 => Cidr {
+            addr: IpAddr::from([0xfdfe, 0xdcba, 0x9876, 0, 0, 0, 0, 1]),
+            prefix: 126,
+        },
+    }
+}
+
+/// The engine process and the link it owns. The journal only holds the engine kind,
+/// the random link name and the activity flag; the configuration is never serialized.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(missing_debug_implementations)]
+pub struct Device {
+    engine: TunEngine,
+    link: String,
+    up: bool,
+    #[serde(skip)]
+    config: RefCell<Option<Secret<String>>>,
+}
+impl PartialEq for Device {
+    fn eq(&self, other: &Self) -> bool {
+        self.engine == other.engine && self.link == other.link && self.up == other.up
+    }
+}
+impl Eq for Device {}
+
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[allow(missing_debug_implementations)]
+pub enum Snapshot {
+    Device(Device),
+    Net(Net),
+}
+
+/// Facts read once while planning. Planning never changes the system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Environment {
+    pub ipv6: bool,
+    pub dns: DnsMode,
+}
+
+/// Starts and stops the one engine child of this helper.
+pub trait Launcher {
+    /// Version of the verified component the helper would start, if it is installed.
+    fn version(engine: TunEngine) -> Option<String>;
+    fn environment() -> Environment;
+    /// Start the engine that creates `link`. Returns once the process is spawned.
+    fn spawn(&mut self, engine: TunEngine, link: &str, config: Secret<String>) -> io::Result<()>;
+    /// The link of the child this helper started and has not stopped yet.
+    fn child(&self) -> Option<String>;
+    fn exited(&self) -> io::Result<bool>;
+    /// Stop and reap the own child. No-op without one. Never signals a stored PID.
+    fn kill(&mut self) -> io::Result<()>;
+}
+
+pub trait Host: System + Launcher {}
+impl<T: System + Launcher> Host for T {}
+
+#[allow(missing_debug_implementations)]
+pub struct Linux<H> {
+    pub host: H,
+    /// Checked before every change. The real host also checks the process policy.
+    pub policy: SafetyPolicy,
+    /// How long to wait for the engine to create or release its link.
+    pub start_limit: Duration,
+    pub stop_limit: Duration,
+}
+impl<H: Host> Linux<H> {
+    pub fn new(host: H, policy: SafetyPolicy) -> Self {
+        Self {
+            host,
+            policy,
+            start_limit: Duration::from_secs(6),
+            stop_limit: Duration::from_secs(2),
+        }
+    }
+    fn wait_link(&self, link: &str, present: bool, limit: Duration) -> io::Result<()> {
+        let deadline = Instant::now() + limit;
+        loop {
+            if self.host.link_exists(link)? == present {
+                return Ok(());
+            }
+            if present && self.host.exited()? {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            if Instant::now() >= deadline {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+    }
+    fn replace_device(&mut self, expected: &Device, desired: &Device) -> io::Result<bool> {
+        if expected.link != desired.link
+            || expected.engine != desired.engine
+            || expected.up == desired.up
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        if desired.up {
+            if self.host.child().is_some() || self.host.link_exists(&desired.link)? {
+                return Ok(false);
+            }
+            let config = desired.config.take().ok_or(io::ErrorKind::InvalidData)?;
+            self.policy
+                .ensure_allowed(GuardedAction::StartEngine)
+                .map_err(io::Error::other)?;
+            self.host.spawn(desired.engine, &desired.link, config)?;
+            self.wait_link(&desired.link, true, self.start_limit)?;
+            return Ok(true);
+        }
+        // Only the own child is stopped. After a helper crash systemd has already ended
+        // the whole service cgroup; keep the journal while the link still exists.
+        match self.host.child() {
+            Some(link) if link != expected.link => return Err(io::ErrorKind::InvalidData.into()),
+            Some(_) => self.host.kill()?,
+            None => (),
+        }
+        self.wait_link(&expected.link, false, self.stop_limit)?;
+        Ok(true)
+    }
+}
+
+impl<H: Host> Backend for Linux<H> {
+    type Snapshot = Snapshot;
+    fn resource(value: &Snapshot) -> Resource {
+        match value {
+            Snapshot::Device(_) => Resource::Tun,
+            Snapshot::Net(net) => linux_net::resource(net),
+        }
+    }
+    fn capture(&self, target: &Snapshot) -> io::Result<Snapshot> {
+        match target {
+            Snapshot::Device(device) => {
+                if self.host.child().is_some() || self.host.link_exists(&device.link)? {
+                    return Err(io::ErrorKind::AlreadyExists.into());
+                }
+                Ok(Snapshot::Device(Device {
+                    engine: device.engine,
+                    link: device.link.clone(),
+                    up: false,
+                    config: RefCell::default(),
+                }))
+            }
+            Snapshot::Net(net) => Ok(Snapshot::Net(linux_net::capture(&self.host, net)?)),
+        }
+    }
+    fn replace(&mut self, expected: &Snapshot, desired: &Snapshot) -> io::Result<bool> {
+        self.policy
+            .ensure_allowed(GuardedAction::PrivilegedOperation)
+            .map_err(io::Error::other)?;
+        match (expected, desired) {
+            (Snapshot::Device(e), Snapshot::Device(d)) => self.replace_device(e, d),
+            (Snapshot::Net(e), Snapshot::Net(d)) => linux_net::replace(&mut self.host, e, d),
+            _ => Err(io::ErrorKind::InvalidData.into()),
+        }
+    }
+}
+
+/// Random link name, 13 bytes: within the 15-byte Linux limit.
+fn link_name(session: u32) -> String {
+    format!("bydlo{session:08x}")
+}
+
+/// Targets of one session in apply order: link, its addresses, routes, rules, DNS.
+fn targets(
+    engine: TunEngine,
+    link: String,
+    config: Secret<String>,
+    environment: Environment,
+) -> Vec<Snapshot> {
+    let families: &[Family] = if environment.ipv6 {
+        &[Family::V4, Family::V6]
+    } else {
+        &[Family::V4]
+    };
+    let mut nets = Vec::new();
+    if engine == TunEngine::Xray {
+        nets.extend(families.iter().map(|&family| {
+            Net::Address(Address {
+                link: link.clone(),
+                cidr: tun_addresses(family),
+                present: true,
+            })
+        }));
+    }
+    nets.extend(linux_net::full_tunnel(&link, POLICY, families));
+    nets.extend(linux_net::dns(
+        environment.dns,
+        &link,
+        &[IpAddr::V4(generate::DEVICE_DNS)],
+    ));
+    let device = Snapshot::Device(Device {
+        engine,
+        link,
+        up: true,
+        config: RefCell::new(Some(config)),
+    });
+    std::iter::once(device)
+        .chain(nets.into_iter().map(Snapshot::Net))
+        .collect()
+}
+
+impl<H: Host> Platform for Linux<H> {
+    fn alive(&self) -> bool {
+        match self.host.child() {
+            Some(link) => {
+                matches!(self.host.exited(), Ok(false))
+                    && matches!(self.host.link_exists(&link), Ok(true))
+            }
+            None => false,
+        }
+    }
+    fn plan(
+        &self,
+        engine: TunEngine,
+        version: &str,
+        config: &Config,
+    ) -> Result<Vec<Snapshot>, Refusal> {
+        let kind = match engine {
+            TunEngine::SingBox => Engine::SingBox,
+            TunEngine::Xray => Engine::Xray,
+            // Their Linux backends reuse linux_net but are not implemented yet.
+            TunEngine::AmneziaWg | TunEngine::OpenVpn => return Err(Refusal::Unsupported),
+        };
+        if H::version(engine).ok_or(Refusal::Component)? != version {
+            return Err(Refusal::VersionMismatch);
+        }
+        let link = link_name(getrandom::u32().map_err(|_| Refusal::Failed)?);
+        let checked = generate::linux_tun(kind, &config.0, &link, POLICY.mark)
+            .map_err(|_| Refusal::InvalidConfig)?;
+        Ok(targets(engine, link, checked, H::environment()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        dispatch::Services,
+        linux_net::{LinkDns, fake::Fake},
+        network::Network,
+    };
+    use bydlo_core::generate::{Mode, Routing};
+    use bydlo_ipc::Activity;
+    use bydlo_runtime::recovery::Lease;
+    use std::{cell::Cell, rc::Rc};
+
+    #[derive(Default)]
+    struct World {
+        net: Fake,
+        child: Option<String>,
+        exited: bool,
+        /// Simulate an engine that never creates its link.
+        silent: bool,
+        spawned: Vec<String>,
+    }
+    #[derive(Clone, Default)]
+    struct FakeHost(Rc<RefCell<World>>);
+    thread_local! {
+        static ENVIRONMENT: Cell<Environment> = const { Cell::new(Environment {
+            ipv6: true,
+            dns: DnsMode::Resolved,
+        }) };
+    }
+    impl System for FakeHost {
+        fn link_exists(&self, link: &str) -> io::Result<bool> {
+            self.0.borrow().net.link_exists(link)
+        }
+        fn address(&self, link: &str, cidr: &Cidr) -> io::Result<bool> {
+            self.0.borrow().net.address(link, cidr)
+        }
+        fn set_address(&mut self, link: &str, cidr: &Cidr, present: bool) -> io::Result<()> {
+            self.0.borrow_mut().net.set_address(link, cidr, present)
+        }
+        fn route(&self, route: &linux_net::Route) -> io::Result<bool> {
+            self.0.borrow().net.route(route)
+        }
+        fn table_used(&self, family: Family, table: u32) -> io::Result<bool> {
+            self.0.borrow().net.table_used(family, table)
+        }
+        fn set_route(&mut self, route: &linux_net::Route) -> io::Result<()> {
+            self.0.borrow_mut().net.set_route(route)
+        }
+        fn rule(&self, rule: &linux_net::Rule) -> io::Result<bool> {
+            self.0.borrow().net.rule(rule)
+        }
+        fn set_rule(&mut self, rule: &linux_net::Rule) -> io::Result<()> {
+            self.0.borrow_mut().net.set_rule(rule)
+        }
+        fn link_dns(&self, link: &str) -> io::Result<LinkDns> {
+            self.0.borrow().net.link_dns(link)
+        }
+        fn set_link_dns(&mut self, link: &str, settings: &LinkDns) -> io::Result<()> {
+            self.0.borrow_mut().net.set_link_dns(link, settings)
+        }
+        fn resolv_conf(&self) -> io::Result<String> {
+            self.0.borrow().net.resolv_conf()
+        }
+        fn set_resolv_conf(&mut self, contents: &str) -> io::Result<()> {
+            self.0.borrow_mut().net.set_resolv_conf(contents)
+        }
+    }
+    impl Launcher for FakeHost {
+        fn version(_: TunEngine) -> Option<String> {
+            Some("test".into())
+        }
+        fn environment() -> Environment {
+            ENVIRONMENT.with(Cell::get)
+        }
+        fn spawn(&mut self, _: TunEngine, link: &str, config: Secret<String>) -> io::Result<()> {
+            let mut world = self.0.borrow_mut();
+            world.spawned.push(config.expose().clone());
+            world.child = Some(link.to_owned());
+            world.exited = false;
+            if !world.silent {
+                world.net.links.insert(link.to_owned());
+            }
+            Ok(())
+        }
+        fn child(&self) -> Option<String> {
+            self.0.borrow().child.clone()
+        }
+        fn exited(&self) -> io::Result<bool> {
+            Ok(self.0.borrow().exited)
+        }
+        fn kill(&mut self) -> io::Result<()> {
+            let mut world = self.0.borrow_mut();
+            if let Some(link) = world.child.take() {
+                world.net.remove_link(&link);
+            }
+            Ok(())
+        }
+    }
+
+    fn config(engine: Engine) -> Config {
+        let p = bydlo_core::import::parse_link("https://user:fake-secret@example.org:443").unwrap();
+        let config = generate::generate(engine, &p, Mode::Tun, Routing::All).unwrap();
+        Config(config.expose().clone())
+    }
+    fn backend(host: &FakeHost) -> Linux<FakeHost> {
+        let mut linux = Linux::new(host.clone(), policy());
+        linux.start_limit = Duration::from_millis(100);
+        linux.stop_limit = Duration::from_millis(100);
+        linux
+    }
+    fn policy() -> SafetyPolicy {
+        SafetyPolicy::default()
+    }
+    fn clean(world: &World) -> bool {
+        world.net.links.iter().all(|l| l == "eth0")
+            && world.net.routes.iter().all(|r| r.link == "eth0")
+            && world.net.rules.is_empty()
+            && world.net.dns.is_empty()
+    }
+
+    #[test]
+    fn plan_refuses_unknown_versions_and_never_serializes_the_config() {
+        let request = config(Engine::SingBox);
+        let host = FakeHost::default();
+        let linux = backend(&host);
+        assert!(matches!(
+            linux.plan(TunEngine::SingBox, "other", &request),
+            Err(Refusal::VersionMismatch)
+        ));
+        assert!(matches!(
+            linux.plan(TunEngine::Xray, "test", &request),
+            Err(Refusal::InvalidConfig)
+        ));
+        let plan = linux.plan(TunEngine::SingBox, "test", &request).unwrap();
+        let text = serde_json::to_string(&plan).unwrap();
+        assert!(!text.contains("fake-secret"));
+        let restored: Vec<Snapshot> = serde_json::from_str(&text).unwrap();
+        let Snapshot::Device(device) = &restored[0] else {
+            panic!()
+        };
+        assert!(device.config.borrow().is_none());
+        assert!(device.link.starts_with("bydlo") && device.link.len() == 13);
+    }
+
+    #[test]
+    fn xray_session_adds_addresses_and_stop_restores_everything() {
+        let host = FakeHost::default();
+        host.0.borrow_mut().net.links.insert("eth0".into());
+        let dir = tempfile::tempdir().unwrap();
+        let mut net = Network::open(dir.path(), backend(&host), policy()).unwrap();
+        net.start_tun(TunEngine::Xray, "test", &config(Engine::Xray))
+            .unwrap();
+        {
+            let world = host.0.borrow();
+            assert_eq!(world.net.addresses.len(), 2);
+            assert_eq!(world.net.rules.len(), 4);
+            assert_eq!(world.net.routes.len(), 2);
+            assert_eq!(world.net.dns.len(), 1);
+            assert!(world.spawned[0].contains("\"mark\":25209"));
+        }
+        assert!(Services::alive(&net));
+        let journal = std::fs::read_to_string(dir.path().join("rollback.json")).unwrap();
+        assert!(!journal.contains("fake-secret"));
+        net.stop_tun().unwrap();
+        assert!(clean(&host.0.borrow()));
+        assert!(host.0.borrow().child.is_none());
+    }
+
+    #[test]
+    fn partial_start_rolls_back_every_applied_change() {
+        for failing_write in 1..=6 {
+            let host = FakeHost::default();
+            host.0.borrow_mut().net.fail_after = Some(failing_write);
+            let dir = tempfile::tempdir().unwrap();
+            let mut net = Network::open(dir.path(), backend(&host), policy()).unwrap();
+            assert_eq!(
+                net.start_tun(TunEngine::SingBox, "test", &config(Engine::SingBox)),
+                Err(Refusal::Failed),
+                "write {failing_write}"
+            );
+            assert_eq!(net.activity(), Activity::Idle);
+            let world = host.0.borrow();
+            assert!(clean(&world), "write {failing_write}: {:?}", world.net);
+            assert!(world.child.is_none());
+        }
+    }
+
+    #[test]
+    fn engine_without_link_fails_the_start_and_is_stopped() {
+        let host = FakeHost::default();
+        host.0.borrow_mut().silent = true;
+        let dir = tempfile::tempdir().unwrap();
+        let mut net = Network::open(dir.path(), backend(&host), policy()).unwrap();
+        assert_eq!(
+            net.start_tun(TunEngine::SingBox, "test", &config(Engine::SingBox)),
+            Err(Refusal::Failed)
+        );
+        assert!(host.0.borrow().child.is_none());
+        assert_eq!(net.activity(), Activity::Idle);
+    }
+
+    #[test]
+    fn recovery_after_a_crash_is_idempotent_and_keeps_foreign_dns() {
+        ENVIRONMENT.with(|e| {
+            e.set(Environment {
+                ipv6: false,
+                dns: DnsMode::File,
+            })
+        });
+        let host = FakeHost::default();
+        host.0.borrow_mut().net.resolv_conf = "nameserver 192.168.1.1\n".into();
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let plan = backend(&host)
+                .plan(TunEngine::SingBox, "test", &config(Engine::SingBox))
+                .unwrap();
+            let mut lease = Lease::open(dir.path(), backend(&host)).unwrap();
+            lease.apply(plan).unwrap();
+            // The helper dies without rollback; systemd ends the engine with its cgroup.
+        }
+        {
+            let mut world = host.0.borrow_mut();
+            assert!(world.net.resolv_conf.contains("nameserver 1.1.1.1"));
+            let link = world.child.take().unwrap();
+            world.net.remove_link(&link);
+        }
+        let restarted = FakeHost(Rc::clone(&host.0));
+        let mut net = Network::open(dir.path(), backend(&restarted), policy()).unwrap();
+        assert_eq!(net.activity(), Activity::Idle);
+        assert!(clean(&host.0.borrow()));
+        assert_eq!(host.0.borrow().net.resolv_conf, "nameserver 192.168.1.1\n");
+        let writes = host.0.borrow().net.writes;
+        net.restore_network().unwrap();
+        net.restore_network().unwrap();
+        assert_eq!(host.0.borrow().net.writes, writes);
+        ENVIRONMENT.with(|e| {
+            e.set(Environment {
+                ipv6: true,
+                dns: DnsMode::Resolved,
+            })
+        });
+    }
+
+    #[test]
+    fn surviving_link_keeps_the_journal_until_it_is_gone() {
+        let host = FakeHost::default();
+        let dir = tempfile::tempdir().unwrap();
+        let link;
+        {
+            let plan = backend(&host)
+                .plan(TunEngine::SingBox, "test", &config(Engine::SingBox))
+                .unwrap();
+            let mut lease = Lease::open(dir.path(), backend(&host)).unwrap();
+            lease.apply(plan).unwrap();
+            link = host.0.borrow_mut().child.take().unwrap();
+        }
+        // The link outlived the helper: a foreign process may hold it. Do not delete it.
+        let mut net = Network::open(dir.path(), backend(&host), policy()).unwrap();
+        assert_eq!(net.activity(), Activity::Recovering);
+        assert!(host.0.borrow().net.links.contains(&link));
+        assert!(host.0.borrow().net.rules.is_empty());
+        assert_eq!(
+            net.start_tun(TunEngine::SingBox, "test", &config(Engine::SingBox)),
+            Err(Refusal::Busy)
+        );
+        host.0.borrow_mut().net.remove_link(&link);
+        net.restore_network().unwrap();
+        assert_eq!(net.activity(), Activity::Idle);
+        assert!(clean(&host.0.borrow()));
+    }
+
+    #[test]
+    fn foreign_policy_state_is_refused_and_left_alone() {
+        let host = FakeHost::default();
+        let foreign = linux_net::Route {
+            table: POLICY.table,
+            destination: Cidr {
+                addr: IpAddr::from([10, 0, 0, 0]),
+                prefix: 8,
+            },
+            link: "eth0".into(),
+            present: true,
+        };
+        {
+            let mut world = host.0.borrow_mut();
+            world.net.links.insert("eth0".into());
+            world.net.routes.push(foreign.clone());
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut net = Network::open(dir.path(), backend(&host), policy()).unwrap();
+        assert_eq!(
+            net.start_tun(TunEngine::SingBox, "test", &config(Engine::SingBox)),
+            Err(Refusal::Failed)
+        );
+        let world = host.0.borrow();
+        assert_eq!(world.net.routes, [foreign]);
+        assert_eq!(world.net.links.len(), 1);
+        assert!(world.child.is_none());
+    }
+}

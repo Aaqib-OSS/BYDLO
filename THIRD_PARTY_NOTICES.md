@@ -13,6 +13,9 @@ BYDLO распространяется по лицензии GPL-3.0-or-later.
 Трей реализован через tray-icon (MIT OR Apache-2.0) и ksni (Unlicense),
 буфер обмена через arboard (MIT OR Apache-2.0), выбор файла через rfd (MIT).
 Для разбора ответов StatsService Xray используются [prost и prost-derive](https://github.com/tokio-rs/prost) (Apache-2.0).
+Helper на Linux управляет маршрутами и правилами через [netlink-packet-route, netlink-packet-core
+и netlink-sys](https://github.com/rust-netlink) (MIT), а настройками systemd-resolved —
+через [zbus](https://github.com/dbus2/zbus) (MIT).
 В Windows clipboard-win и error-code используют Boost Software License 1.0.
 
 Движки и инструменты, которыми будет управлять 0.9, — отдельные upstream-программы, которые BYDLO не переписывает
