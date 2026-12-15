@@ -1,0 +1,431 @@
+//! Windows operating system access for AmneziaWG sessions (ADR-0011).
+//!
+//! The daemon is the verified upstream `amneziawg-go` from the protected installation tree.
+//! It creates a Wintun adapter with the session name and a UAPI pipe that only Administrators
+//! and SYSTEM can create. Addresses, routes and DNS go only to that adapter. The only change
+//! outside it is a bypass host route that the journal records first (see `awg`).
+#![allow(unsafe_code)]
+use bydlo_core::{
+    generate::{AmneziaWg, Prefix},
+    profile::Secret,
+};
+use bydlo_helper::awg::{Bypass, Os};
+use bydlo_runtime::{
+    components::{Id, Package},
+    safety::{GuardedAction, SafetyPolicy},
+};
+use process_wrap::std::{ChildWrapper, CommandWrap, CreationFlags, JobObject, KillOnDrop};
+use std::{
+    io::{self, Read, Write},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    path::PathBuf,
+    process::Stdio,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+use windows_sys::Win32::{
+    Foundation::{ERROR_NOT_FOUND, ERROR_OBJECT_ALREADY_EXISTS, NO_ERROR, WIN32_ERROR},
+    NetworkManagement::{IpHelper::*, Ndis::NET_LUID_LH},
+    Networking::WinSock::{
+        AF_INET, AF_INET6, IN_ADDR, IN_ADDR_0, IN6_ADDR, IN6_ADDR_0, IpDadStatePreferred,
+        MIB_IPPROTO_NETMGMT, SOCKADDR_IN, SOCKADDR_IN6, SOCKADDR_INET,
+    },
+};
+
+const PIPE: &str = r"\\.\pipe\ProtectedPrefix\Administrators\AmneziaWG\";
+/// Low interface metric so the tunnel's DNS servers are preferred while it is up.
+const METRIC: u32 = 5;
+
+struct Running {
+    name: String,
+    child: Box<dyn ChildWrapper>,
+    _files: tempfile::TempDir,
+}
+pub(super) struct WindowsAwg {
+    dir: PathBuf,
+    running: Option<Running>,
+}
+impl WindowsAwg {
+    pub(super) fn new(dir: PathBuf) -> Self {
+        Self { dir, running: None }
+    }
+}
+
+fn guard(action: GuardedAction) -> io::Result<()> {
+    SafetyPolicy::from_process()
+        .ensure_allowed(action)
+        .map_err(io::Error::other)
+}
+fn check(code: WIN32_ERROR) -> io::Result<()> {
+    if code == NO_ERROR {
+        Ok(())
+    } else {
+        Err(io::Error::from_raw_os_error(code as i32))
+    }
+}
+fn sockaddr(ip: IpAddr) -> SOCKADDR_INET {
+    let mut out = SOCKADDR_INET::default();
+    match ip {
+        IpAddr::V4(v4) => {
+            out.Ipv4 = SOCKADDR_IN {
+                sin_family: AF_INET,
+                sin_addr: IN_ADDR {
+                    S_un: IN_ADDR_0 {
+                        S_addr: u32::from_ne_bytes(v4.octets()),
+                    },
+                },
+                ..Default::default()
+            }
+        }
+        IpAddr::V6(v6) => {
+            out.Ipv6 = SOCKADDR_IN6 {
+                sin6_family: AF_INET6,
+                sin6_addr: IN6_ADDR {
+                    u: IN6_ADDR_0 { Byte: v6.octets() },
+                },
+                ..Default::default()
+            }
+        }
+    }
+    out
+}
+fn ip_of(addr: &SOCKADDR_INET) -> Option<IpAddr> {
+    // SAFETY: si_family is shared by every union member and selects the valid one.
+    unsafe {
+        match addr.si_family {
+            AF_INET => Some(IpAddr::V4(Ipv4Addr::from(
+                addr.Ipv4.sin_addr.S_un.S_addr.to_ne_bytes(),
+            ))),
+            AF_INET6 => Some(IpAddr::V6(Ipv6Addr::from(addr.Ipv6.sin6_addr.u.Byte))),
+            _ => None,
+        }
+    }
+}
+fn unspecified(ip: IpAddr) -> IpAddr {
+    if ip.is_ipv4() {
+        Ipv4Addr::UNSPECIFIED.into()
+    } else {
+        Ipv6Addr::UNSPECIFIED.into()
+    }
+}
+fn route_row(destination: Prefix, gateway: IpAddr, luid: u64) -> MIB_IPFORWARD_ROW2 {
+    let mut row = MIB_IPFORWARD_ROW2::default();
+    // SAFETY: row is a valid, writable MIB_IPFORWARD_ROW2.
+    unsafe { InitializeIpForwardEntry(&mut row) };
+    row.InterfaceLuid = NET_LUID_LH { Value: luid };
+    row.DestinationPrefix = IP_ADDRESS_PREFIX {
+        Prefix: sockaddr(destination.ip),
+        PrefixLength: destination.bits,
+    };
+    row.NextHop = sockaddr(gateway);
+    row.Metric = 0;
+    row.Protocol = MIB_IPPROTO_NETMGMT;
+    row
+}
+fn bypass_row(route: &Bypass) -> MIB_IPFORWARD_ROW2 {
+    route_row(
+        Prefix::host(route.destination),
+        route.gateway,
+        route.interface,
+    )
+}
+fn luid(name: &str) -> io::Result<Option<u64>> {
+    let alias: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let mut luid = NET_LUID_LH::default();
+    // SAFETY: alias is NUL terminated, luid is a valid out parameter. No mutation.
+    match unsafe { ConvertInterfaceAliasToLuid(alias.as_ptr(), &mut luid) } {
+        NO_ERROR => Ok(Some(unsafe { luid.Value })),
+        87 | ERROR_NOT_FOUND => Ok(None), // ERROR_INVALID_PARAMETER: unknown alias
+        code => Err(io::Error::from_raw_os_error(code as i32)),
+    }
+}
+fn pipe_server_pid(pipe: &std::fs::File) -> io::Result<u32> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
+    let mut pid = 0;
+    // SAFETY: the open pipe outlives the call and pid is a valid out parameter.
+    if unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &mut pid) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(pid)
+}
+
+impl WindowsAwg {
+    /// Open the UAPI pipe of the daemon this helper started, never a squatter's.
+    fn pipe(&self, name: &str) -> io::Result<std::fs::File> {
+        let job = self
+            .running
+            .as_ref()
+            .filter(|job| job.name == name)
+            .ok_or(io::ErrorKind::NotFound)?;
+        let pipe = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(format!("{PIPE}{name}"))?;
+        if pipe_server_pid(&pipe)? != job.child.id() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(pipe)
+    }
+    fn exited(&self) -> bool {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::{
+            Foundation::WAIT_TIMEOUT, System::Threading::WaitForSingleObject,
+        };
+        let Some(child) = self
+            .running
+            .as_ref()
+            .and_then(|job| job.child.try_inner_child())
+        else {
+            return true;
+        };
+        // SAFETY: the live child owns this handle, and a zero timeout never blocks.
+        unsafe { WaitForSingleObject(child.as_raw_handle(), 0) != WAIT_TIMEOUT }
+    }
+    fn metric(luid: u64, family: u16) -> io::Result<()> {
+        let mut row = MIB_IPINTERFACE_ROW::default();
+        // SAFETY: row is a valid, writable MIB_IPINTERFACE_ROW for each call.
+        unsafe { InitializeIpInterfaceEntry(&mut row) };
+        row.Family = family;
+        row.InterfaceLuid = NET_LUID_LH { Value: luid };
+        check(unsafe { GetIpInterfaceEntry(&mut row) })?;
+        row.UseAutomaticMetric = false;
+        row.Metric = METRIC;
+        row.SitePrefixLength = 0;
+        check(unsafe { SetIpInterfaceEntry(&mut row) })
+    }
+    fn dns(luid: u64, servers: &[IpAddr], ipv6: bool) -> io::Result<()> {
+        let list: Vec<String> = servers
+            .iter()
+            .filter(|ip| ip.is_ipv6() == ipv6)
+            .map(ToString::to_string)
+            .collect();
+        if list.is_empty() {
+            return Ok(());
+        }
+        let mut wide: Vec<u16> = list.join(",").encode_utf16().chain([0]).collect();
+        let mut guid = windows_sys::core::GUID::default();
+        let luid = NET_LUID_LH { Value: luid };
+        // SAFETY: luid and guid are valid for the call.
+        check(unsafe { ConvertInterfaceLuidToGuid(&luid, &mut guid) })?;
+        let settings = DNS_INTERFACE_SETTINGS {
+            Version: DNS_INTERFACE_SETTINGS_VERSION1,
+            Flags: u64::from(DNS_SETTING_NAMESERVER | if ipv6 { DNS_SETTING_IPV6 } else { 0 }),
+            NameServer: wide.as_mut_ptr(),
+            ..Default::default()
+        };
+        // SAFETY: settings and the NUL terminated server list outlive the call.
+        check(unsafe { SetInterfaceDnsSettings(guid, &settings) })
+    }
+}
+
+impl Os for WindowsAwg {
+    fn best_route(&self, destination: IpAddr) -> io::Result<Option<Bypass>> {
+        let target = sockaddr(destination);
+        let mut row = MIB_IPFORWARD_ROW2::default();
+        let mut source = SOCKADDR_INET::default();
+        // SAFETY: read only; every pointer is valid for the call or null where optional.
+        let code = unsafe {
+            GetBestRoute2(
+                std::ptr::null(),
+                0,
+                std::ptr::null(),
+                &target,
+                0,
+                &mut row,
+                &mut source,
+            )
+        };
+        if code == ERROR_NOT_FOUND {
+            return Ok(None);
+        }
+        check(code)?;
+        let gateway = ip_of(&row.NextHop).unwrap_or_else(|| unspecified(destination));
+        Ok(Some(Bypass {
+            destination,
+            gateway,
+            // SAFETY: Value is the plain 64-bit view of the LUID union.
+            interface: unsafe { row.InterfaceLuid.Value },
+        }))
+    }
+    fn route_present(&self, route: &Bypass) -> io::Result<bool> {
+        let mut row = bypass_row(route);
+        // SAFETY: row holds the lookup keys and is writable. No mutation.
+        match unsafe { GetIpForwardEntry2(&mut row) } {
+            NO_ERROR => Ok(true),
+            ERROR_NOT_FOUND => Ok(false),
+            code => Err(io::Error::from_raw_os_error(code as i32)),
+        }
+    }
+    fn add_route(&mut self, route: &Bypass) -> io::Result<()> {
+        guard(GuardedAction::PrivilegedOperation)?;
+        // SAFETY: row is fully initialized.
+        check(unsafe { CreateIpForwardEntry2(&bypass_row(route)) })
+    }
+    fn delete_route(&mut self, route: &Bypass) -> io::Result<()> {
+        guard(GuardedAction::PrivilegedOperation)?;
+        // SAFETY: row is fully initialized and names exactly the journaled route.
+        check(unsafe { DeleteIpForwardEntry2(&bypass_row(route)) })
+    }
+    fn adapter_present(&self, name: &str) -> io::Result<bool> {
+        Ok(luid(name)?.is_some())
+    }
+    fn start(&mut self, name: &str) -> io::Result<()> {
+        guard(GuardedAction::PrivilegedOperation)?;
+        guard(GuardedAction::StartEngine)?;
+        if self.running.is_some() || luid(name)?.is_some() {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        let package = Package::current(Id::AmneziaWg).map_err(io::Error::other)?;
+        // A fresh directory prevents reuse of an unverified extracted binary.
+        let files = tempfile::tempdir_in(self.dir.join("helper-state"))?;
+        let binary = package
+            .install_offline(files.path(), &self.dir)
+            .map_err(io::Error::other)?;
+        // Wintun is loaded from the daemon's own directory.
+        let cwd = binary.path().parent().ok_or(io::ErrorKind::InvalidInput)?;
+        let mut cmd = CommandWrap::with_new(binary.path(), |c| {
+            c.arg(name)
+                .current_dir(cwd)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+        });
+        cmd.wrap(CreationFlags(0x08000000))
+            .wrap(JobObject)
+            .wrap(KillOnDrop);
+        let child = cmd.spawn()?;
+        self.running = Some(Running {
+            name: name.to_owned(),
+            child,
+            _files: files,
+        });
+        let deadline = Instant::now() + Duration::from_secs(6);
+        loop {
+            if self.exited() {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            if luid(name)?.is_some() && self.pipe(name).is_ok() {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+    }
+    fn set(&mut self, name: &str, uapi: &Secret<String>) -> io::Result<()> {
+        guard(GuardedAction::PrivilegedOperation)?;
+        let mut pipe = self.pipe(name)?;
+        let request = format!("set=1\n{}\n", uapi.expose());
+        let (done, result) = mpsc::channel();
+        // Bound the exchange even if the daemon never answers; rollback then stops it.
+        std::thread::Builder::new().spawn(move || {
+            let mut exchange = || -> io::Result<String> {
+                pipe.write_all(request.as_bytes())?;
+                let mut reply = Vec::new();
+                let mut byte = [0; 1];
+                while !reply.ends_with(b"\n\n") && reply.len() < 4096 {
+                    if pipe.read(&mut byte)? == 0 {
+                        break;
+                    }
+                    reply.push(byte[0]);
+                }
+                Ok(String::from_utf8_lossy(&reply).into_owned())
+            };
+            let _ = done.send(exchange());
+        })?;
+        let reply = result
+            .recv_timeout(Duration::from_secs(3))
+            .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
+        if reply != "errno=0\n\n" {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(())
+    }
+    fn configure(&mut self, name: &str, device: &AmneziaWg) -> io::Result<()> {
+        guard(GuardedAction::PrivilegedOperation)?;
+        if self.running.as_ref().is_none_or(|job| job.name != name) {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        let luid = luid(name)?.ok_or(io::ErrorKind::NotFound)?;
+        let ipv4 = device.addresses.iter().any(|a| a.ip.is_ipv4());
+        let ipv6 = device.addresses.iter().any(|a| a.ip.is_ipv6());
+        for address in &device.addresses {
+            let mut row = MIB_UNICASTIPADDRESS_ROW::default();
+            // SAFETY: row is a valid, writable MIB_UNICASTIPADDRESS_ROW.
+            unsafe { InitializeUnicastIpAddressEntry(&mut row) };
+            row.InterfaceLuid = NET_LUID_LH { Value: luid };
+            row.Address = sockaddr(address.ip);
+            row.OnLinkPrefixLength = address.bits;
+            row.DadState = IpDadStatePreferred;
+            match unsafe { CreateUnicastIpAddressEntry(&row) } {
+                NO_ERROR | ERROR_OBJECT_ALREADY_EXISTS => (),
+                code => return Err(io::Error::from_raw_os_error(code as i32)),
+            }
+        }
+        for (family, used) in [(AF_INET, ipv4), (AF_INET6, ipv6)] {
+            if used {
+                Self::metric(luid, family)?;
+            }
+        }
+        // Routes of a family without an address on this adapter cannot carry traffic.
+        for route in device
+            .routes
+            .iter()
+            .filter(|r| if r.ip.is_ipv4() { ipv4 } else { ipv6 })
+        {
+            let row = route_row(*route, unspecified(route.ip), luid);
+            match unsafe { CreateIpForwardEntry2(&row) } {
+                NO_ERROR | ERROR_OBJECT_ALREADY_EXISTS => (),
+                code => return Err(io::Error::from_raw_os_error(code as i32)),
+            }
+        }
+        Self::dns(luid, &device.dns, false)?;
+        Self::dns(luid, &device.dns, true)
+    }
+    fn stop(&mut self, name: &str) -> io::Result<()> {
+        guard(GuardedAction::PrivilegedOperation)?;
+        // Only a live handle proves ownership. After a service crash the kernel closes the
+        // job and Wintun removes the adapter; wait for that, never kill a stored PID.
+        if let Some(job) = self.running.as_mut() {
+            if job.name != name {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            if job.child.try_wait()?.is_none() {
+                job.child.start_kill()?;
+            }
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while job.child.try_wait()?.is_none() {
+                if Instant::now() >= deadline {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            self.running.take();
+        }
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while luid(name)?.is_some() {
+            if Instant::now() >= deadline {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        Ok(())
+    }
+    fn running(&self) -> bool {
+        !self.exited()
+            && self
+                .running
+                .as_ref()
+                .is_some_and(|job| matches!(luid(&job.name), Ok(Some(_))))
+    }
+    fn version(&self) -> Option<String> {
+        Package::current(Id::AmneziaWg)
+            .ok()
+            .map(|p| p.version().to_owned())
+    }
+    fn session(&self) -> io::Result<u64> {
+        getrandom::u64().map_err(io::Error::other)
+    }
+}

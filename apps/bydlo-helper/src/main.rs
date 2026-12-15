@@ -10,6 +10,8 @@
 //! development or Mock session. Unsupported platforms refuse changes.
 
 #[cfg(windows)]
+mod windows_awg;
+#[cfg(windows)]
 mod windows_tun;
 #[cfg(windows)]
 mod windows_zapret;
