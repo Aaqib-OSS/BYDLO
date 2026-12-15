@@ -2,6 +2,41 @@ import { ComboBox, LineEdit, ListView, ScrollView, Palette } from "std-widgets.s
 
 export enum Language { ru, en }
 
+export enum Phase { idle, connecting, connected, stopping }
+
+export enum Notice {
+    none,
+    invalid-subscription,
+    read-failed,
+    invalid-qr,
+    entries-skipped,
+    engine-missing,
+    safety-lock,
+    connection-failed,
+    download-failed,
+    preferences-save-failed,
+    telegram-unavailable,
+    link-copied,
+    proxy-recovery-required,
+    profile-limit,
+    vault-locked,
+    profile-recovery-required,
+    profile-storage-failed,
+    duplicate-profiles,
+    profiles-changed,
+    profiles-added,
+    openvpn-rejected,
+    driver-required,
+    openvpn-unsupported,
+    openvpn-missing,
+    driver-install-failed,
+    driver-installed,
+    invalid-login,
+    helper-required,
+    zapret-failed,
+    language-switch-failed,
+}
+
 export struct ProfileRow {
     name: string,
     protocol: string,
@@ -156,7 +191,7 @@ export component Desktop inherits Window {
     in property <string> openvpn-version;
     in property <string> local-proxy;
     out property <string> tray-open: @tr("Open");
-    out property <string> tray-toggle: phase == 0 ? @tr("Connect") : @tr("Disconnect");
+    out property <string> tray-toggle: phase == Phase.idle ? @tr("Connect") : @tr("Disconnect");
     out property <string> tray-quit: @tr("Quit");
     in-out property <int> theme;
     in-out property <int> accent;
@@ -187,17 +222,21 @@ export component Desktop inherits Window {
     in property <[string]> zap-strategies;
     in-out property <int> zap-strategy;
     in-out property <int> zap-game;
-    in property <int> phase;
+    in property <Phase> phase;
     in property <bool> loading;
     in property <bool> tool-busy;
     in property <string> elapsed;
     in property <string> received;
     in property <string> sent;
-    private property <bool> waiting: phase == 1 || phase == 3 || downloading;
-    private property <bool> failed: phase == 0 && (failure == 5 || failure == 6 || failure == 7 || failure == 12);
+    private property <bool> waiting: phase == Phase.connecting || phase == Phase.stopping || downloading;
+    out property <bool> connection-error: notice == Notice.engine-missing || notice == Notice.safety-lock
+        || notice == Notice.connection-failed || notice == Notice.proxy-recovery-required;
+    private property <bool> informational: notice == Notice.entries-skipped || notice == Notice.link-copied
+        || notice == Notice.duplicate-profiles || notice == Notice.profiles-added || notice == Notice.driver-installed;
+    private property <bool> failed: phase == Phase.idle && connection-error;
     private property <color> danger: dark ? #ff9189 : #aa322a;
     private property <color> pending: dark ? #e5bc77 : #925908;
-    in-out property <int> failure;
+    in-out property <Notice> notice;
     in property <bool> tg;
     in property <bool> installed-sb;
     in property <bool> installed-xr;
@@ -227,45 +266,47 @@ export component Desktop inherits Window {
     private property <color> line: dark ? #2a2a31 : #dedee4;
     private property <color> accent-color: accent == 1 ? #08725f : accent == 2 ? #954523 : #6d50cf;
     private property <color> highlight: !dark ? accent-color : accent == 1 ? #71cfb7 : accent == 2 ? #eab293 : #b29bff;
-    private property <color> ring: failed ? danger : waiting ? pending : phase == 2 ? highlight : dark ? #d5d2df : #65636f;
+    private property <color> ring: failed ? danger : waiting ? pending : phase == Phase.connected ? highlight : dark ? #d5d2df : #65636f;
     private property <[string]> pages: [@tr("VPN"), @tr("Tools"), @tr("Settings")];
     private property <[image]> symbols: [@image-url("../../ui/icons/vpn.svg"), @image-url("../../ui/icons/tools.svg"), @image-url("../../ui/icons/settings.svg")];
-    out property <string> status: [@tr("Disconnected"), @tr("Connecting…"), @tr("Connected"), @tr("Stopping…")][phase];
-    out property <bool> can-toggle: phase != 3 && (phase != 0 || (!loading && !downloading && selected >= 0 && selected < profiles.length));
+    out property <string> status: phase == Phase.connecting ? @tr("Connecting…") :
+        phase == Phase.connected ? @tr("Connected") :
+        phase == Phase.stopping ? @tr("Stopping…") : @tr("Disconnected");
+    out property <bool> can-toggle: phase != Phase.stopping && (phase != Phase.idle || (!loading && !downloading && selected >= 0 && selected < profiles.length));
     background: canvas;
     animate background { duration: 160ms; }
-    private property <[string]> errors: [
-        "",
-        @tr("Check the link or subscription."),
-        @tr("Cannot read file or clipboard."),
-        @tr("Choose a PNG or JPEG with one QR code."),
-        @tr("Duplicate or invalid entries skipped."),
-        @tr("Install sing-box or Xray in Settings."),
-        @tr("Disabled by development safety lock."),
-        @tr("Connection failed. Check profile and local port."),
-        @tr("Download or checksum verification failed."),
-        @tr("Could not save preferences."),
-        @tr("Telegram proxy unavailable."),
-        @tr("Link copied."),
-        @tr("Proxy recovery required. Run bydlo settings restore-network."),
-        @tr("Profile limit reached."),
-        @tr("Cannot unlock profiles. Check the system keyring."),
-        @tr("Profile recovery required. The original files are unchanged."),
-        @tr("Cannot read or save profiles. Check the data directory."),
-        @tr("These profiles already exist."),
-        @tr("Profiles changed on disk. Reopen the app before importing."),
-        @tr("Profiles added. Selection unchanged."),
-        @tr("OpenVPN file refused: scripts, plugins, external files or unsupported directives."),
-        @tr("Install the OpenVPN DCO driver in Settings first."),
-        @tr("OpenVPN is not available on this platform yet."),
-        @tr("The OpenVPN component is missing from the helper installation."),
-        @tr("Driver setup failed. If Windows asked for a restart, restart and try again."),
-        @tr("OpenVPN DCO driver installed."),
-        @tr("OpenVPN login is missing or contains unsupported characters."),
-        @tr("Install the BYDLO helper service to use device mode and OpenVPN."),
-        @tr("Zapret did not start. Install the helper and turn off device mode."),
-        @tr("Could not switch language.")
-    ];
+    private property <string> notice-text: {
+        if notice == Notice.invalid-subscription { return @tr("Check the link or subscription."); }
+        if notice == Notice.read-failed { return @tr("Cannot read file or clipboard."); }
+        if notice == Notice.invalid-qr { return @tr("Choose a PNG or JPEG with one QR code."); }
+        if notice == Notice.entries-skipped { return @tr("Duplicate or invalid entries skipped."); }
+        if notice == Notice.engine-missing { return @tr("Install sing-box or Xray in Settings."); }
+        if notice == Notice.safety-lock { return @tr("Disabled by development safety lock."); }
+        if notice == Notice.connection-failed { return @tr("Connection failed. Check profile and local port."); }
+        if notice == Notice.download-failed { return @tr("Download or checksum verification failed."); }
+        if notice == Notice.preferences-save-failed { return @tr("Could not save preferences."); }
+        if notice == Notice.telegram-unavailable { return @tr("Telegram proxy unavailable."); }
+        if notice == Notice.link-copied { return @tr("Link copied."); }
+        if notice == Notice.proxy-recovery-required { return @tr("Proxy recovery required. Run bydlo settings restore-network."); }
+        if notice == Notice.profile-limit { return @tr("Profile limit reached."); }
+        if notice == Notice.vault-locked { return @tr("Cannot unlock profiles. Check the system keyring."); }
+        if notice == Notice.profile-recovery-required { return @tr("Profile recovery required. The original files are unchanged."); }
+        if notice == Notice.profile-storage-failed { return @tr("Cannot read or save profiles. Check the data directory."); }
+        if notice == Notice.duplicate-profiles { return @tr("These profiles already exist."); }
+        if notice == Notice.profiles-changed { return @tr("Profiles changed on disk. Reopen the app before importing."); }
+        if notice == Notice.profiles-added { return @tr("Profiles added. Selection unchanged."); }
+        if notice == Notice.openvpn-rejected { return @tr("OpenVPN file refused: scripts, plugins, external files or unsupported directives."); }
+        if notice == Notice.driver-required { return @tr("Install the OpenVPN DCO driver in Settings first."); }
+        if notice == Notice.openvpn-unsupported { return @tr("OpenVPN is not available on this platform yet."); }
+        if notice == Notice.openvpn-missing { return @tr("The OpenVPN component is missing from the helper installation."); }
+        if notice == Notice.driver-install-failed { return @tr("Driver setup failed. If Windows asked for a restart, restart and try again."); }
+        if notice == Notice.driver-installed { return @tr("OpenVPN DCO driver installed."); }
+        if notice == Notice.invalid-login { return @tr("OpenVPN login is missing or contains unsupported characters."); }
+        if notice == Notice.helper-required { return @tr("Install the BYDLO helper service to use device mode and OpenVPN."); }
+        if notice == Notice.zapret-failed { return @tr("Zapret did not start. Install the helper and turn off device mode."); }
+        if notice == Notice.language-switch-failed { return @tr("Could not switch language."); }
+        return "";
+    }
     VerticalLayout {
         x: 0px; y: 0px; width: root.width; height: root.height;
         HorizontalLayout {
@@ -294,7 +335,7 @@ export component Desktop inherits Window {
                 }
             }
             Rectangle { horizontal-stretch: 1; }
-            if root.page != 0 && root.phase != 0 : Text {
+            if root.page != 0 && root.phase != Phase.idle : Text {
                 text: root.status; color: root.highlight; font-size: 12px; vertical-alignment: center;
             }
             if root.mock || root.safe : Text {
@@ -317,15 +358,15 @@ export component Desktop inherits Window {
                         width: root.wide ? min(220px, parent.width * 0.54, parent.height * 0.52) : min(184px, parent.height - 74px);
                         height: self.width;
                         x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height - (root.wide && root.phase == 2 ? 108px : 42px)) / 2;
+                        y: (parent.height - self.height - (root.wide && root.phase == Phase.connected ? 108px : 42px)) / 2;
                         foreground: root.ink; ink: root.ring; canvas: root.canvas; glow: root.waiting || root.failed ? root.ring : root.highlight;
                         busy: root.waiting;
                         empty: root.profiles.length == 0;
-                        enabled: root.can-toggle || (self.empty && !root.loading && !root.waiting && root.phase == 0);
+                        enabled: root.can-toggle || (self.empty && !root.loading && !root.waiting && root.phase == Phase.idle);
                         label: root.loading && self.empty ? @tr("Profiles…") :
                             root.failed ? @tr("Retry") :
-                            root.phase == 3 ? root.status : root.phase == 1 ? @tr("Cancel") :
-                            root.phase == 2 ? @tr("Disconnect") :
+                            root.phase == Phase.stopping ? root.status : root.phase == Phase.connecting ? @tr("Cancel") :
+                            root.phase == Phase.connected ? @tr("Disconnect") :
                             self.empty ? @tr("Paste link") : @tr("Connect");
                         activate => { if self.empty { root.import-source(0); } else { root.toggle(); } }
                     }
@@ -334,19 +375,19 @@ export component Desktop inherits Window {
                         alignment: center; spacing: 8px;
                         Rectangle {
                             width: 6px; height: 6px; border-radius: 3px; y: 7px;
-                            background: root.phase == 0 && !root.failed && !root.waiting ? root.muted : root.ring;
+                            background: root.phase == Phase.idle && !root.failed && !root.waiting ? root.muted : root.ring;
                             animate background { duration: 180ms; }
                         }
                         Text {
                             text: root.loading && root.profiles.length == 0 ? @tr("Updating profiles…") :
                                 root.failed ? @tr("Connection error") :
                                 root.downloading ? @tr("Downloading component…") :
-                                root.phase == 3 ? @tr("Please wait") : root.status;
-                            color: root.phase == 0 && !root.failed && !root.waiting ? root.muted : root.ring;
+                                root.phase == Phase.stopping ? @tr("Please wait") : root.status;
+                            color: root.phase == Phase.idle && !root.failed && !root.waiting ? root.muted : root.ring;
                             font-size: 13px; vertical-alignment: center;
                         }
                     }
-                    if root.wide && root.phase == 2 : SessionSummary {
+                    if root.wide && root.phase == Phase.connected : SessionSummary {
                         y: parent.height - 96px;
                         x: 12px; width: parent.width - 24px;
                         elapsed: root.elapsed; received: root.received; sent: root.sent;
@@ -440,11 +481,11 @@ export component Desktop inherits Window {
                             for profile[i] in root.profiles : Command {
                                 height: root.wide ? 64px : 48px;
                                 ink: root.highlight;
-                                enabled: root.phase == 0 && !root.loading;
+                                enabled: root.phase == Phase.idle && !root.loading;
                                 background: root.selected == i ? root.highlight.with-alpha(root.dark ? 0.11 : 0.08) :
                                     self.hovered ? root.ink.with-alpha(0.05) : transparent;
                                 label: profile.name + ", " + profile.protocol;
-                                accessible-item-selectable: root.phase == 0;
+                                accessible-item-selectable: root.phase == Phase.idle;
                                 accessible-item-selected: root.selected == i;
                                 activate => { root.selected = i; }
                                 HorizontalLayout {
@@ -468,7 +509,7 @@ export component Desktop inherits Window {
                                 }
                             }
                         }
-                        if root.phase != 0 || (root.wide && root.profiles.length > 0) : Rectangle { height: 1px; background: root.line; }
+                        if root.phase != Phase.idle || (root.wide && root.profiles.length > 0) : Rectangle { height: 1px; background: root.line; }
                         if root.wide && root.profiles.length > 0 : VerticalLayout {
                             spacing: 8px; padding-top: 4px; padding-bottom: 8px;
                             HorizontalLayout {
@@ -486,11 +527,11 @@ export component Desktop inherits Window {
                                 }
                             }
                         }
-                        if !root.wide && root.phase == 2 : SessionSummary {
+                        if !root.wide && root.phase == Phase.connected : SessionSummary {
                             elapsed: root.elapsed; received: root.received; sent: root.sent;
                             ink: root.ink; muted: root.muted;
                         }
-                        if root.phase != 0 && (root.wide || root.phase != 2) : Text {
+                        if root.phase != Phase.idle && (root.wide || root.phase != Phase.connected) : Text {
                             text: root.mock ? @tr("Simulation · No traffic") : @tr("SOCKS · {}", root.local-proxy);
                             color: root.muted; font-size: 13px; height: 28px; vertical-alignment: center;
                         }
@@ -636,21 +677,21 @@ export component Desktop inherits Window {
                     }
                     Rectangle { height: 1px; background: root.line; }
                     SectionLabel { text: @tr("Connection"); color: root.muted; }
-                    if root.phase != 0 : Text {
+                    if root.phase != Phase.idle : Text {
                         text: @tr("Disconnect to change these settings.");
                         color: root.muted; wrap: word-wrap; font-size: 13px;
                     }
                     SwitchRow {
                         label: @tr("Reconnect on failure");
-                        ink: root.ink; accent: root.accent-color; checked <=> root.retry; enabled: root.phase == 0;
+                        ink: root.ink; accent: root.accent-color; checked <=> root.retry; enabled: root.phase == Phase.idle;
                     }
                     SwitchRow {
                         label: @tr("Bypass .ru, .su and .рф");
-                        ink: root.ink; accent: root.accent-color; checked <=> root.except-ru; enabled: root.phase == 0;
+                        ink: root.ink; accent: root.accent-color; checked <=> root.except-ru; enabled: root.phase == Phase.idle;
                     }
                     if root.windows : SwitchRow {
                         label: @tr("System proxy (sing-box)");
-                        ink: root.ink; accent: root.accent-color; checked <=> root.system-proxy; enabled: root.phase == 0;
+                        ink: root.ink; accent: root.accent-color; checked <=> root.system-proxy; enabled: root.phase == Phase.idle;
                     }
                     Rectangle { height: 1px; background: root.line; }
                     SectionLabel { text: @tr("Components"); color: root.muted; }
@@ -670,7 +711,7 @@ export component Desktop inherits Window {
                             private property <bool> installed: i == 0 ? root.installed-sb : root.installed-xr;
                             label: self.installed ? @tr("Installed") : @tr("Download");
                             ink: root.highlight; outlined: self.enabled;
-                            enabled: !root.downloading && root.phase == 0 && !self.installed && !root.mock && !root.safe;
+                            enabled: !root.downloading && root.phase == Phase.idle && !self.installed && !root.mock && !root.safe;
                             activate => { root.download(i == 1); }
                         }
                     }
@@ -681,7 +722,7 @@ export component Desktop inherits Window {
                             width: 160px;
                             label: root.driver-busy ? @tr("Installing…") : @tr("Install driver…");
                             ink: root.highlight; outlined: self.enabled;
-                            enabled: !root.driver-busy && root.openvpn-version != "" && root.phase == 0 && !root.mock && !root.safe;
+                            enabled: !root.driver-busy && root.openvpn-version != "" && root.phase == Phase.idle && !root.mock && !root.safe;
                             activate => { root.consent-open = true; }
                         }
                     }
@@ -694,10 +735,10 @@ export component Desktop inherits Window {
                 }
             }
         }
-        if root.failure != 0 : HorizontalLayout {
+        if root.notice != Notice.none : HorizontalLayout {
             padding-left: root.margin; padding-right: root.margin; spacing: 8px;
-            Text { text: root.errors[root.failure]; wrap: word-wrap; color: root.failure == 11 || root.failure == 4 || root.failure == 17 || root.failure == 19 || root.failure == 25 ? root.ink : root.danger; vertical-alignment: center; horizontal-stretch: 1; font-size: 13px; }
-            Action { label: @tr("Dismiss"); ink: root.highlight; width: 72px; activate => { root.failure = 0; } }
+            Text { text: root.notice-text; wrap: word-wrap; color: root.informational ? root.ink : root.danger; vertical-alignment: center; horizontal-stretch: 1; font-size: 13px; }
+            Action { label: @tr("Dismiss"); ink: root.highlight; width: 72px; activate => { root.notice = Notice.none; } }
         }
         if !root.wide : Rectangle {
             height: 54px;

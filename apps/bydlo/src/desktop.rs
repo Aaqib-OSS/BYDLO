@@ -29,7 +29,7 @@ use tokio::{runtime::Runtime, sync::oneshot};
 mod generated {
     slint::include_modules!();
 }
-use generated::{Desktop, Language, ProfileRow};
+use generated::{Desktop, Language, Notice, Phase, ProfileRow};
 
 impl Desktop {
     fn prefs(&self) -> Preferences {
@@ -69,7 +69,7 @@ impl Desktop {
             if let Some(ui) = weak.upgrade()
                 && ui.apply_language(language).is_err()
             {
-                ui.set_failure(29);
+                ui.set_notice(Notice::LanguageSwitchFailed);
             }
         });
         self.set_theme(p.theme);
@@ -103,7 +103,7 @@ impl Desktop {
             enabled: self.get_can_toggle(),
         }
     }
-    fn apply_profiles(&self, vpn: &mut Vpn, result: Result<ProfileUpdate, i32>) {
+    fn apply_profiles(&self, vpn: &mut Vpn, result: Result<ProfileUpdate, Notice>) {
         self.set_loading(false);
         let notice = match result {
             Ok(update) => {
@@ -111,11 +111,11 @@ impl Desktop {
                 vpn.profiles = update.profiles;
                 update.notice
             }
-            Err(code) => code,
+            Err(notice) => notice,
         };
         // A session may have failed while the worker was reading the vault.
-        if !matches!(self.get_failure(), 5..=7 | 9 | 12) {
-            self.set_failure(notice);
+        if !self.get_connection_error() && self.get_notice() != Notice::PreferencesSaveFailed {
+            self.set_notice(notice);
         }
     }
 
@@ -146,13 +146,13 @@ enum Step {
 }
 
 impl Import {
-    fn select(source: i32) -> Result<Option<Self>, i32> {
+    fn select(source: i32) -> Result<Option<Self>, Notice> {
         if source == 0 {
             let text = arboard::Clipboard::new()
                 .and_then(|mut c| c.get_text())
-                .map_err(|_| 2)?;
+                .map_err(|_| Notice::ReadFailed)?;
             if text.len() > LIMIT {
-                return Err(1);
+                return Err(Notice::InvalidSubscription);
             }
             return Ok(Some(Self::Clipboard(text)));
         }
@@ -166,18 +166,18 @@ impl Import {
     }
 
     /// Read text sources once and recognize OpenVPN files before link parsing.
-    fn resolve(self) -> Result<Step, i32> {
+    fn resolve(self) -> Result<Step, Notice> {
         let (text, name) = match self {
             Self::Clipboard(text) => (text, None),
             Self::File(path, false) => {
                 let mut bytes = Vec::new();
                 std::fs::File::open(&path)
                     .and_then(|f| f.take(LIMIT as u64 + 1).read_to_end(&mut bytes))
-                    .map_err(|_| 2)?;
+                    .map_err(|_| Notice::ReadFailed)?;
                 if bytes.len() > LIMIT {
-                    return Err(2);
+                    return Err(Notice::ReadFailed);
                 }
-                let text = String::from_utf8(bytes).map_err(|_| 1)?;
+                let text = String::from_utf8(bytes).map_err(|_| Notice::InvalidSubscription)?;
                 let name = path
                     .file_stem()
                     .map(|stem| stem.to_string_lossy().into_owned());
@@ -188,35 +188,37 @@ impl Import {
         if !desktop::is_openvpn(&text) {
             return Ok(Step::Import(Self::Clipboard(text)));
         }
-        let config = openvpn::parse(&text).map_err(|_| 20)?;
+        let config = openvpn::parse(&text).map_err(|_| Notice::OpenvpnRejected)?;
         if config.needs_credentials() {
             return Ok(Step::Login((Box::new(config), name)));
         }
         desktop::openvpn_import(config, name)
             .map(|data| Step::Import(Self::Ready(data)))
-            .map_err(|_| 20)
+            .map_err(|_| Notice::OpenvpnRejected)
     }
 
-    fn parse(self) -> Result<desktop::Subscription, i32> {
+    fn parse(self) -> Result<desktop::Subscription, Notice> {
         match self.resolve()? {
-            Step::Login(_) => Err(26),
+            Step::Login(_) => Err(Notice::InvalidLogin),
             Step::Import(Self::Ready(data)) => Ok(data),
             Step::Import(Self::Clipboard(text)) => {
-                desktop::parse_subscription(&text).map_err(|_| 1)
+                desktop::parse_subscription(&text).map_err(|_| Notice::InvalidSubscription)
             }
             Step::Import(Self::File(path, qr)) => {
                 let mut bytes = Vec::new();
                 std::fs::File::open(path)
                     .and_then(|f| f.take(LIMIT as u64 + 1).read_to_end(&mut bytes))
-                    .map_err(|_| 2)?;
+                    .map_err(|_| Notice::ReadFailed)?;
                 if bytes.len() > LIMIT {
-                    return Err(2);
+                    return Err(Notice::ReadFailed);
                 }
                 if qr {
-                    desktop::parse_qr_image(&bytes).map_err(|_| 3)
+                    desktop::parse_qr_image(&bytes).map_err(|_| Notice::InvalidQr)
                 } else {
-                    desktop::parse_subscription(std::str::from_utf8(&bytes).map_err(|_| 1)?)
-                        .map_err(|_| 1)
+                    desktop::parse_subscription(
+                        std::str::from_utf8(&bytes).map_err(|_| Notice::InvalidSubscription)?,
+                    )
+                    .map_err(|_| Notice::InvalidSubscription)
                 }
             }
         }
@@ -226,7 +228,7 @@ impl Import {
 struct ProfileUpdate {
     profiles: Profiles,
     index: usize,
-    notice: i32,
+    notice: Notice,
 }
 
 impl ProfileUpdate {
@@ -235,7 +237,7 @@ impl ProfileUpdate {
         store: Option<&Store>,
         source: Import,
         active: Option<usize>,
-    ) -> Result<Self, i32> {
+    ) -> Result<Self, Notice> {
         let data = source.parse()?;
         let skipped = !data.skipped.is_empty();
         let count = data.profiles.len();
@@ -249,11 +251,11 @@ impl ProfileUpdate {
             profiles.append(data).map_err(profile_error)?
         };
         let notice = if skipped || profiles.labels().len() - first < count {
-            4
+            Notice::EntriesSkipped
         } else if active.is_some() {
-            19
+            Notice::ProfilesAdded
         } else {
-            0
+            Notice::None
         };
         Ok(Self {
             profiles,
@@ -263,14 +265,14 @@ impl ProfileUpdate {
     }
 }
 
-fn profile_error(error: ProfileError) -> i32 {
+fn profile_error(error: ProfileError) -> Notice {
     match error {
-        ProfileError::Limit => 13,
-        ProfileError::Duplicate => 17,
-        ProfileError::Changed => 18,
-        ProfileError::Vault(_) => 14,
-        ProfileError::Recovery => 15,
-        ProfileError::Store(_) => 16,
+        ProfileError::Limit => Notice::ProfileLimit,
+        ProfileError::Duplicate => Notice::DuplicateProfiles,
+        ProfileError::Changed => Notice::ProfilesChanged,
+        ProfileError::Vault(_) => Notice::VaultLocked,
+        ProfileError::Recovery => Notice::ProfileRecoveryRequired,
+        ProfileError::Store(_) => Notice::ProfileStorageFailed,
     }
 }
 
@@ -284,7 +286,7 @@ fn update_profiles(
         return;
     }
     let temporary = ui.get_mock() || ui.get_safe();
-    let active = (ui.get_phase() != 0).then(|| ui.get_selected() as usize);
+    let active = (ui.get_phase() != Phase::Idle).then(|| ui.get_selected() as usize);
     let profiles = state.borrow().profiles.clone();
     ui.set_loading(true);
     let weak = ui.as_weak();
@@ -293,7 +295,7 @@ fn update_profiles(
             let source = match source.resolve() {
                 Ok(Step::Import(source)) => source,
                 Ok(Step::Login(pending)) => return Ok(Err(pending)),
-                Err(code) => return Err(code),
+                Err(notice) => return Err(notice),
             };
             ProfileUpdate::prepare(
                 profiles,
@@ -308,14 +310,14 @@ fn update_profiles(
                     Ok(ProfileUpdate {
                         profiles,
                         index: 0,
-                        notice: 0,
+                        notice: Notice::None,
                     })
                 })
                 .map_err(profile_error)
         }
     });
     if slint::spawn_local(async move {
-        let result = work.await.unwrap_or(Err(16));
+        let result = work.await.unwrap_or(Err(Notice::ProfileStorageFailed));
         if let Some(ui) = weak.upgrade() {
             match result {
                 Ok(Err(pending)) => {
@@ -324,14 +326,14 @@ fn update_profiles(
                     ui.set_login_open(true);
                 }
                 Ok(Ok(update)) => ui.apply_profiles(&mut state.borrow_mut(), Ok(update)),
-                Err(code) => ui.apply_profiles(&mut state.borrow_mut(), Err(code)),
+                Err(notice) => ui.apply_profiles(&mut state.borrow_mut(), Err(notice)),
             }
         }
     })
     .is_err()
     {
         ui.set_loading(false);
-        ui.set_failure(16);
+        ui.set_notice(Notice::ProfileStorageFailed);
     }
 }
 
@@ -383,11 +385,11 @@ fn components(ui: &Desktop, policy: SafetyPolicy, store: &Store, journal: Journa
     let weak = ui.as_weak();
     ui.on_download(move |xray| {
         let Some(ui) = weak.upgrade() else { return };
-        if ui.get_downloading() || ui.get_phase() != 0 || ui.get_safe() || ui.get_mock() {
+        if ui.get_downloading() || ui.get_phase() != Phase::Idle || ui.get_safe() || ui.get_mock() {
             return;
         }
         ui.set_downloading(true);
-        ui.set_failure(0);
+        ui.set_notice(Notice::None);
         let data = data.clone();
         let weak = weak.clone();
         let journal = journal.clone();
@@ -407,7 +409,7 @@ fn components(ui: &Desktop, policy: SafetyPolicy, store: &Store, journal: Journa
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 ui.set_downloading(false);
                 if !ok {
-                    ui.set_failure(8);
+                    ui.set_notice(Notice::DownloadFailed);
                 } else if xray {
                     ui.set_installed_xr(true);
                 } else {
@@ -429,10 +431,10 @@ fn tools(ui: &Desktop, policy: SafetyPolicy, journal: Journal) -> Rc<RefCell<Opt
     let weak = ui.as_weak();
     ui.on_copy_link(move || {
         if let Some(ui) = weak.upgrade() {
-            ui.set_failure(if state.borrow().as_ref().is_some_and(|t| (t.copy)()) {
-                11
+            ui.set_notice(if state.borrow().as_ref().is_some_and(|t| (t.copy)()) {
+                Notice::LinkCopied
             } else {
-                2
+                Notice::ReadFailed
             });
         }
     });
@@ -440,7 +442,7 @@ fn tools(ui: &Desktop, policy: SafetyPolicy, journal: Journal) -> Rc<RefCell<Opt
     let weak = ui.as_weak();
     ui.on_telegram(move || {
         let Some(ui) = weak.upgrade() else { return };
-        ui.set_failure(0);
+        ui.set_notice(Notice::None);
         if ui.get_mock() {
             ui.set_tg(!ui.get_tg());
             return;
@@ -461,7 +463,7 @@ fn tools(ui: &Desktop, policy: SafetyPolicy, journal: Journal) -> Rc<RefCell<Opt
                     ui.set_tg(false);
                     ui.set_tool_busy(false);
                     if result.is_err() {
-                        ui.set_failure(10);
+                        ui.set_notice(Notice::TelegramUnavailable);
                     }
                 }
                 return;
@@ -475,7 +477,7 @@ fn tools(ui: &Desktop, policy: SafetyPolicy, journal: Journal) -> Rc<RefCell<Opt
             let Some(ui) = weak.upgrade() else { return };
             ui.set_tool_busy(false);
             let Ok(Ok((proxy, link))) = result else {
-                ui.set_failure(10);
+                ui.set_notice(Notice::TelegramUnavailable);
                 return;
             };
             let (stop, rx) = oneshot::channel();
@@ -504,7 +506,7 @@ fn tools(ui: &Desktop, policy: SafetyPolicy, journal: Journal) -> Rc<RefCell<Opt
         .is_err()
         {
             ui.set_tool_busy(false);
-            ui.set_failure(10);
+            ui.set_notice(Notice::TelegramUnavailable);
         }
     });
     tool
@@ -528,7 +530,7 @@ fn zapret(ui: &Desktop) -> Box<dyn Fn(&Desktop)> {
     let weak = ui.as_weak();
     ui.on_zapret(move || {
         let Some(ui) = weak.upgrade() else { return };
-        ui.set_failure(0);
+        ui.set_notice(Notice::None);
         let mock = ui.get_mock();
         if mock {
             ui.set_zap(!ui.get_zap());
@@ -578,13 +580,13 @@ fn zapret(ui: &Desktop) -> Box<dyn Fn(&Desktop)> {
                 ui.set_zap(running);
                 ui.set_zap_busy(false);
                 if !ok {
-                    ui.set_failure(28);
+                    ui.set_notice(Notice::ZapretFailed);
                 }
             })
             .is_err()
             {
                 ui.set_zap_busy(false);
-                ui.set_failure(28);
+                ui.set_notice(Notice::ZapretFailed);
             }
         }
     });
@@ -593,7 +595,7 @@ fn zapret(ui: &Desktop) -> Box<dyn Fn(&Desktop)> {
         if slot.borrow().as_ref().is_some_and(|s| s.is_finished()) {
             slot.borrow_mut().take();
             ui.set_zap(false);
-            ui.set_failure(28);
+            ui.set_notice(Notice::ZapretFailed);
         }
     });
     #[cfg(not(any(windows, target_os = "linux")))]
@@ -614,19 +616,19 @@ impl Vpn {
         }
         if let Some(session) = self.session.as_mut() {
             session.stop();
-            ui.set_phase(3);
+            ui.set_phase(Phase::Stopping);
             return;
         }
-        ui.set_failure(0);
+        ui.set_notice(Notice::None);
         if ui.get_safe() && !ui.get_mock() {
-            ui.set_failure(6);
+            ui.set_notice(Notice::SafetyLock);
             return;
         }
         self.session = self
             .profiles
             .connect(ui.get_selected() as usize, policy, ui.prefs(), store);
         if self.session.is_some() {
-            ui.set_phase(1);
+            ui.set_phase(Phase::Connecting);
         }
     }
     fn poll(&mut self, ui: &Desktop) {
@@ -637,29 +639,29 @@ impl Vpn {
             let result = tokio::runtime::Handle::current().block_on(&mut session.task);
             self.session = None;
             self.previous = None;
-            ui.set_phase(0);
+            ui.set_phase(Phase::Idle);
             let error = match result {
                 Ok(Ok(())) => return,
-                Ok(Err(Error::Missing(_))) => 5,
-                Ok(Err(Error::Safety(_))) => 6,
-                Ok(Err(Error::Proxy)) => 12,
-                Ok(Err(Error::DriverRequired)) => 21,
-                Ok(Err(Error::Unsupported)) => 22,
-                Ok(Err(Error::OpenVpnMissing)) => 23,
-                Ok(Err(Error::HelperRequired)) => 27,
-                _ => 7,
+                Ok(Err(Error::Missing(_))) => Notice::EngineMissing,
+                Ok(Err(Error::Safety(_))) => Notice::SafetyLock,
+                Ok(Err(Error::Proxy)) => Notice::ProxyRecoveryRequired,
+                Ok(Err(Error::DriverRequired)) => Notice::DriverRequired,
+                Ok(Err(Error::Unsupported)) => Notice::OpenvpnUnsupported,
+                Ok(Err(Error::OpenVpnMissing)) => Notice::OpenvpnMissing,
+                Ok(Err(Error::HelperRequired)) => Notice::HelperRequired,
+                _ => Notice::ConnectionFailed,
             };
-            ui.set_failure(error);
+            ui.set_notice(error);
         } else {
             let phase = match session.state() {
-                State::Running => 2,
-                State::Stopping => 3,
-                _ => 1,
+                State::Running => Phase::Connected,
+                State::Stopping => Phase::Stopping,
+                _ => Phase::Connecting,
             };
             if phase != ui.get_phase() {
                 ui.set_phase(phase);
             }
-            if phase != 2 {
+            if phase != Phase::Connected {
                 self.previous = None;
                 return;
             }
@@ -689,14 +691,14 @@ fn openvpn_actions(ui: &Desktop, policy: SafetyPolicy, vpn: Rc<RefCell<Vpn>>, st
             return;
         };
         if config.set_credentials(&user, &password).is_err() {
-            ui.set_failure(26);
+            ui.set_notice(Notice::InvalidLogin);
             return;
         }
         match desktop::openvpn_import(*config, name) {
             Ok(data) => {
                 update_profiles(&ui, state.clone(), store.clone(), Some(Import::Ready(data)))
             }
-            Err(_) => ui.set_failure(20),
+            Err(_) => ui.set_notice(Notice::OpenvpnRejected),
         }
     });
     ui.on_login_cancel(move || {
@@ -705,24 +707,24 @@ fn openvpn_actions(ui: &Desktop, policy: SafetyPolicy, vpn: Rc<RefCell<Vpn>>, st
     let weak = ui.as_weak();
     ui.on_install_driver(move || {
         let Some(ui) = weak.upgrade() else { return };
-        if ui.get_driver_busy() || ui.get_phase() != 0 {
+        if ui.get_driver_busy() || ui.get_phase() != Phase::Idle {
             return;
         }
         ui.set_driver_busy(true);
-        ui.set_failure(0);
+        ui.set_notice(Notice::None);
         let weak = weak.clone();
         tokio::task::spawn_blocking(move || {
-            let code = match bydlo_runtime::engines::install_openvpn_driver(policy) {
-                Ok(()) => 25,
-                Err(Error::Safety(_)) => 6,
-                Err(Error::Unsupported) => 22,
-                Err(Error::OpenVpnMissing) => 23,
-                Err(Error::HelperRequired) => 27,
-                Err(_) => 24,
+            let notice = match bydlo_runtime::engines::install_openvpn_driver(policy) {
+                Ok(()) => Notice::DriverInstalled,
+                Err(Error::Safety(_)) => Notice::SafetyLock,
+                Err(Error::Unsupported) => Notice::OpenvpnUnsupported,
+                Err(Error::OpenVpnMissing) => Notice::OpenvpnMissing,
+                Err(Error::HelperRequired) => Notice::HelperRequired,
+                Err(_) => Notice::DriverInstallFailed,
             };
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 ui.set_driver_busy(false);
-                ui.set_failure(code);
+                ui.set_notice(notice);
             });
         });
     });
@@ -759,7 +761,7 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
     let mut prefs = Preferences::load(&store).ok();
     ui.configure(prefs.as_ref().unwrap_or(&Preferences::default()))?;
     if prefs.is_none() {
-        ui.set_failure(9);
+        ui.set_notice(Notice::PreferencesSaveFailed);
     }
     let vpn = Rc::new(RefCell::new(Vpn::default()));
     if ui.get_mock() {
@@ -795,13 +797,16 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
             ui.set_loading(false);
             match selection {
                 Ok(Some(input)) => {
-                    if !matches!(ui.get_failure(), 9 | 12) {
-                        ui.set_failure(0);
+                    if !matches!(
+                        ui.get_notice(),
+                        Notice::PreferencesSaveFailed | Notice::ProxyRecoveryRequired
+                    ) {
+                        ui.set_notice(Notice::None);
                     }
                     update_profiles(&ui, state, store, Some(input))
                 }
                 Ok(None) => (),
-                Err(code) => ui.set_failure(code),
+                Err(notice) => ui.set_notice(notice),
             }
         });
     });
@@ -853,7 +858,7 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
             {
                 telegram.borrow_mut().take();
                 ui.set_tg(false);
-                ui.set_failure(10);
+                ui.set_notice(Notice::TelegramUnavailable);
             }
             if let Some(event) = tray.as_mut().and_then(|poll| poll(ui.menu())) {
                 match event {
@@ -870,7 +875,7 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
             if let Some(task) = saving.take_if(|task| task.is_finished())
                 && !matches!(tokio::runtime::Handle::current().block_on(task), Ok(Ok(())))
             {
-                ui.set_failure(9);
+                ui.set_notice(Notice::PreferencesSaveFailed);
             }
             if writable && saving.is_none() && prefs.as_ref() != Some(&current) {
                 prefs = Some(current.clone());
@@ -970,15 +975,21 @@ mod tests {
 
     #[test]
     fn import_errors_do_not_require_native_dialogs() {
-        assert!(matches!(Import::Clipboard("bad".into()).parse(), Err(1)));
-        assert!(matches!(Import::File("".into(), false).parse(), Err(2)));
+        assert!(matches!(
+            Import::Clipboard("bad".into()).parse(),
+            Err(Notice::InvalidSubscription)
+        ));
+        assert!(matches!(
+            Import::File("".into(), false).parse(),
+            Err(Notice::ReadFailed)
+        ));
         assert!(matches!(
             Import::File(
                 std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
                 true
             )
             .parse(),
-            Err(3)
+            Err(Notice::InvalidQr)
         ));
     }
 
@@ -996,7 +1007,10 @@ mod tests {
             panic!("login expected");
         };
         assert_eq!(name.as_deref(), Some("Office VPN"));
-        assert!(matches!(Import::Clipboard(base.into()).parse(), Err(26)));
+        assert!(matches!(
+            Import::Clipboard(base.into()).parse(),
+            Err(Notice::InvalidLogin)
+        ));
         assert!(config.set_credentials("alice", "line\nbreak").is_err());
         config.set_credentials("alice", "fake-secret").unwrap();
         let data = desktop::openvpn_import(*config, name).unwrap();
@@ -1009,7 +1023,7 @@ mod tests {
         for bad in ["script-security 2\nup x\n", "ca ca.crt\n", "plugin x\n"] {
             assert!(matches!(
                 Import::Clipboard(format!("{base}{bad}")).parse(),
-                Err(20)
+                Err(Notice::OpenvpnRejected)
             ));
         }
     }
@@ -1041,6 +1055,19 @@ mod tests {
         ui.set_windows(true);
         let mut vpn = Vpn::default();
         assert!(!ui.menu().enabled);
+        assert_eq!(ui.get_phase(), Phase::Idle);
+        assert_eq!(ui.get_notice(), Notice::None);
+        // A late import result must preserve both session and preference errors.
+        for notice in [Notice::ConnectionFailed, Notice::PreferencesSaveFailed] {
+            ui.set_notice(notice);
+            assert_eq!(
+                ui.get_connection_error(),
+                notice == Notice::ConnectionFailed
+            );
+            ui.apply_profiles(&mut vpn, Err(Notice::InvalidSubscription));
+            assert_eq!(ui.get_notice(), notice);
+        }
+        ui.set_notice(Notice::None);
         vpn.profiles
             .append(
                 desktop::parse_subscription(
@@ -1067,16 +1094,16 @@ mod tests {
         ui.set_theme(2);
         assert!(ui.menu().enabled);
         vpn.toggle(&ui, policy, &store);
-        assert_eq!(ui.get_phase(), 1);
+        assert_eq!(ui.get_phase(), Phase::Connecting);
         snapshot(&ui, 14, 820., 580.);
         for _ in 0..100 {
             vpn.poll(&ui);
-            if ui.get_phase() == 2 {
+            if ui.get_phase() == Phase::Connected {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(ui.get_phase(), 2);
+        assert_eq!(ui.get_phase(), Phase::Connected);
         assert_eq!(ui.get_received(), "—");
         assert_eq!(ui.get_sent(), "—");
         assert_eq!(ui.menu().labels[1], "Отключить");
@@ -1148,12 +1175,16 @@ mod tests {
         ui.set_theme(2);
         let session = vpn.session.as_ref().unwrap().task.id();
         for (input, notice, count) in [
-            ("socks://example.com:1080#Test", 19, 3),
-            ("socks://example.com:1080#Test", 17, 3),
-            ("invalid", 1, 3),
+            ("socks://example.com:1080#Test", Notice::ProfilesAdded, 3),
+            (
+                "socks://example.com:1080#Test",
+                Notice::DuplicateProfiles,
+                3,
+            ),
+            ("invalid", Notice::InvalidSubscription, 3),
             (
                 "socks://example.com:1080#Test\ninvalid\nsocks://example.org:1234#Other",
-                4,
+                Notice::EntriesSkipped,
                 4,
             ),
         ] {
@@ -1167,33 +1198,33 @@ mod tests {
             );
             ui.apply_profiles(&mut vpn, result);
             vpn.poll(&ui);
-            assert_eq!(ui.get_phase(), 2);
+            assert_eq!(ui.get_phase(), Phase::Connected);
             assert_eq!(ui.get_selected(), 1);
             assert_eq!(vpn.profiles.labels().len(), count);
-            assert_eq!(ui.get_failure(), notice);
+            assert_eq!(ui.get_notice(), notice);
             assert_eq!(vpn.session.as_ref().unwrap().task.id(), session);
-            if notice == 19 {
+            if notice == Notice::ProfilesAdded {
                 snapshot(&ui, 26, 820., 580.);
             }
         }
-        ui.set_failure(0);
+        ui.set_notice(Notice::None);
         ui.invoke_telegram();
         assert!(!ui.get_tg());
         vpn.toggle(&ui, policy, &store);
-        assert_eq!(ui.get_phase(), 3);
+        assert_eq!(ui.get_phase(), Phase::Stopping);
         ui.set_page(0);
         ui.set_theme(2);
         snapshot(&ui, 15, 380., 660.);
         assert!(!ui.menu().enabled);
         for _ in 0..100 {
             vpn.poll(&ui);
-            if ui.get_phase() == 0 {
+            if ui.get_phase() == Phase::Idle {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(ui.get_phase(), 0);
-        assert_eq!(ui.get_failure(), 0);
+        assert_eq!(ui.get_phase(), Phase::Idle);
+        assert_eq!(ui.get_notice(), Notice::None);
         ui.set_page(0);
         ui.set_theme(2);
         snapshot(&ui, 12, 880., 600.);
@@ -1206,11 +1237,11 @@ mod tests {
         );
         ui.apply_profiles(&mut vpn, result);
         assert_eq!(ui.get_selected(), 4);
-        assert_eq!(ui.get_failure(), 0);
+        assert_eq!(ui.get_notice(), Notice::None);
         ui.set_selected(1);
-        ui.set_failure(7);
+        ui.set_notice(Notice::ConnectionFailed);
         snapshot(&ui, 19, 740., 580.);
-        ui.set_failure(0);
+        ui.set_notice(Notice::None);
         ui.set_theme(1);
         snapshot(&ui, 9, 1000., 660.);
         ui.set_profiles(
@@ -1221,10 +1252,10 @@ mod tests {
             .into(),
         );
         ui.set_selected(0);
-        ui.set_failure(12);
+        ui.set_notice(Notice::ProxyRecoveryRequired);
         snapshot(&ui, 10, 380., 580.);
         ui.set_profiles(Default::default());
-        ui.set_failure(0);
+        ui.set_notice(Notice::None);
         assert!(!ui.menu().enabled);
         snapshot(&ui, 11, 380., 580.);
         ui.show_profiles(&vpn.profiles, 0);
