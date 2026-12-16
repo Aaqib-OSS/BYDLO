@@ -85,8 +85,13 @@ impl Os for Fake {
     }
     fn set(&mut self, name: &str, uapi: &Secret<String>) -> io::Result<()> {
         self.log.push(format!("set {name}"));
-        self.uapi.push(uapi.expose().clone());
-        self.check(Fail::Set)
+        self.uapi.push(set_request(uapi).expose().clone());
+        let reply = if self.fail == Some(Fail::Set) {
+            b"errno=-22\n\n".as_slice()
+        } else {
+            b"errno=0\n\n".as_slice()
+        };
+        read_set_reply(reply)
     }
     fn configure(&mut self, name: &str, device: &AmneziaWg) -> io::Result<()> {
         self.log
@@ -164,6 +169,38 @@ fn plan_checks_engine_version_and_config() {
         .plan(TunEngine::AmneziaWg, version, &conf("10.0.0.0/8"))
         .unwrap();
     assert!(matches!(steps.as_slice(), [Step::Device { .. }]));
+}
+
+#[test]
+fn set_reply_requires_a_complete_success_frame() {
+    use std::io::Read;
+    let mut fragmented = b"errno=".as_slice().chain(b"0\n\nnext".as_slice());
+    read_set_reply(&mut fragmented).unwrap();
+    assert_eq!(*fragmented.get_ref().1, b"next");
+    for reply in [
+        "errno=0\n",
+        "errno=00\n\n",
+        "errno=1\n\n",
+        "errno=0\nextra\n\n",
+    ] {
+        assert!(read_set_reply(reply.as_bytes()).is_err());
+    }
+}
+
+#[test]
+fn helper_frames_one_set_request_from_the_imported_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut lease = open(dir.path(), Fake::new());
+    let plan = steps(&lease.backend().os, &conf("10.9.0.7/24"), 0x42).unwrap();
+    lease.apply(plan).unwrap();
+    let expected = format!(
+        "set=1\nprivate_key={}\nreplace_peers=true\njc=4\npublic_key={}\n\
+         endpoint=203.0.113.7:51820\nreplace_allowed_ips=true\nallowed_ip=10.9.0.0/24\n\n",
+        "01".repeat(32),
+        "02".repeat(32)
+    );
+    assert!(lease.backend().os.uapi == [expected]);
+    lease.restore().unwrap();
 }
 
 #[test]

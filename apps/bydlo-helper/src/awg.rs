@@ -15,6 +15,22 @@ use bydlo_runtime::recovery::{Backend, Resource};
 use serde::{Deserialize, Serialize};
 use std::{cell::RefCell, io, net::IpAddr};
 
+/// Frame the generated body for one UAPI transaction. The body already ends in LF.
+pub fn set_request(body: &Secret<String>) -> Secret<String> {
+    Secret::new(format!("set=1\n{}\n", body.expose()))
+}
+
+/// Only one fixed-size response means success. Never include daemon output in errors.
+pub fn read_set_reply(mut reader: impl io::Read) -> io::Result<()> {
+    const SUCCESS: &[u8] = b"errno=0\n\n";
+    let mut reply = [0; SUCCESS.len()];
+    reader.read_exact(&mut reply)?;
+    if reply != SUCCESS {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(())
+}
+
 /// Name of the adapter a session creates. Shared with the sing-box Windows sessions.
 pub fn adapter(session: u64) -> String {
     format!("BYDLO-{session:016x}")

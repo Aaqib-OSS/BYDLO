@@ -9,14 +9,14 @@ use bydlo_core::{
     generate::{AmneziaWg, Prefix},
     profile::Secret,
 };
-use bydlo_helper::awg::{Bypass, Os};
+use bydlo_helper::awg::{Bypass, Os, read_set_reply, set_request};
 use bydlo_runtime::{
     components::{Id, Package},
     safety::{GuardedAction, ensure_process_allows},
 };
 use process_wrap::std::{ChildWrapper, CommandWrap};
 use std::{
-    io::{self, Read, Write},
+    io::{self, Write},
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
     path::PathBuf,
     process::Stdio,
@@ -310,31 +310,18 @@ impl Os for WindowsAwg {
     fn set(&mut self, name: &str, uapi: &Secret<String>) -> io::Result<()> {
         ensure_process_allows(GuardedAction::PrivilegedOperation)?;
         let mut pipe = self.pipe(name)?;
-        let request = format!("set=1\n{}\n", uapi.expose());
+        let request = set_request(uapi);
         let (done, result) = mpsc::channel();
         // Bound the exchange even if the daemon never answers; rollback then stops it.
         std::thread::Builder::new().spawn(move || {
-            let mut exchange = || -> io::Result<String> {
-                pipe.write_all(request.as_bytes())?;
-                let mut reply = Vec::new();
-                let mut byte = [0; 1];
-                while !reply.ends_with(b"\n\n") && reply.len() < 4096 {
-                    if pipe.read(&mut byte)? == 0 {
-                        break;
-                    }
-                    reply.push(byte[0]);
-                }
-                Ok(String::from_utf8_lossy(&reply).into_owned())
-            };
-            let _ = done.send(exchange());
+            let exchange = pipe
+                .write_all(request.expose().as_bytes())
+                .and_then(|()| read_set_reply(pipe));
+            let _ = done.send(exchange);
         })?;
-        let reply = result
+        result
             .recv_timeout(Duration::from_secs(3))
-            .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
-        if reply != "errno=0\n\n" {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-        Ok(())
+            .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
     }
     fn configure(&mut self, name: &str, device: &AmneziaWg) -> io::Result<()> {
         ensure_process_allows(GuardedAction::PrivilegedOperation)?;
