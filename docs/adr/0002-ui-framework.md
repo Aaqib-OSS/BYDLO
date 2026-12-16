@@ -28,8 +28,8 @@
 
 ## Результат прототипа
 
-Прототип: `prototypes/slint-ui` (Slint 1.19, только Mock-данные, без сети). Его собирает отдельный
-необязательный workflow `prototype.yml` на Windows, Linux и macOS; он же снимает скриншоты без окна.
+Прототип `prototypes/slint-ui` (Slint 1.19, только Mock-данные, без сети) и его workflow
+`prototype.yml` сохранены в теге `archive/slint-ui`. Разработка интерфейса продолжается в `apps/bydlo`.
 
 | Пункт | Результат |
 |---|---|
