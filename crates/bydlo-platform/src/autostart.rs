@@ -220,6 +220,11 @@ fn windows_argument(arg: &str) -> String {
 
 fn windows_command_line(command: &LaunchCommand) -> io::Result<String> {
     let parts = command.parts()?;
+    // The working directory at login may differ from the one used at registration.
+    #[cfg(windows)]
+    if !command.program.is_absolute() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
     // The program name is parsed without escapes, so it may not contain quotes.
     if parts[0].contains('"') {
         return Err(io::ErrorKind::InvalidInput.into());
@@ -237,7 +242,10 @@ fn windows_command_line(command: &LaunchCommand) -> io::Result<String> {
 
 impl<R: RunValues> Autostart for RunKey<R> {
     fn is_enabled(&self) -> io::Result<bool> {
-        Ok(self.values.get(ENTRY_NAME)?.is_some())
+        Ok(self
+            .values
+            .get(ENTRY_NAME)?
+            .is_some_and(|line| !line.trim().is_empty()))
     }
     fn enable(&self, command: &LaunchCommand) -> io::Result<()> {
         self.values.set(ENTRY_NAME, &windows_command_line(command)?)

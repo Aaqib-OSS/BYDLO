@@ -158,3 +158,48 @@ fn run_key_stores_a_quoted_command_line_under_one_value() {
     run.disable().unwrap();
     assert!(!run.is_enabled().unwrap());
 }
+
+#[test]
+fn empty_run_values_can_be_repaired_without_touching_other_entries() {
+    let run = RunKey {
+        values: FakeRun::default(),
+    };
+    run.values.set("Other", "untouched").unwrap();
+    for empty in ["", "   "] {
+        run.values.set(ENTRY_NAME, empty).unwrap();
+        assert!(!run.is_enabled().unwrap());
+        assert_eq!(run.values.get(ENTRY_NAME).unwrap().as_deref(), Some(empty));
+    }
+    run.enable(&command(r"C:\Мои программы\bydlo.exe", &[]))
+        .unwrap();
+    assert!(run.is_enabled().unwrap());
+    run.disable().unwrap();
+    run.disable().unwrap();
+    assert_eq!(
+        run.values.get("Other").unwrap().as_deref(),
+        Some("untouched")
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn run_key_requires_an_absolute_executable_path() {
+    let run = RunKey {
+        values: FakeRun::default(),
+    };
+    run.enable(&command(r"C:\Мои программы\bydlo.exe", &[]))
+        .unwrap();
+    let saved = run.values.get(ENTRY_NAME).unwrap();
+    for path in [
+        r"bydlo.exe",
+        r".\bydlo.exe",
+        r"C:bydlo.exe",
+        r"\bin\bydlo.exe",
+    ] {
+        assert_eq!(
+            run.enable(&command(path, &[])).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(run.values.get(ENTRY_NAME).unwrap(), saved);
+    }
+}
