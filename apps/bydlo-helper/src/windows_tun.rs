@@ -281,7 +281,12 @@ impl Windows {
             } else {
                 windows_openvpn::remove(&self.dir)?;
             }
-            return Ok(exists(windows_openvpn::ADAPTER)? == desired.up);
+            // A write was attempted. An unconfirmed result must remain journaled,
+            // not be treated as an ownership mismatch before the write.
+            if exists(windows_openvpn::ADAPTER)? != desired.up {
+                return Err(io::Error::other("adapter change not confirmed"));
+            }
+            return Ok(true);
         }
         if desired.kind == Kind::OpenVpn && desired.up {
             if self.running.is_some() {

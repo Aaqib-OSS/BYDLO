@@ -148,6 +148,34 @@ pub(crate) fn ensure_protected_location(exe: &Path, program_files: &Path) -> io:
 }
 
 #[cfg(windows)]
+fn crash_recovery() -> windows_service::service::ServiceFailureActions {
+    use std::time::Duration;
+    use windows_service::service::{
+        ServiceAction, ServiceActionType, ServiceFailureActions, ServiceFailureResetPeriod,
+    };
+    // SCM repeats the last action. Stop after two restarts to avoid a crash loop.
+    ServiceFailureActions {
+        reset_period: ServiceFailureResetPeriod::After(Duration::from_secs(3600)),
+        reboot_msg: None,
+        command: None,
+        actions: Some(vec![
+            ServiceAction {
+                action_type: ServiceActionType::Restart,
+                delay: Duration::from_secs(5),
+            },
+            ServiceAction {
+                action_type: ServiceActionType::Restart,
+                delay: Duration::from_secs(30),
+            },
+            ServiceAction {
+                action_type: ServiceActionType::None,
+                delay: Duration::ZERO,
+            },
+        ]),
+    }
+}
+
+#[cfg(windows)]
 pub(crate) fn install(exe: &Path, owner: &Owner) -> io::Result<()> {
     use std::ffi::OsString;
     use windows_service::{
@@ -176,8 +204,16 @@ pub(crate) fn install(exe: &Path, owner: &Owner) -> io::Result<()> {
         account_password: None,
     };
     let service = manager
-        .create_service(&info, ServiceAccess::START)
+        .create_service(
+            &info,
+            ServiceAccess::START | ServiceAccess::CHANGE_CONFIG | ServiceAccess::DELETE,
+        )
         .map_err(io::Error::other)?;
+    // Only configure the service just created by this installation.
+    if let Err(error) = service.update_failure_actions(crash_recovery()) {
+        service.delete().map_err(io::Error::other)?;
+        return Err(io::Error::other(error));
+    }
     service.start::<&str>(&[]).map_err(io::Error::other)
 }
 
@@ -253,6 +289,20 @@ mod tests {
             ensure_root_owned(&exe).unwrap_err().kind(),
             io::ErrorKind::PermissionDenied
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn service_crashes_have_bounded_retries_without_commands_or_reboots() {
+        use windows_service::service::ServiceActionType::{None, Restart};
+        let recovery = crash_recovery();
+        assert!(recovery.command.is_none() && recovery.reboot_msg.is_none());
+        let actions = recovery.actions.unwrap();
+        assert_eq!(
+            actions.iter().map(|a| a.action_type).collect::<Vec<_>>(),
+            [Restart, Restart, None]
+        );
+        assert!(!actions[0].delay.is_zero() && actions[0].delay < actions[1].delay);
     }
 
     #[cfg(windows)]

@@ -5,7 +5,7 @@ use crate::{
     owner::Owner,
 };
 use bydlo_ipc::{FrameError, Refusal, Request, Response, body_len, decode, encode};
-use bydlo_runtime::safety::SafetyPolicy;
+use bydlo_runtime::safety::{GuardedAction, SafetyPolicy};
 use std::{
     io,
     sync::{Arc, Mutex},
@@ -85,11 +85,52 @@ where
     }
 }
 
-#[cfg(unix)]
 pub(crate) async fn serve<S: Services + Send + 'static>(
     owner: Owner,
     policy: SafetyPolicy,
     services: S,
+) -> io::Result<()> {
+    let services = Arc::new(Mutex::new(services));
+    // Keep retries scoped to this server, including when service shutdown cancels it.
+    tokio::select! {
+        result = accept(owner, policy, services.clone()) => result,
+        result = retry_recovery(policy, services) => result,
+    }
+}
+
+async fn retry_recovery<S: Services>(
+    policy: SafetyPolicy,
+    services: Arc<Mutex<S>>,
+) -> io::Result<()> {
+    const FIRST: Duration = Duration::from_secs(1);
+    const MAX: Duration = Duration::from_secs(60);
+    let mut delay = FIRST;
+    loop {
+        tokio::time::sleep(delay).await;
+        let mut service = services
+            .lock()
+            .map_err(|_| io::Error::other("service unavailable"))?;
+        // Check and restore under the same lock as IPC. Never retry a stale session
+        // after a manual restore and a new connection during the delay.
+        delay = if service.activity() == bydlo_ipc::Activity::Recovering {
+            policy
+                .ensure_allowed(GuardedAction::PrivilegedOperation)
+                .map_err(io::Error::other)?;
+            match service.restore_network() {
+                Ok(()) => FIRST,
+                Err(_) => (delay * 2).min(MAX),
+            }
+        } else {
+            FIRST
+        };
+    }
+}
+
+#[cfg(unix)]
+async fn accept<S: Services + Send + 'static>(
+    owner: Owner,
+    policy: SafetyPolicy,
+    services: Arc<Mutex<S>>,
 ) -> io::Result<()> {
     use bydlo_ipc::UNIX_SOCKET as SOCKET;
     use std::os::unix::fs::{FileTypeExt, PermissionsExt};
@@ -108,7 +149,6 @@ pub(crate) async fn serve<S: Services + Send + 'static>(
     let listener = UnixListener::bind(SOCKET)?;
     std::fs::set_permissions(SOCKET, std::fs::Permissions::from_mode(0o600))?;
     std::os::unix::fs::chown(SOCKET, Some(uid), None)?;
-    let services = Arc::new(Mutex::new(services));
     loop {
         let Ok((stream, _)) = listener.accept().await else {
             continue;
@@ -127,13 +167,12 @@ pub(crate) async fn serve<S: Services + Send + 'static>(
 }
 
 #[cfg(windows)]
-pub(crate) async fn serve<S: Services + Send + 'static>(
+async fn accept<S: Services + Send + 'static>(
     owner: Owner,
     policy: SafetyPolicy,
-    services: S,
+    services: Arc<Mutex<S>>,
 ) -> io::Result<()> {
     let sddl = format!("D:P(A;;GA;;;SY)(A;;GRGW;;;{})", owner.as_str());
-    let services = Arc::new(Mutex::new(services));
     let mut first = true;
     loop {
         let server = windows::create_pipe(bydlo_ipc::WINDOWS_PIPE, &sddl, first)?;

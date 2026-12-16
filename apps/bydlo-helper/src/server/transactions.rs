@@ -69,6 +69,90 @@ fn policy() -> SafetyPolicy {
     SafetyPolicy::default()
 }
 
+#[tokio::test(start_paused = true)]
+async fn disconnected_owner_recovers_without_another_ipc_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let os = Fake::default();
+    let mut net = Network::open(dir.path(), os.clone(), policy()).unwrap();
+    let mut owner = Connection::default();
+    owner.handle(&policy(), &mut net, &HELLO);
+    assert_eq!(
+        owner.handle(&policy(), &mut net, &start()).0,
+        Response::Done
+    );
+    os.fail_restore.store(true, Ordering::SeqCst);
+    owner.disconnect(&mut net);
+    assert_eq!(net.activity(), Activity::Recovering);
+    assert_eq!(*os.values.lock().unwrap(), [0, 0, 1, 0]);
+
+    let services = Arc::new(Mutex::new(net));
+    let task = tokio::spawn(retry_recovery(policy(), services.clone()));
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    os.fail_restore.store(false, Ordering::SeqCst);
+    // The failed first retry at 1s moves the next attempt to 3s.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(services.lock().unwrap().activity(), Activity::Recovering);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(services.lock().unwrap().activity(), Activity::Idle);
+    assert_eq!(*os.values.lock().unwrap(), [0; 4]);
+    task.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn delayed_retry_checks_policy_before_touching_pending_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let os = Fake::default();
+    let mut net = Network::open(dir.path(), os.clone(), policy()).unwrap();
+    net.start_tun(TunEngine::SingBox, "test", &Config(String::new()))
+        .unwrap();
+    os.fail_restore.store(true, Ordering::SeqCst);
+    assert_eq!(net.stop_tun(), Err(Refusal::Failed));
+    os.fail_restore.store(false, Ordering::SeqCst);
+    let services = Arc::new(Mutex::new(net));
+    let blocked = policy().with_saved_mock(true);
+    let result = tokio::time::timeout(
+        Duration::from_secs(2),
+        retry_recovery(blocked, services.clone()),
+    )
+    .await
+    .unwrap();
+    assert!(result.is_err());
+    assert_eq!(services.lock().unwrap().activity(), Activity::Recovering);
+    assert_eq!(*os.values.lock().unwrap(), [0, 0, 1, 0]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn retry_after_restart_respects_manual_recovery_and_new_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let os = Fake::default();
+    {
+        let mut lease = Lease::open(dir.path(), os.clone()).unwrap();
+        lease
+            .apply(vec![(Tun, 1), (Route, 1), (Dns, 1), (Proxy, 1)])
+            .unwrap();
+    }
+    os.fail_restore.store(true, Ordering::SeqCst);
+    let net = Network::open(dir.path(), os.clone(), policy()).unwrap();
+    let services = Arc::new(Mutex::new(net));
+    let task = tokio::spawn(retry_recovery(policy(), services.clone()));
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    os.fail_restore.store(false, Ordering::SeqCst);
+    os.values.lock().unwrap()[Route as usize] = 9;
+    {
+        let mut net = services.lock().unwrap();
+        net.restore_network().unwrap();
+        assert_eq!(*os.values.lock().unwrap(), [0, 0, 9, 0]);
+        net.start_tun(TunEngine::SingBox, "test", &Config(String::new()))
+            .unwrap();
+    }
+    tokio::time::sleep(Duration::from_secs(65)).await;
+    assert_eq!(services.lock().unwrap().activity(), Activity::Tun);
+    assert_eq!(*os.values.lock().unwrap(), [1; 4]);
+    services.lock().unwrap().stop_tun().unwrap();
+    assert_eq!(*os.values.lock().unwrap(), [0, 0, 9, 0]);
+    task.abort();
+}
+
 #[test]
 fn startup_recovers_owned_changes_and_blocks_starts_until_retry() {
     let dir = tempfile::tempdir().unwrap();
