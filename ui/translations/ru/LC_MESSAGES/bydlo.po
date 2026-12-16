@@ -559,3 +559,23 @@ msgstr "OpenVPN DCO"
 msgctxt "Desktop"
 msgid "Open"
 msgstr "Открыть"
+
+msgctxt "Desktop"
+msgid "Privacy"
+msgstr "Приватность"
+
+msgctxt "Desktop"
+msgid "General"
+msgstr "Общие"
+
+msgctxt "Desktop"
+msgid "Hide request log"
+msgstr "Скрыть журнал запросов"
+
+msgctxt "Desktop"
+msgid "Start BYDLO at login"
+msgstr "Запускать BYDLO при входе"
+
+msgctxt "Desktop"
+msgid "Could not change the login entry."
+msgstr "Не удалось изменить настройку автозапуска."

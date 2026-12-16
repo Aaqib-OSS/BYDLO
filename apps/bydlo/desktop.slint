@@ -35,6 +35,7 @@ export enum Notice {
     helper-required,
     zapret-failed,
     language-switch-failed,
+    autostart-failed,
 }
 
 export struct ProfileRow {
@@ -108,7 +109,9 @@ component SwitchRow inherits Command {
     accessible-role: switch;
     accessible-checked: root.checked;
     accessible-checkable: true;
-    activate => { root.checked = !root.checked; }
+    callback change(bool);
+    change(value) => { root.checked = value; }
+    activate => { root.change(!root.checked); }
     opacity: root.enabled ? 1 : 0.58;
     HorizontalLayout {
         padding-left: 4px; padding-right: 4px; spacing: 10px;
@@ -208,6 +211,10 @@ export component Desktop inherits Window {
     in property <bool> has-tray;
     in property <[ProfileRow]> profiles;
     private property <bool> expanded;
+    private property <bool> tools-expanded;
+    private property <bool> show-journal;
+    in property <string> sb-details;
+    in property <string> xr-details;
     private property <bool> switching;
     changed page => { switching = true; }
     Timer {
@@ -238,6 +245,9 @@ export component Desktop inherits Window {
     private property <color> pending: dark ? #e5bc77 : #925908;
     in-out property <Notice> notice;
     in property <bool> tg;
+    in property <bool> autostart;
+    in property <bool> autostart-available;
+    callback set-login(bool);
     in property <bool> installed-sb;
     in property <bool> installed-xr;
     in property <bool> downloading;
@@ -311,6 +321,7 @@ export component Desktop inherits Window {
         if notice == Notice.invalid-login { return @tr("OpenVPN login is missing or contains unsupported characters."); }
         if notice == Notice.helper-required { return @tr("Install the BYDLO helper service to use device mode and OpenVPN."); }
         if notice == Notice.zapret-failed { return @tr("Zapret did not start. Install the helper and turn off device mode."); }
+        if notice == Notice.autostart-failed { return @tr("Could not change the login entry."); }
         if notice == Notice.language-switch-failed { return @tr("Could not switch language."); }
         return "";
     }
@@ -618,7 +629,12 @@ export component Desktop inherits Window {
                                 selected(_) => { root.zap-strategy = self.current-index; }
                             }
                         }
-                        HorizontalLayout {
+                        Action {
+                            label: root.tools-expanded ? @tr("Hide advanced") : @tr("Advanced");
+                            ink: root.muted;
+                            activate => { root.tools-expanded = !root.tools-expanded; }
+                        }
+                        if root.tools-expanded : HorizontalLayout {
                             height: 40px;
                             Text { text: @tr("Game filter"); color: root.ink; vertical-alignment: center; }
                             ComboBox {
@@ -639,7 +655,7 @@ export component Desktop inherits Window {
                 VerticalLayout {
                     padding: root.margin; spacing: 5px; alignment: start;
                     Text { text: root.pages[2]; color: root.ink; font-size: 18px; font-weight: 500; }
-                    SectionLabel { text: @tr("Appearance"); color: root.muted; }
+                    SectionLabel { text: @tr("General"); color: root.muted; }
                     HorizontalLayout {
                         height: 40px;
                         Text { text: @tr("Language"); color: root.ink; vertical-alignment: center; }
@@ -654,6 +670,20 @@ export component Desktop inherits Window {
                             }
                         }
                     }
+                    SwitchRow {
+                        label: @tr("Start BYDLO at login");
+                        ink: root.ink; accent: root.accent-color;
+                        enabled: root.autostart-available;
+                        checked: root.autostart;
+                        change(value) => { root.set-login(value); }
+                    }
+                    SwitchRow {
+                        label: @tr("Close to tray");
+                        ink: root.ink; accent: root.accent-color;
+                        enabled: root.has-tray; checked <=> root.minimize;
+                    }
+                    Rectangle { height: 1px; background: root.line; }
+                    SectionLabel { text: @tr("Appearance"); color: root.muted; }
                     HorizontalLayout {
                         height: 40px;
                         Text { text: @tr("Theme"); color: root.ink; vertical-alignment: center; }
@@ -670,11 +700,6 @@ export component Desktop inherits Window {
                             width: 168px; model: [@tr("Iris"), @tr("Jade"), @tr("Copper")];
                             current-index <=> root.accent;
                         }
-                    }
-                    SwitchRow {
-                        label: @tr("Close to tray");
-                        ink: root.ink; accent: root.accent-color;
-                        enabled: root.has-tray; checked <=> root.minimize;
                     }
                     Action {
                         label: root.expanded ? @tr("Hide advanced") : @tr("Advanced");
@@ -713,16 +738,23 @@ export component Desktop inherits Window {
                         text: @tr("Downloading and verifying…");
                         color: root.highlight;
                     }
-                    for name[i] in [@tr("sing-box"), @tr("Xray")] : HorizontalLayout {
-                        height: 42px;
-                        Text { text: name; color: root.ink; vertical-alignment: center; }
-                        Action {
-                            width: 120px;
-                            private property <bool> installed: i == 0 ? root.installed-sb : root.installed-xr;
-                            label: self.installed ? @tr("Installed") : @tr("Download");
-                            ink: root.highlight; outlined: self.enabled;
-                            enabled: !root.downloading && root.phase == Phase.idle && !self.installed && !root.mock && !root.safe;
-                            activate => { root.download(i == 1); }
+                    for name[i] in [@tr("sing-box"), @tr("Xray")] : VerticalLayout {
+                        HorizontalLayout {
+                            height: 42px;
+                            Text { text: name; color: root.ink; vertical-alignment: center; }
+                            Action {
+                                width: 120px;
+                                private property <bool> installed: i == 0 ? root.installed-sb : root.installed-xr;
+                                label: self.installed ? @tr("Installed") : @tr("Download");
+                                ink: root.highlight; outlined: self.enabled;
+                                enabled: (i == 0 ? root.sb-details : root.xr-details) != "" && !root.downloading && root.phase == Phase.idle && !self.installed && !root.mock && !root.safe;
+                                activate => { root.download(i == 1); }
+                            }
+                        }
+                        Text {
+                            private property <string> details: i == 0 ? root.sb-details : root.xr-details;
+                            text: self.details == "" ? @tr("Not available on this platform.") : self.details;
+                            color: root.muted; font-size: 12px; wrap: char-wrap;
                         }
                     }
                     if root.windows : HorizontalLayout {
@@ -737,10 +769,16 @@ export component Desktop inherits Window {
                         }
                     }
                     Rectangle { height: 1px; background: root.line; }
-                    SectionLabel { text: @tr("Request log"); color: root.muted; }
-                    Text { text: root.journal == "" ? @tr("No requests") : root.journal; color: root.ink; wrap: word-wrap; }
+                    SectionLabel { text: @tr("Privacy"); color: root.muted; }
+                    Action {
+                        label: root.show-journal ? @tr("Hide request log") : @tr("Request log");
+                        ink: root.highlight; outlined: true;
+                        activate => { root.show-journal = !root.show-journal; }
+                    }
+                    if root.show-journal : Text { text: root.journal == "" ? @tr("No requests") : root.journal; color: root.ink; wrap: word-wrap; }
+                    Rectangle { height: 1px; background: root.line; }
                     SectionLabel { text: @tr("About BYDLO · {}", root.app-version); color: root.muted; }
-                    Text { text: @tr("Thanks to {}", "SagerNet, XTLS, OpenVPN, bol-van, Flowseal, TgWsProxy, Slint"); color: root.ink; wrap: word-wrap; }
+                    Text { text: @tr("Thanks to {}", "SagerNet, XTLS, Amnezia, OpenVPN, bol-van, Flowseal, TgWsProxy, Slint"); color: root.ink; wrap: word-wrap; }
                     Action { label: @tr("Quit"); ink: root.ink; outlined: true; activate => { root.quit(); } }
                 }
             }

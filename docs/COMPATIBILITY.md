@@ -42,7 +42,7 @@
 | Функция | Windows | Linux | macOS | Android |
 |---|---|---|---|---|
 | Трей | ✅ | ✅ нужен StatusNotifierItem ⁹ | ✅ | ❌ вместо него уведомление и плитка 🔜 |
-| Автозапуск | 🧩 HKCU Run | 🧩 XDG autostart | 🧩 LaunchAgent | 🔜 «Постоянная VPN» |
+| Автозапуск | ✅ HKCU Run | ✅ XDG autostart | ✅ LaunchAgent | 🔜 «Постоянная VPN» |
 | Ключ хранилища секретов | ✅ Credential Manager | ✅ Secret Service | ✅ Keychain | 🔜 Android Keystore |
 | Установка компонентов из сети и из архива | ✅ | ✅ | ✅ | ❌ движки внутри APK |
 | Офлайн-комплект | ✅ | ✅ | ✅ | ❌ не нужен: всё в APK |
