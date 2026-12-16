@@ -18,8 +18,14 @@ use std::{
 
 /// nfqws2 exits at once on a bad option, a missing file or a busy queue.
 const READY: Duration = Duration::from_millis(1500);
-/// Fixed nftables CLI locations. PATH is never searched.
-const NFT: [&str; 3] = ["/usr/sbin/nft", "/sbin/nft", "/usr/bin/nft"];
+/// Fixed nftables CLI locations. PATH is never searched. The last one is the NixOS system
+/// profile; it resolves into the root-controlled Nix store.
+const NFT: [&str; 4] = [
+    "/usr/sbin/nft",
+    "/sbin/nft",
+    "/usr/bin/nft",
+    "/run/current-system/sw/bin/nft",
+];
 
 /// `dir` holds the offline component bundle next to the helper; `state` is the
 /// root-only helper state directory checked by `linux_host::open`.
