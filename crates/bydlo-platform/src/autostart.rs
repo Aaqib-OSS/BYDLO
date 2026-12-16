@@ -5,12 +5,13 @@
 //! registry access is OS-specific; tests use [`RunValues`] fakes and temporary directories.
 use std::{
     fs, io,
+    io::Write,
     path::{Path, PathBuf},
 };
 
 /// Name of the login entry on every OS.
 pub const ENTRY_NAME: &str = "BYDLO";
-const LAUNCH_AGENT_LABEL: &str = "org.bydlo.desktop";
+use super::DESKTOP_ID;
 
 /// What the login entry runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,12 +48,11 @@ pub trait Autostart {
 fn write_replacing(path: &Path, contents: &str) -> io::Result<()> {
     let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     fs::create_dir_all(dir)?;
-    let mut temp = path.as_os_str().to_owned();
-    temp.push(".tmp");
-    fs::write(&temp, contents)?;
-    fs::rename(&temp, path).inspect_err(|_| {
-        let _ = fs::remove_file(&temp);
-    })
+    // A previous crash or another process may have left a sibling .tmp file.
+    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+    temp.write_all(contents.as_bytes())?;
+    temp.persist(path).map_err(|error| error.error)?;
+    Ok(())
 }
 
 fn remove_if_present(path: &Path) -> io::Result<()> {
@@ -123,7 +123,7 @@ pub struct LaunchAgent {
 
 impl LaunchAgent {
     fn file(&self) -> PathBuf {
-        self.dir.join(format!("{LAUNCH_AGENT_LABEL}.plist"))
+        self.dir.join(format!("{DESKTOP_ID}.plist"))
     }
 }
 
@@ -142,6 +142,10 @@ fn xml_text(text: &str) -> String {
 }
 
 fn launch_agent_plist(command: &LaunchCommand) -> io::Result<String> {
+    // Check the Unix path syntax even in the cross-platform format tests.
+    if !command.program.to_str().is_some_and(|s| s.starts_with('/')) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
     let arguments: String = command
         .parts()?
         .iter()
@@ -159,7 +163,7 @@ fn launch_agent_plist(command: &LaunchCommand) -> io::Result<String> {
             "\t<key>ProcessType</key>\n\t<string>Interactive</string>\n",
             "</dict>\n</plist>\n"
         ),
-        label = LAUNCH_AGENT_LABEL,
+        label = DESKTOP_ID,
         arguments = arguments,
     ))
 }
@@ -259,9 +263,9 @@ pub fn current_user() -> Option<impl Autostart> {
 /// The login entry of the current user on this OS.
 #[cfg(target_os = "macos")]
 pub fn current_user() -> Option<impl Autostart> {
-    let home = directories::BaseDirs::new()?.home_dir().to_owned();
+    let home = directories::BaseDirs::new()?;
     Some(LaunchAgent {
-        dir: home.join("Library").join("LaunchAgents"),
+        dir: super::mac_library(home.home_dir())?.join("LaunchAgents"),
     })
 }
 
