@@ -27,6 +27,7 @@ exceptions = [
     { name = "slint", allow = ["GPL-3.0-only"] },
     { name = "slint-build", allow = ["GPL-3.0-only"] },
     { name = "slint-macros", allow = ["GPL-3.0-only"] },
+    { name = "i-slint-backend-android-activity", allow = ["GPL-3.0-only"] },
     { name = "i-slint-backend-selector", allow = ["GPL-3.0-only"] },
     { name = "i-slint-backend-winit", allow = ["GPL-3.0-only"] },
     { name = "i-slint-common", allow = ["GPL-3.0-only"] },
