@@ -13,16 +13,16 @@ use bydlo_runtime::{
 use process_wrap::std::{ChildWrapper, CommandWrap};
 use std::{
     ffi::OsStr,
-    io::{self, BufRead, BufReader, Write},
+    io::{self, Write},
+    net::{Ipv4Addr, TcpListener, TcpStream},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::mpsc,
     time::{Duration, Instant},
 };
 
 /// The only adapter BYDLO creates for OpenVPN. Existing adapters are never reconfigured.
 pub(super) const ADAPTER: &str = "BYDLO-OpenVPN";
-const READY: &str = "Initialization Sequence Completed";
+mod management;
 
 /// Read-only validation of a session request. `installed` reports the dedicated adapter.
 pub(super) fn plan(
@@ -68,12 +68,15 @@ fn extract(dir: &Path) -> io::Result<Extracted> {
     })
 }
 
-/// Start the engine and wait until it reports an established tunnel. The returned directory
-/// holds the verified engine and must live as long as the process.
-pub(super) fn start(
-    dir: &Path,
-    config: Secret<String>,
-) -> io::Result<(Box<dyn ChildWrapper>, tempfile::TempDir)> {
+/// The verified engine directory and control channel must outlive the process.
+pub(super) struct Session {
+    pub child: Box<dyn ChildWrapper>,
+    pub files: tempfile::TempDir,
+    pub control: TcpStream,
+}
+
+/// Start the engine and wait for an established tunnel.
+pub(super) fn start(dir: &Path, config: Secret<String>) -> io::Result<Session> {
     ensure_process_allows(GuardedAction::StartEngine)?;
     let files = extract(dir)?;
     // The configuration holds keys. It lives in the fresh protected directory only until the
@@ -81,62 +84,38 @@ pub(super) fn start(
     let profile = files.root.join("bydlo.ovpn");
     std::fs::File::create_new(&profile)?.write_all(config.expose().as_bytes())?;
     drop(config);
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let port = listener.local_addr()?.port().to_string();
     let mut cmd = CommandWrap::with_new(&files.engine, |c| {
-        c.args(["--config", "bydlo.ovpn", "--suppress-timestamps"])
-            .current_dir(&files.root)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+        c.args([
+            "--config",
+            "bydlo.ovpn",
+            "--management",
+            "127.0.0.1",
+            &port,
+            "--management-client",
+            "--management-hold",
+        ])
+        .current_dir(&files.root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     });
     crate::windows_process::hide(&mut cmd);
     let mut child = cmd.spawn()?;
-    let stdout = child.stdout().take().ok_or(io::ErrorKind::BrokenPipe)?;
-    // Drain the output for the whole session so the engine never blocks on a full pipe.
-    // Lines are only matched against fixed markers and never stored or logged.
-    let (tx, rx) = mpsc::channel();
-    std::thread::Builder::new().spawn(move || {
-        let mut first = true;
-        for line in BufReader::new(stdout).lines() {
-            let Ok(line) = line else { break };
-            if std::mem::take(&mut first) {
-                let _ = tx.send(Event::Parsed);
-            }
-            if line.contains(READY) {
-                let _ = tx.send(Event::Ready);
-            } else if line.contains("AUTH_FAILED") {
-                let _ = tx.send(Event::Failed);
-            }
-        }
-    })?;
     let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        if child.try_wait()?.is_some() {
-            return Err(io::ErrorKind::BrokenPipe.into());
-        }
-        match rx.recv_timeout(Duration::from_millis(100)) {
-            // Options are parsed before the first line: remove the keys from disk.
-            Ok(Event::Parsed) => {
-                let _ = std::fs::remove_file(&profile);
-            }
-            Ok(Event::Ready) => {
-                let _ = std::fs::remove_file(&profile);
-                return Ok((child, files.files));
-            }
-            Ok(Event::Failed) => return Err(io::ErrorKind::PermissionDenied.into()),
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                return Err(io::ErrorKind::BrokenPipe.into());
-            }
-        }
-        if Instant::now() >= deadline {
-            return Err(io::ErrorKind::TimedOut.into());
-        }
+    let control = management::accept(listener, &mut *child, deadline)?;
+    // The engine has parsed the inline credentials before opening management.
+    std::fs::remove_file(profile)?;
+    management::connect(&control, deadline)?;
+    if child.try_wait()?.is_some() {
+        return Err(io::ErrorKind::BrokenPipe.into());
     }
-}
-enum Event {
-    Parsed,
-    Ready,
-    Failed,
+    Ok(Session {
+        child,
+        files: files.files,
+        control,
+    })
 }
 
 /// Windows 11 starts at build 22000 and needs the nx21 driver build.
@@ -276,6 +255,9 @@ mod tests {
         );
         for extra in [
             "up evil.cmd\n",
+            "management 127.0.0.1 7505\n",
+            "management-client\n",
+            "management-hold\n",
             "plugin x.dll\n",
             "ca C:\\ca.pem\n",
             "dev-node Ethernet\n",
