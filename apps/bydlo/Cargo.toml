@@ -14,7 +14,7 @@ bydlo-runtime.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
 slint = { version = "1.19.1", default-features = false, features = ["std","compat-1-2","backend-winit","renderer-software","accessibility"] }
 arboard = { version = "3", default-features = false }
-rfd = "0.17"
+rfd = "0.18"
 png = "0.18"
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]

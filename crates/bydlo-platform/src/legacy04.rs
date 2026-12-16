@@ -62,7 +62,7 @@ fn parse(json: &[u8]) -> Result<Values, LegacySecretError> {
 
 /// AES-256-GCM file: 12-byte nonce, 16-byte tag, then the ciphertext.
 pub fn decrypt_aes_file(key: &[u8], data: &[u8]) -> Result<Values, LegacySecretError> {
-    use aes_gcm::{Aes256Gcm, KeyInit, aead::AeadInPlace};
+    use aes_gcm::{Aes256Gcm, KeyInit, aead::AeadInOut};
     if key.len() != 32 || data.len() < 28 {
         return Err(LegacySecretError::Damaged);
     }
@@ -71,7 +71,12 @@ pub fn decrypt_aes_file(key: &[u8], data: &[u8]) -> Result<Values, LegacySecretE
     let (tag, body) = rest.split_at(16);
     let mut plain = zeroize::Zeroizing::new(body.to_vec());
     cipher
-        .decrypt_in_place_detached(nonce.into(), b"", &mut plain, tag.into())
+        .decrypt_inout_detached(
+            nonce.try_into().map_err(|_| LegacySecretError::Damaged)?,
+            b"",
+            plain.as_mut_slice().into(),
+            tag.try_into().map_err(|_| LegacySecretError::Damaged)?,
+        )
         .map_err(|_| LegacySecretError::Damaged)?;
     parse(&plain)
 }
