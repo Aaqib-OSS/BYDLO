@@ -31,7 +31,7 @@ pub const UNIX_SOCKET: &str = "/run/bydlo-helper.sock";
 pub enum TunEngine {
     SingBox,
     Xray,
-    /// Reserved for #560. The helper refuses it until a platform backend exists.
+    /// AmneziaWG via amneziawg-go and UAPI on Windows.
     #[serde(rename = "amneziawg")]
     AmneziaWg,
     /// OpenVPN 2.7 with DCO on Windows. Other platforms refuse it.
