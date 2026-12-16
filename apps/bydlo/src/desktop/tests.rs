@@ -60,6 +60,11 @@ fn mock_desktop_session() {
     let _guard = runtime.enter();
     let policy = SafetyPolicy::from_sources(|_| None, ["--mock"]);
     let ui = Desktop::new().unwrap();
+    assert!(!ui.get_autostart_available());
+    assert_eq!(
+        desktop::autostart_enabled(policy).unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
     let imported = Settings {
         language: Some(AppLanguage::En),
         theme: Theme::Dark,
@@ -69,6 +74,16 @@ fn mock_desktop_session() {
     ui.configure(&imported).unwrap();
     assert_eq!(ui.get_status(), "Disconnected");
     assert_eq!(ui.prefs(), imported);
+    assert_eq!(ui.get_app_version(), bydlo_runtime::VERSION);
+    for (id, details) in [
+        (Id::SingBox, ui.get_sb_details()),
+        (Id::Xray, ui.get_xr_details()),
+    ] {
+        let package = Package::current(id).unwrap();
+        assert!(details.contains(package.url()));
+        assert!(details.contains(package.version()));
+        assert!(details.contains(package.license()));
+    }
     ui.configure(&Settings::default()).unwrap();
     assert_eq!(ui.get_status(), "Отключено");
     let request = Request {

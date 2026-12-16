@@ -61,14 +61,9 @@ impl Desktop {
         }
     }
     fn configure(&self, p: &Settings) -> Result<(), slint::SelectBundledTranslationError> {
-        self.set_app_version(
-            concat!(
-                env!("CARGO_PKG_VERSION_MAJOR"),
-                ".",
-                env!("CARGO_PKG_VERSION_MINOR")
-            )
-            .into(),
-        );
+        self.set_app_version(bydlo_runtime::VERSION.into());
+        self.set_sb_details(components::details(Id::SingBox));
+        self.set_xr_details(components::details(Id::Xray));
         self.set_local_proxy(desktop::LOCAL_PROXY.to_string().into());
         if let Ok(package) = Package::current(Id::OpenVpn) {
             self.set_openvpn_version(package.version().into());
@@ -230,6 +225,19 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
     ui.set_mock(policy.engine_mode() == EngineMode::Mock);
     ui.set_safe(policy.is_safe_dev());
     ui.set_windows(cfg!(windows));
+    if let Ok(enabled) = desktop::autostart_enabled(policy) {
+        ui.set_autostart(enabled);
+        ui.set_autostart_available(true);
+        let weak = ui.as_weak();
+        ui.on_set_login(move |value| {
+            let Some(ui) = weak.upgrade() else { return };
+            if desktop::set_autostart(policy, value).is_ok() {
+                ui.set_autostart(value);
+            } else {
+                ui.set_notice(Notice::AutostartFailed);
+            }
+        });
+    }
     ui.set_zap_supported(cfg!(any(windows, target_os = "linux")));
     let prefs = store.settings().ok();
     ui.configure(prefs.as_ref().unwrap_or(&Settings::default()))?;

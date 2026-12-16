@@ -1,9 +1,23 @@
 use super::{Desktop, Network, Notice, Phase};
 use bydlo_runtime::{
-    components::{Component, Engine},
+    components::{Component, Engine, Id, Package},
     storage::Store,
 };
 use slint::ComponentHandle;
+
+pub(super) fn details(id: Id) -> slint::SharedString {
+    let Ok(package) = Package::current(id) else {
+        return Default::default();
+    };
+    format!(
+        "{} · {:.1} MiB · {}\n{}",
+        package.version(),
+        package.size() as f64 / 1_048_576.0,
+        package.license(),
+        package.url()
+    )
+    .into()
+}
 
 pub(super) fn bind(ui: &Desktop, store: &Store, client: Option<Network>) {
     let data = store.directory().to_owned();

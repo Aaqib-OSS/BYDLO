@@ -9,6 +9,33 @@ use crate::{
 pub use bydlo_core::import::{Subscription, parse_qr_image, parse_subscription};
 pub use bydlo_core::openvpn;
 
+/// The OS entry is the only source of truth. Never register development sessions.
+fn login_entry(policy: SafetyPolicy) -> std::io::Result<impl bydlo_platform::autostart::Autostart> {
+    let policy = policy.with_process();
+    if policy.is_safe_dev() || policy.engine_mode() == crate::safety::EngineMode::Mock {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    bydlo_platform::autostart::current_user().ok_or(std::io::ErrorKind::Unsupported.into())
+}
+
+pub fn autostart_enabled(policy: SafetyPolicy) -> std::io::Result<bool> {
+    use bydlo_platform::autostart::Autostart;
+    login_entry(policy)?.is_enabled()
+}
+
+pub fn set_autostart(policy: SafetyPolicy, enabled: bool) -> std::io::Result<()> {
+    use bydlo_platform::autostart::{Autostart, LaunchCommand};
+    let entry = login_entry(policy)?;
+    if enabled {
+        entry.enable(&LaunchCommand {
+            program: std::env::current_exe()?,
+            args: Vec::new(),
+        })
+    } else {
+        entry.disable()
+    }
+}
+
 /// True when the text looks like an OpenVPN file rather than links or a subscription.
 pub fn is_openvpn(text: &str) -> bool {
     text.lines().any(|line| {
