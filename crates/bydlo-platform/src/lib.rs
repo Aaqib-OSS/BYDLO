@@ -21,6 +21,19 @@ fn mac_data(home: &std::path::Path) -> Option<PathBuf> {
     )
 }
 
+/// Linux desktop sessions must run as the user, including under Wayland and X11.
+/// Use the effective identity, independent of inherited sudo or display variables.
+pub fn is_linux_root() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        rustix::process::geteuid().is_root()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 pub fn data_directory() -> Option<PathBuf> {
     resolve_data(std::env::var_os("BYDLO_DATA_DIR"), || {
         #[cfg(target_os = "macos")]

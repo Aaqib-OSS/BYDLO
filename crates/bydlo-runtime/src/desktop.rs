@@ -8,6 +8,7 @@ use crate::{
 };
 pub use bydlo_core::import::{Subscription, parse_qr_image, parse_subscription};
 pub use bydlo_core::openvpn;
+pub use bydlo_platform::is_linux_root;
 
 /// The OS entry is the only source of truth. Never register development sessions.
 fn login_entry(policy: SafetyPolicy) -> std::io::Result<impl bydlo_platform::autostart::Autostart> {

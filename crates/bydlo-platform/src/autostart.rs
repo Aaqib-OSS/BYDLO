@@ -21,6 +21,15 @@ pub struct LaunchCommand {
 }
 
 impl LaunchCommand {
+    // Both XDG and launchd must use the installed binary regardless of PATH at login.
+    fn unix_parts(&self) -> io::Result<Vec<&str>> {
+        let parts = self.parts()?;
+        if !parts[0].starts_with('/') {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        Ok(parts)
+    }
+
     fn parts(&self) -> io::Result<Vec<&str>> {
         let program = self.program.to_str().ok_or(io::ErrorKind::InvalidInput)?;
         if program.is_empty() {
@@ -99,7 +108,7 @@ fn desktop_exec(parts: &[&str]) -> String {
 fn desktop_entry(command: &LaunchCommand) -> io::Result<String> {
     Ok(format!(
         "[Desktop Entry]\nType=Application\nName={ENTRY_NAME}\nExec={}\nIcon=bydlo\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
-        desktop_exec(&command.parts()?)
+        desktop_exec(&command.unix_parts()?)
     ))
 }
 
@@ -142,12 +151,8 @@ fn xml_text(text: &str) -> String {
 }
 
 fn launch_agent_plist(command: &LaunchCommand) -> io::Result<String> {
-    // Check the Unix path syntax even in the cross-platform format tests.
-    if !command.program.to_str().is_some_and(|s| s.starts_with('/')) {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    let arguments: String = command
-        .parts()?
+    let parts = command.unix_parts()?;
+    let arguments: String = parts
         .iter()
         .map(|part| format!("\t\t<string>{}</string>\n", xml_text(part)))
         .collect();

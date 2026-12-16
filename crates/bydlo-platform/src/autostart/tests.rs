@@ -36,6 +36,25 @@ fn xdg_entry_is_written_replaced_and_removed() {
 }
 
 #[test]
+fn xdg_rejects_relative_programs_without_replacing_the_login_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = XdgAutostart {
+        dir: dir.path().to_owned(),
+    };
+    entry
+        .enable(&command("/opt/Мои программы/bydlo", &[]))
+        .unwrap();
+    let saved = fs::read(entry.file()).unwrap();
+    for relative in ["bydlo", "./bydlo", "../bin/bydlo"] {
+        assert_eq!(
+            entry.enable(&command(relative, &[])).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(fs::read(entry.file()).unwrap(), saved);
+    }
+}
+
+#[test]
 fn desktop_exec_escapes_quotes_backslashes_and_field_codes() {
     assert_eq!(
         desktop_exec(&["/home/a b/bydlo", r#"x"$`\%u"#]),
