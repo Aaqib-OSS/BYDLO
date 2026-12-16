@@ -4,7 +4,10 @@
 //! plain unit, snapshot, property and fuzz tests. It depends on no other project crate.
 
 /// Application version, shared by every binary.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const VERSION: &str = match option_env!("BYDLO_RELEASE_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
 
 pub mod config_import;
 mod domain;

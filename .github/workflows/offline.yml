@@ -1,7 +1,9 @@
-name: Offline bundle
+name: Desktop archives
 
-# Manual packaging only. No engine execution or release publication.
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v0.9.0", "v0.9.0-beta.*"]
 
 permissions:
   contents: read
@@ -10,6 +12,10 @@ env:
   BYDLO_SAFE_DEV: "1"
   BYDLO_MOCK: "1"
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   package:
     strategy:
@@ -17,49 +23,73 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Fetch pinned archives and sources for this host
+          fetch-depth: 0
+      - name: Validate release tag and ancestry
+        if: github.event_name == 'push'
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v0\.9\.0(-beta\.(0|[1-9][0-9]*))?$ ]] || exit 1
+          git merge-base --is-ancestor HEAD "origin/$DEFAULT_BRANCH"
+          echo "BYDLO_RELEASE_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libxkbcommon-dev
+      - name: Build both archives from pinned inputs
         run: |
           source scripts/env.sh
-          python3 - <<'PY'
-          import hashlib, json, pathlib, platform, sys, urllib.request
-          os = {"win32":"windows", "darwin":"macos", "linux":"linux"}[sys.platform]
-          arch = {"amd64":"x86_64", "arm64":"aarch64"}.get(platform.machine().lower(), platform.machine().lower())
-          catalog = json.loads(pathlib.Path("components/components.lock.json").read_text())
-          inputs = pathlib.Path(".tmp/inputs")
-          inputs.mkdir(parents=True, exist_ok=True)
-          def fetch(url, digest, name):
-              with urllib.request.urlopen(url, timeout=120) as response:
-                  data = response.read(128 * 1024 * 1024)
-              if hashlib.sha256(data).hexdigest() != digest:
-                  raise ValueError(f"SHA-256 mismatch: {name}")
-              (inputs / name).write_bytes(data)
-          for key, source in [("sing-box","sing-box-source.tar.gz"), ("xray","Xray-core-source.tar.gz")]:
-              release = catalog[key]
-              asset = release["assets"][f"{os}-{arch}"]
-              fetch(asset["url"], asset["sha256"], asset["url"].split("/")[-1])
-              fetch(release["source"], release["source_sha256"], source)
-          openvpn = catalog["openvpn"]
-          asset = openvpn["assets"].get(f"{os}-{arch}")
-          if asset:
-              fetch(asset["url"], asset["sha256"], asset["url"].split("/")[-1])
-              fetch(openvpn["source"], openvpn["source_sha256"], "openvpn-source.tar.gz")
-          PY
-      - name: Assemble offline bundle
-        run: |
-          source scripts/env.sh
-          cargo build --locked --release -p bydlo
+          python3 scripts/release.py
+          cargo build --locked --release -p bydlo -p bydlo-helper
           app=target/release/bydlo
           if [[ "$RUNNER_OS" == Windows ]]; then app="$app.exe"; fi
-          cargo run --locked --release -p bydlo-runtime --example offline -- "$app" .tmp/inputs artifacts
+          cargo run --locked --release -p bydlo-runtime --example offline -- "$app" .tmp/inputs artifacts --pair
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: bydlo-offline-${{ runner.os }}-${{ runner.arch }}
-          path: artifacts/bydlo-*-offline.tar.gz
+          name: desktop-${{ runner.os }}-${{ runner.arch }}
+          path: artifacts/*.tar.gz
           if-no-files-found: error
+
+  checksums:
+    needs: package
+    permissions:
+      actions: read
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: dist
+      - name: Verify the full set and calculate checksums
+        working-directory: dist
+        run: |
+          files=(bydlo-*.tar.gz)
+          [[ ${#files[@]} == 6 ]]
+          for os in windows linux macos; do
+            pair=(bydlo-*-"$os"-*.tar.gz)
+            [[ ${#pair[@]} == 2 ]]
+            offline=(bydlo-*-"$os"-*-offline.tar.gz)
+            [[ -f "${offline[0]}" && -f "${offline[0]%-offline.tar.gz}.tar.gz" ]]
+          done
+          sha256sum "${files[@]}" > SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checksums
+          path: dist/SHA256SUMS
+      - name: Prepare release for maintainer review
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-beta.* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --draft "${flags[@]}" --generate-notes dist/*.tar.gz dist/SHA256SUMS

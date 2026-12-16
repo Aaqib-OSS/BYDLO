@@ -62,6 +62,8 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
+      - name: Test release archive layout with fixtures
+        run: cargo test --locked -p bydlo-runtime --example offline
 
   macos-cross:
     name: Rust (macOS cross-check)
