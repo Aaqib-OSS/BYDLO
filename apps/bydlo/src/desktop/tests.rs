@@ -34,6 +34,31 @@ fn snapshot(ui: &Desktop, shot: i32, width: f32, height: f32) {
     }
 }
 
+/// Positions that must not move when the connection phase changes (#669).
+fn layout(ui: &Desktop, width: f32, height: f32) -> Vec<(f32, f32, f32, f32)> {
+    use i_slint_backend_testing::ElementHandle;
+    ui.window().set_size(slint::LogicalSize::new(width, height));
+    slint::platform::update_timers_and_animations();
+    let wide = width >= 740.;
+    let ids = [
+        "Desktop::dial",
+        if wide {
+            "Desktop::routes"
+        } else {
+            "Desktop::footer"
+        },
+    ];
+    ids.iter()
+        .map(|id| {
+            let element = ElementHandle::find_by_element_id(ui, id)
+                .next()
+                .unwrap_or_else(|| panic!("{id} at {width}x{height}"));
+            let (p, s) = (element.absolute_position(), element.size());
+            (p.x, p.y, s.width, s.height)
+        })
+        .collect()
+}
+
 fn click(ui: &Desktop, x: f32, y: f32) {
     use slint::platform::{PointerEventButton, WindowEvent};
     let position = slint::LogicalPosition::new(x, y);
@@ -149,8 +174,22 @@ fn mock_desktop_session() {
     ui.set_loading(false);
     ui.set_theme(2);
     assert!(ui.menu().enabled);
+    let sizes = [(820., 580.), (1000., 660.), (380., 660.), (420., 640.)];
+    let idle: Vec<_> = sizes.iter().map(|&(w, h)| layout(&ui, w, h)).collect();
+    // Moved strings keep their translation (the context is the component name).
+    assert!(
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(&ui, "Маршрутизация")
+            .next()
+            .is_some()
+    );
+    let stable = |ui: &Desktop| {
+        for (&(w, h), before) in sizes.iter().zip(&idle) {
+            assert_eq!(&layout(ui, w, h), before, "{:?} at {w}x{h}", ui.get_phase());
+        }
+    };
     vpn.toggle(&ui, policy, &store);
     assert_eq!(ui.get_phase(), Phase::Connecting);
+    stable(&ui);
     snapshot(&ui, 14, 820., 580.);
     for _ in 0..100 {
         vpn.poll(&ui);
@@ -160,6 +199,7 @@ fn mock_desktop_session() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(ui.get_phase(), Phase::Connected);
+    stable(&ui);
     assert_eq!(ui.get_received(), "—");
     assert_eq!(ui.get_sent(), "—");
     assert_eq!(ui.menu().labels[1], "Отключить");
@@ -269,6 +309,7 @@ fn mock_desktop_session() {
     vpn.toggle(&ui, policy, &store);
     assert_eq!(ui.get_phase(), Phase::Stopping);
     ui.set_page(0);
+    stable(&ui);
     ui.set_theme(2);
     snapshot(&ui, 15, 380., 660.);
     assert!(!ui.menu().enabled);
@@ -285,6 +326,18 @@ fn mock_desktop_session() {
     ui.set_theme(2);
     snapshot(&ui, 12, 880., 600.);
     snapshot(&ui, 13, 380., 708.);
+    snapshot(&ui, 27, 600., 640.);
+    // Android hit targets (#675): 48 px, and the layout still fits a phone.
+    ui.global::<super::generated::Metrics>().set_touch(true);
+    snapshot(&ui, 28, 380., 720.);
+    let add = i_slint_backend_testing::ElementHandle::find_by_element_id(&ui, "Desktop::add")
+        .next()
+        .unwrap();
+    assert_eq!((add.size().width, add.size().height), (48., 48.));
+    ui.set_page(2);
+    snapshot(&ui, 29, 380., 720.);
+    ui.set_page(0);
+    ui.global::<super::generated::Metrics>().set_touch(false);
     let result = ProfileUpdate::prepare(
         vpn.profiles.clone(),
         None,
