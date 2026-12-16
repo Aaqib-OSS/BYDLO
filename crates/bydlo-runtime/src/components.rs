@@ -17,6 +17,14 @@ use thiserror::Error;
 const LOCK: &str = include_str!("../../../components/components.lock.json");
 const MAX_EXPANDED: u64 = 512 * 1024 * 1024;
 
+/// Lowercase SHA-256 as stored in the component catalog.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 #[derive(Debug, Error)]
 pub enum Error {
     #[error("component unavailable on this platform")]
@@ -398,9 +406,7 @@ impl Package {
         self.install(data, &bytes)
     }
     fn install(&self, data: &Path, bytes: &[u8]) -> Result<Binary, Error> {
-        if bytes.len() as u64 != self.size()
-            || format!("{:x}", Sha256::digest(bytes)) != self.sha256()
-        {
+        if bytes.len() as u64 != self.size() || sha256_hex(bytes) != self.sha256() {
             return Err(Error::Integrity);
         }
         let _lock = crate::storage::writer_lock(data)?;

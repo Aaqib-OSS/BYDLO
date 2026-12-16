@@ -1,6 +1,6 @@
 //! Telegram's ee transport. These records are not a replacement for TLS encryption.
 use super::*;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use std::{
     collections::HashMap,

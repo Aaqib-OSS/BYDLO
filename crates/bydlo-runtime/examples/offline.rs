@@ -1,7 +1,6 @@
 //! Offline release assembly from pre-fetched, pinned inputs. Never starts an engine.
-use bydlo_runtime::components::{Id, Package};
+use bydlo_runtime::components::{Id, Package, sha256_hex};
 use flate2::{Compression, write::GzEncoder};
-use sha2::{Digest, Sha256};
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
@@ -92,7 +91,7 @@ fn common<W: io::Write>(out: &mut Builder<W>, app: &Path, pair: bool) -> Result<
 
 fn verified(path: &Path, digest: &str) -> Result<Vec<u8>> {
     let bytes = fs::read(path)?;
-    if format!("{:x}", Sha256::digest(&bytes)) != digest {
+    if sha256_hex(&bytes) != digest {
         return Err("SHA-256 mismatch".into());
     }
     Ok(bytes)

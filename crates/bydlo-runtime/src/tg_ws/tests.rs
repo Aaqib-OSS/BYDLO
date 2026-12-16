@@ -397,7 +397,7 @@ async fn ee_records_allow_ccs_and_simultaneous_replies() -> Result<()> {
 
 #[tokio::test]
 async fn ee_handshakes_reject_stale_repeated_or_modified_messages() -> Result<()> {
-    use hmac::{Hmac, Mac};
+    use hmac::{Hmac, KeyInit, Mac};
     let mut hello = [0; 76];
     hello[0] = 22;
     hello[5] = 1;
@@ -432,7 +432,7 @@ fn retimed(hello: &[u8; 76], from: u32, to: u32) -> [u8; 76] {
 
 #[tokio::test]
 async fn ee_replays_with_rewritten_timestamps_are_rejected() -> Result<()> {
-    use hmac::{Hmac, Mac};
+    use hmac::{Hmac, KeyInit, Mac};
     let mut hello = [0; 76];
     hello[0] = 22;
     hello[5] = 1;
@@ -476,7 +476,7 @@ async fn ee_replays_with_rewritten_timestamps_are_rejected() -> Result<()> {
 
 #[tokio::test]
 async fn ee_server_response_authenticates_all_records() -> Result<()> {
-    use hmac::{Hmac, Mac};
+    use hmac::{Hmac, KeyInit, Mac};
     use std::time::{SystemTime, UNIX_EPOCH};
     let mut hello = [0; 80];
     hello[..11].copy_from_slice(&[22, 3, 1, 0, 75, 1, 0, 0, 71, 3, 3]);
