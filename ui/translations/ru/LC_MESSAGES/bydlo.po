@@ -268,23 +268,23 @@ msgctxt "Desktop"
 msgid "Paste a link or import a file or QR image."
 msgstr "Вставьте ссылку или импортируйте файл или QR-код."
 
-msgctxt "Desktop"
+msgctxt "RouteSummary"
 msgid "Routing"
 msgstr "Маршрутизация"
 
-msgctxt "Desktop"
+msgctxt "RouteSummary"
 msgid "Except .ru, .su, .рф"
 msgstr "Кроме .ru, .su, .рф"
 
-msgctxt "Desktop"
+msgctxt "RouteSummary"
 msgid "All domains"
 msgstr "Все домены"
 
-msgctxt "Desktop"
+msgctxt "RouteSummary"
 msgid "Reconnect"
 msgstr "Автопереподключение"
 
-msgctxt "Desktop"
+msgctxt "RouteSummary"
 msgid "On"
 msgstr "Вкл."
 
@@ -579,3 +579,7 @@ msgstr "Запускать BYDLO при входе"
 msgctxt "Desktop"
 msgid "Could not change the login entry."
 msgstr "Не удалось изменить настройку автозапуска."
+
+msgctxt "RouteSummary"
+msgid "Off"
+msgstr "Выкл."

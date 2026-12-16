@@ -43,6 +43,12 @@ export struct ProfileRow {
     protocol: string,
 }
 
+/// Touch screens (Android) need larger hit targets than a pointer.
+export global Metrics {
+    in-out property <bool> touch;
+    out property <length> target: touch ? 48px : 36px;
+}
+
 // Shared keyboard, pointer and assistive technology activation.
 component Command inherits Rectangle {
     in property <string> label;
@@ -50,7 +56,9 @@ component Command inherits Rectangle {
     in property <bool> enabled: true;
     out property <bool> hovered: pointer.has-hover && enabled;
     out property <bool> pressed: pointer.pressed && enabled;
-    out property <bool> focused: focus.has-focus;
+    // The ring is for keyboard users only: a click must not change the outline.
+    out property <bool> focused: focus.has-focus && !pointer-focus;
+    private property <bool> pointer-focus;
     callback activate();
     forward-focus: focus;
     accessible-role: button;
@@ -63,7 +71,11 @@ component Command inherits Rectangle {
     animate background { duration: 120ms; }
     focus := FocusScope {
         enabled: root.enabled;
+        focus-gained(reason) => {
+            if reason == FocusReason.tab-navigation { root.pointer-focus = false; }
+        }
         key-pressed(e) => {
+            root.pointer-focus = false;
             if e.text == Key.Return || e.text == " " {
                 root.activate();
                 return accept;
@@ -74,7 +86,11 @@ component Command inherits Rectangle {
     pointer := TouchArea {
         enabled: root.enabled;
         mouse-cursor: MouseCursor.pointer;
-        clicked => { focus.focus(); root.activate(); }
+        clicked => {
+            root.pointer-focus = true;
+            focus.focus();
+            root.activate();
+        }
     }
     @children
 }
@@ -83,7 +99,7 @@ component Action inherits Command {
     in property <image> icon;
     in property <bool> show-icon: false;
     in property <bool> outlined: false;
-    height: 36px;
+    height: Metrics.target;
     min-width: 0px;
     border-width: root.focused || root.outlined ? 1px : 0px;
     border-color: root.focused ? root.ink : root.ink.with-alpha(0.26);
@@ -105,7 +121,7 @@ component Action inherits Command {
 component SwitchRow inherits Command {
     in-out property <bool> checked;
     in property <color> accent;
-    height: 44px;
+    height: max(44px, Metrics.target);
     accessible-role: switch;
     accessible-checked: root.checked;
     accessible-checkable: true;
@@ -137,23 +153,34 @@ component Dial inherits Command {
     in property <color> foreground;
     in property <color> glow;
     in property <color> canvas;
+    // The outline keeps one width in every state; focus gets a separate ring,
+    // so pressing or focusing the button never changes its size.
     border-radius: self.width / 2;
-    border-width: root.focused ? 3px : 1.8px;
+    border-width: 1.8px;
     border-color: root.ink;
     background: root.pressed ? root.ink.with-alpha(0.12) : root.hovered ? root.ink.with-alpha(0.05) : root.canvas;
     drop-shadow-color: root.glow.with-alpha(root.hovered || root.busy ? 0.52 : 0.26);
     drop-shadow-blur: root.hovered || root.busy ? 18px : 11px;
     animate border-color, drop-shadow-color, drop-shadow-blur { duration: 220ms; easing: ease-out; }
+    Rectangle {
+        x: -6px; y: -6px; width: parent.width + 12px; height: parent.height + 12px;
+        border-radius: self.width / 2; border-width: 2px; border-color: root.ink;
+        opacity: root.focused ? 0.7 : 0;
+    }
+    // The 24 px icon grid is drawn at 2x or 1.5x. Whole-pixel positions keep
+    // every stroke equally sharp; at 1.5x the vertical strokes need a half pixel.
+    private property <length> icon: root.width >= 200px ? 48px : 36px;
     Image {
         source: root.empty ? @image-url("../../ui/icons/clipboard.svg") : @image-url("../../ui/icons/power.svg");
         colorize: root.ink;
-        width: parent.width * 0.19; height: self.width;
-        y: (parent.height - self.height) / 2 - 14px;
+        width: root.icon; height: root.icon;
+        x: round((parent.width - self.width) / 2 / 1px) * 1px + (root.icon == 36px ? 0.5px : 0px);
+        y: round(((parent.height - self.height) / 2 - 14px) / 1px) * 1px;
         animate colorize { duration: 180ms; }
     }
     Text {
         text: root.label; color: root.foreground; font-size: root.width > 158px ? 17px : 14px;
-        y: parent.height / 2 + parent.height * 0.055;
+        y: round((parent.height / 2 + parent.height * 0.055) / 1px) * 1px + (root.icon == 48px ? 3px : 0px);
         horizontal-alignment: center;
     }
 }
@@ -171,6 +198,27 @@ component SessionSummary inherits HorizontalLayout {
         Text {
             text: [root.elapsed, root.received, root.sent][i];
             color: root.ink; font-size: 14px; font-weight: 500; horizontal-alignment: center;
+        }
+    }
+}
+
+component RouteSummary inherits VerticalLayout {
+    in property <bool> except-ru;
+    in property <bool> retry;
+    in property <color> ink;
+    in property <color> muted;
+    HorizontalLayout {
+        Text { text: @tr("Routing"); color: root.muted; font-size: 13px; }
+        Text {
+            text: root.except-ru ? @tr("Except .ru, .su, .рф") : @tr("All domains");
+            color: root.ink; font-size: 13px; horizontal-alignment: right;
+        }
+    }
+    HorizontalLayout {
+        Text { text: @tr("Reconnect"); color: root.muted; font-size: 13px; }
+        Text {
+            text: root.retry ? @tr("On") : @tr("Off");
+            color: root.ink; font-size: 13px; horizontal-alignment: right;
         }
     }
 }
@@ -329,20 +377,36 @@ export component Desktop inherits Window {
     }
     VerticalLayout {
         x: 0px; y: 0px; width: root.width; height: root.height;
-        HorizontalLayout {
-            padding-left: root.margin; padding-right: root.margin;
-            height: root.wide ? 58px : 46px; spacing: 9px;
-            Image {
-                source: root.dark ? @image-url("../../ui/assets/tray-white.png") : @image-url("../../ui/assets/tray-black.png");
-                width: 26px; height: 26px; y: (parent.height - self.height) / 2;
+        // Status text appears and disappears at the right; the tabs are centred on
+        // the window independently of it, so they never shift.
+        Rectangle {
+            height: (root.wide ? 58px : 46px) + root.safe-area-insets.top;
+            HorizontalLayout {
+                y: root.safe-area-insets.top; height: parent.height - self.y;
+                padding-left: root.margin + root.safe-area-insets.left;
+                padding-right: root.margin + root.safe-area-insets.right;
+                spacing: 9px;
+                Image {
+                    source: root.dark ? @image-url("../../ui/assets/tray-white.png") : @image-url("../../ui/assets/tray-black.png");
+                    width: 26px; height: 26px; y: (parent.height - self.height) / 2;
+                }
+                Text {
+                    text: @tr("BYDLO"); color: root.ink; font-size: 16px; font-weight: 600;
+                    letter-spacing: 1.2px; vertical-alignment: center; horizontal-stretch: 0;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                if root.page != 0 && root.phase != Phase.idle : Text {
+                    text: root.status; color: root.highlight; font-size: 12px; vertical-alignment: center;
+                }
+                if root.mock || root.safe : Text {
+                    text: root.mock ? @tr("MOCK") : @tr("SAFE DEV"); font-size: 11px; letter-spacing: 1px;
+                    color: root.muted; vertical-alignment: center;
+                }
             }
-            Text {
-                text: @tr("BYDLO"); color: root.ink; font-size: 16px; font-weight: 600;
-                letter-spacing: 1.2px; vertical-alignment: center; horizontal-stretch: 0;
-            }
-            Rectangle { horizontal-stretch: 1; }
             if root.wide : HorizontalLayout {
                 spacing: 4px;
+                y: root.safe-area-insets.top; height: parent.height - self.y;
+                width: self.preferred-width; x: round((parent.width - self.width) / 2 / 1px) * 1px;
                 for title[i] in root.pages : Rectangle {
                     width: i == 0 ? 82px : 142px;
                     Action {
@@ -357,31 +421,26 @@ export component Desktop inherits Window {
                     }
                 }
             }
-            Rectangle { horizontal-stretch: 1; }
-            if root.page != 0 && root.phase != Phase.idle : Text {
-                text: root.status; color: root.highlight; font-size: 12px; vertical-alignment: center;
-            }
-            if root.mock || root.safe : Text {
-                text: root.mock ? @tr("MOCK") : @tr("SAFE DEV"); font-size: 11px; letter-spacing: 1px;
-                color: root.muted; vertical-alignment: center;
-            }
         }
         Rectangle { height: 1px; background: root.line; }
         Rectangle {
             opacity: root.switching ? 0.78 : 1;
             animate opacity { duration: root.switching ? 0ms : 140ms; easing: ease-out; }
             vertical-stretch: 1;
-            width: min(parent.width, 940px); x: (root.width - self.width) / 2;
+            width: min(parent.width - root.safe-area-insets.left - root.safe-area-insets.right, 940px);
+            x: root.safe-area-insets.left + (root.width - root.safe-area-insets.left - root.safe-area-insets.right - self.width) / 2;
             if root.page == 0 : Rectangle {
                 connection := Rectangle {
                     x: 0px; y: 0px;
                     width: root.wide ? parent.width * 0.48 : parent.width;
                     height: root.wide ? parent.height : min(322px, parent.height * 0.50);
+                    // Position depends only on the window size, never on the phase:
+                    // the session summary below has its space reserved.
                     dial := Dial {
-                        width: root.wide ? min(220px, parent.width * 0.54, parent.height * 0.52) : min(184px, parent.height - 74px);
+                        width: round((root.wide ? min(220px, parent.width * 0.54, parent.height * 0.52) : min(184px, parent.height - 74px)) / 1px) * 1px;
                         height: self.width;
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height - (root.wide && root.phase == Phase.connected ? 108px : 42px)) / 2;
+                        x: round((parent.width - self.width) / 2 / 1px) * 1px;
+                        y: round((parent.height - self.height - (root.wide ? 108px : 42px)) / 2 / 1px) * 1px;
                         foreground: root.ink; ink: root.ring; canvas: root.canvas; glow: root.waiting || root.failed ? root.ring : root.highlight;
                         busy: root.waiting;
                         empty: root.profiles.length == 0;
@@ -410,11 +469,15 @@ export component Desktop inherits Window {
                             font-size: 13px; vertical-alignment: center;
                         }
                     }
-                    if root.wide && root.phase == Phase.connected : SessionSummary {
-                        y: parent.height - 96px;
+                    if root.wide : Rectangle {
+                        y: parent.height - 96px; height: 54px;
                         x: 12px; width: parent.width - 24px;
-                        elapsed: root.elapsed; received: root.received; sent: root.sent;
-                        ink: root.ink; muted: root.muted;
+                        opacity: root.phase == Phase.connected ? 1 : 0;
+                        animate opacity { duration: 180ms; }
+                        SessionSummary {
+                            elapsed: root.elapsed; received: root.received; sent: root.sent;
+                            ink: root.ink; muted: root.muted;
+                        }
                     }
                 }
                 Rectangle {
@@ -432,7 +495,7 @@ export component Desktop inherits Window {
                         padding-top: root.wide ? 24px : 6px; padding-bottom: root.wide ? 22px : 6px;
                         spacing: root.wide ? 10px : 4px;
                         HorizontalLayout {
-                            height: 32px; spacing: 10px;
+                            height: max(32px, Metrics.target); spacing: 10px;
                             Text {
                                 text: @tr("Profiles"); font-size: 16px; font-weight: 500;
                                 color: root.ink; vertical-alignment: center;
@@ -442,7 +505,7 @@ export component Desktop inherits Window {
                                 vertical-alignment: center; horizontal-alignment: right;
                             }
                             add := Command {
-                                width: 32px; height: 32px;
+                                width: max(32px, Metrics.target); height: self.width;
                                 label: @tr("Import profiles");
                                 ink: root.highlight; enabled: !root.loading;
                                 opacity: self.enabled ? 1 : 0.5;
@@ -451,7 +514,7 @@ export component Desktop inherits Window {
                                 Rectangle { width: 1.5px; height: 16px; background: add.ink; }
                                 sources := PopupWindow {
                                     x: add.width - self.width; y: add.height + 3px;
-                                    width: 212px; height: 148px;
+                                    width: 212px; height: 40px + 3 * Metrics.target;
                                     close-policy: close-on-click-outside;
                                     forward-focus: keys;
                                     keys := FocusScope {
@@ -474,13 +537,13 @@ export component Desktop inherits Window {
                                                     color: root.muted; font-size: 12px; vertical-alignment: center;
                                                 }
                                                 for source[i] in [@tr("Clipboard"), @tr("File"), @tr("QR image")] : Command {
-                                                    label: source; ink: root.ink; height: 36px;
+                                                    label: source; ink: root.ink; height: Metrics.target;
                                                     activate => { root.import-source(i); sources.close(); }
                                                     HorizontalLayout {
                                                         padding-left: 10px; spacing: 10px;
                                                         Image {
                                                             source: [@image-url("../../ui/icons/clipboard.svg"), @image-url("../../ui/icons/file.svg"), @image-url("../../ui/icons/qr.svg")][i];
-                                                            width: 16px; height: 16px; y: 10px; colorize: root.muted;
+                                                            width: 16px; height: 16px; y: (parent.height - self.height) / 2; colorize: root.muted;
                                                         }
                                                         Text { text: source; color: root.ink; font-size: 14px; vertical-alignment: center; }
                                                     }
@@ -532,31 +595,41 @@ export component Desktop inherits Window {
                                 }
                             }
                         }
-                        if root.phase != Phase.idle || (root.wide && root.profiles.length > 0) : Rectangle { height: 1px; background: root.line; }
-                        if root.wide && root.profiles.length > 0 : VerticalLayout {
+                        if root.profiles.length > 0 || root.phase != Phase.idle : Rectangle { height: 1px; background: root.line; }
+                        if root.wide && root.profiles.length > 0 : routes := RouteSummary {
                             spacing: 8px; padding-top: 4px; padding-bottom: 8px;
-                            HorizontalLayout {
-                                Text { text: @tr("Routing"); color: root.muted; font-size: 13px; }
-                                Text {
-                                    text: root.except-ru ? @tr("Except .ru, .su, .рф") : @tr("All domains");
-                                    color: root.ink; font-size: 13px; horizontal-alignment: right;
-                                }
-                            }
-                            HorizontalLayout {
-                                Text { text: @tr("Reconnect"); color: root.muted; font-size: 13px; }
-                                Text {
-                                    text: root.retry ? @tr("On") : @tr("Off");
-                                    color: root.ink; font-size: 13px; horizontal-alignment: right;
-                                }
-                            }
+                            except-ru: root.except-ru; retry: root.retry; ink: root.ink; muted: root.muted;
                         }
-                        if !root.wide && root.phase == Phase.connected : SessionSummary {
-                            elapsed: root.elapsed; received: root.received; sent: root.sent;
-                            ink: root.ink; muted: root.muted;
-                        }
-                        if root.phase != Phase.idle && (root.wide || root.phase != Phase.connected) : Text {
+                        // Reserved in every phase so nothing above it moves.
+                        if root.wide : Text {
                             text: root.mock ? @tr("Simulation · No traffic") : @tr("SOCKS · {}", root.local-proxy);
                             color: root.muted; font-size: 13px; height: 28px; vertical-alignment: center;
+                            opacity: root.phase != Phase.idle ? 1 : 0;
+                            animate opacity { duration: 180ms; }
+                        }
+                        // Narrow footer of a fixed height: settings when idle, the local
+                        // proxy while connecting or stopping, the session when connected.
+                        if !root.wide && (root.profiles.length > 0 || root.phase != Phase.idle) : footer := Rectangle {
+                            height: 54px;
+                            Rectangle {
+                                opacity: root.phase == Phase.idle ? 1 : 0;
+                                RouteSummary {
+                                    alignment: center; spacing: 6px;
+                                    except-ru: root.except-ru; retry: root.retry; ink: root.ink; muted: root.muted;
+                                }
+                            }
+                            Text {
+                                text: root.mock ? @tr("Simulation · No traffic") : @tr("SOCKS · {}", root.local-proxy);
+                                color: root.muted; font-size: 13px; vertical-alignment: center;
+                                opacity: root.waiting && root.phase != Phase.idle ? 1 : 0;
+                            }
+                            Rectangle {
+                                opacity: root.phase == Phase.connected ? 1 : 0;
+                                SessionSummary {
+                                    elapsed: root.elapsed; received: root.received; sent: root.sent;
+                                    ink: root.ink; muted: root.muted;
+                                }
+                            }
                         }
                     }
                 }
@@ -786,14 +859,18 @@ export component Desktop inherits Window {
             }
         }
         if root.notice != Notice.none : HorizontalLayout {
-            padding-left: root.margin; padding-right: root.margin; spacing: 8px;
+            padding-left: root.margin + root.safe-area-insets.left;
+            padding-right: root.margin + root.safe-area-insets.right; spacing: 8px;
             Text { text: root.notice-text; wrap: word-wrap; color: root.informational ? root.ink : root.danger; vertical-alignment: center; horizontal-stretch: 1; font-size: 13px; }
             Action { label: @tr("Dismiss"); ink: root.highlight; width: 72px; activate => { root.notice = Notice.none; } }
         }
+        // Bottom navigation in a narrow window and on Android, above the system bar.
         if !root.wide : Rectangle {
-            height: 54px;
+            height: 54px + root.safe-area-insets.bottom;
             Rectangle { height: 1px; y: 0px; background: root.line; }
             HorizontalLayout {
+                y: 0px; height: 54px;
+                padding-left: root.safe-area-insets.left; padding-right: root.safe-area-insets.right;
                 for title[i] in root.pages : Command {
                     label: title; ink: root.page == i ? root.highlight : root.muted;
                     horizontal-stretch: 1;
