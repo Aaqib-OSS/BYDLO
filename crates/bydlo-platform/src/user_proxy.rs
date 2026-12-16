@@ -66,6 +66,21 @@ pub fn validate(flags: u32, server: &str) -> io::Result<()> {
 
 #[allow(unsafe_code)]
 pub fn write(flags: u32, server: &str) -> io::Result<()> {
+    write_with(flags, server, |option, data, size| {
+        // SAFETY: write_with keeps the list, options and UTF-16 buffer alive
+        // through this synchronous call. Notifications use a null buffer.
+        if unsafe { InternetSetOptionW(ptr::null(), option, data, size) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    })
+}
+
+fn write_with(
+    flags: u32,
+    server: &str,
+    mut set: impl FnMut(u32, *const std::ffi::c_void, u32) -> io::Result<()>,
+) -> io::Result<()> {
     validate(flags, server)?;
     let mut server: Vec<_> = server.encode_utf16().chain([0]).collect();
     let mut options = options();
@@ -73,26 +88,14 @@ pub fn write(flags: u32, server: &str) -> io::Result<()> {
     options[0].Value.dwValue = flags;
     options[1].Value.pszValue = server.as_mut_ptr();
     let list = list(&mut options);
-    // SAFETY: the list, both options and UTF-16 buffer remain live through
-    // the call. The two notification options do not take a buffer.
-    unsafe {
-        if InternetSetOptionW(
-            ptr::null(),
-            INTERNET_OPTION_PER_CONNECTION_OPTION,
-            (&raw const list).cast(),
-            list.dwSize,
-        ) == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        let mut failure = None;
-        for option in [INTERNET_OPTION_SETTINGS_CHANGED, INTERNET_OPTION_REFRESH] {
-            if InternetSetOptionW(ptr::null(), option, ptr::null(), 0) == 0 {
-                failure.get_or_insert_with(io::Error::last_os_error);
-            }
-        }
-        failure.map_or(Ok(()), Err)
-    }
+    set(
+        INTERNET_OPTION_PER_CONNECTION_OPTION,
+        (&raw const list).cast(),
+        list.dwSize,
+    )?;
+    // Always try both notifications, retaining the first error.
+    let changed = set(INTERNET_OPTION_SETTINGS_CHANGED, ptr::null(), 0);
+    changed.and(set(INTERNET_OPTION_REFRESH, ptr::null(), 0))
 }
 
 #[cfg(test)]
@@ -106,5 +109,76 @@ mod tests {
         for value in ["user@host", "bad\0host", "bad\nhost", &"x".repeat(8193)] {
             assert!(validate(3, value).is_err());
         }
+    }
+
+    #[test]
+    #[allow(unsafe_code)]
+    fn writes_only_lan_flags_and_server_then_notifies() {
+        let server = "http=прокси:8080;https=localhost:443";
+        let expected: Vec<_> = server.encode_utf16().chain([0]).collect();
+        let mut calls = Vec::new();
+        write_with(15, server, |option, data, size| {
+            calls.push(option);
+            if option == INTERNET_OPTION_PER_CONNECTION_OPTION {
+                assert_eq!(size as usize, size_of::<INTERNET_PER_CONN_OPTION_LISTW>());
+                assert!(!data.is_null());
+                // SAFETY: write_with owns the list and both backing arrays
+                // for this callback. Check option tags before reading unions.
+                unsafe {
+                    let list = &*data.cast::<INTERNET_PER_CONN_OPTION_LISTW>();
+                    assert!(list.pszConnection.is_null());
+                    assert_eq!(list.dwOptionCount, 2);
+                    let [flags, proxy] = &*list.pOptions.cast::<[INTERNET_PER_CONN_OPTIONW; 2]>();
+                    assert_eq!(flags.dwOption, INTERNET_PER_CONN_FLAGS);
+                    assert_eq!(flags.Value.dwValue, 15);
+                    assert_eq!(proxy.dwOption, INTERNET_PER_CONN_PROXY_SERVER);
+                    assert_eq!(
+                        std::slice::from_raw_parts(proxy.Value.pszValue, expected.len()),
+                        expected
+                    );
+                }
+            } else {
+                assert!(data.is_null());
+                assert_eq!(size, 0);
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            calls,
+            [
+                INTERNET_OPTION_PER_CONNECTION_OPTION,
+                INTERNET_OPTION_SETTINGS_CHANGED,
+                INTERNET_OPTION_REFRESH
+            ]
+        );
+    }
+
+    #[test]
+    fn invalid_or_failed_write_skips_notifications() {
+        assert!(write_with(3, "bad@host", |_, _, _| panic!()).is_err());
+        let err = write_with(1, "", |option, _, _| {
+            assert_eq!(option, INTERNET_OPTION_PER_CONNECTION_OPTION);
+            Err(io::ErrorKind::PermissionDenied.into())
+        })
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn refresh_runs_even_if_settings_notification_fails() {
+        let mut refreshed = false;
+        let err = write_with(1, "", |option, _, _| match option {
+            INTERNET_OPTION_PER_CONNECTION_OPTION => Ok(()),
+            INTERNET_OPTION_SETTINGS_CHANGED => Err(io::ErrorKind::PermissionDenied.into()),
+            INTERNET_OPTION_REFRESH => {
+                refreshed = true;
+                Err(io::ErrorKind::Other.into())
+            }
+            _ => panic!(),
+        })
+        .unwrap_err();
+        assert!(refreshed);
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
     }
 }
