@@ -1,5 +1,8 @@
 //! Versioned public state. Recovery is explicit and preserves the damaged original.
-use bydlo_core::profile::Profile;
+use bydlo_core::{
+    color::{self, Rgb},
+    profile::Profile,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -25,13 +28,40 @@ pub enum Theme {
     Dark,
 }
 
-#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Accent {
-    #[default]
-    Iris,
-    Jade,
-    Copper,
+/// Any accent colour, saved as `#rrggbb`. The names of the first three
+/// presets from earlier versions are still read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Accent(pub Rgb);
+
+impl Accent {
+    pub const IRIS: Self = Self(color::PRESETS[0].0);
+    pub const JADE: Self = Self(color::PRESETS[1].0);
+    pub const COPPER: Self = Self(color::PRESETS[2].0);
+
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "iris" => Some(Self::IRIS),
+            "jade" => Some(Self::JADE),
+            "copper" => Some(Self::COPPER),
+            hex => Rgb::parse(hex).map(Self),
+        }
+    }
+}
+impl Default for Accent {
+    fn default() -> Self {
+        Self::IRIS
+    }
+}
+impl Serialize for Accent {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0.to_string())
+    }
+}
+impl<'de> Deserialize<'de> for Accent {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Self::from_name(&text).ok_or_else(|| serde::de::Error::custom("invalid accent"))
+    }
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,9 +100,9 @@ impl Settings {
             _ => Theme::System,
         };
         self.accent = match old["accent"].as_u64() {
-            Some(1) => Accent::Jade,
-            Some(2) => Accent::Copper,
-            _ => Accent::Iris,
+            Some(1) => Accent::JADE,
+            Some(2) => Accent::COPPER,
+            _ => Accent::IRIS,
         };
         self.tinted = old["tinted"].as_bool().unwrap_or_default();
         self.tray = old["tray"].as_bool().unwrap_or_default();

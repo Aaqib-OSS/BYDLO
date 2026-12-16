@@ -62,7 +62,7 @@ fn desktop_import_without_state_is_one_time_and_keeps_valid_fields() {
         let settings = store.settings().unwrap();
         assert_eq!(settings.language, Some(language));
         assert_eq!(settings.theme, Theme::System);
-        assert_eq!(settings.accent, Accent::Copper);
+        assert_eq!(settings.accent, Accent::COPPER);
         assert!(settings.tinted);
         fs::write(path, r#"{"theme":1}"#).unwrap();
         assert_eq!(store.settings().unwrap(), settings);
@@ -93,7 +93,7 @@ fn v2_and_desktop_merge_without_losing_profiles_or_subscription_settings() {
         } else {
             assert_eq!(settings.language, Some(Language::En));
             assert_eq!(settings.theme, Theme::Dark);
-            assert_eq!(settings.accent, Accent::Jade);
+            assert_eq!(settings.accent, Accent::JADE);
             assert!(settings.tray && settings.retry && settings.bypass && settings.system_proxy);
         }
         let doc: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -446,4 +446,39 @@ fn journal_reports_telegram_even_when_history_is_full() {
     assert_eq!(requests[255].host, "[redacted]");
     assert_eq!(requests, client.journal());
     assert!(log.snapshot_since(next).is_none());
+}
+
+#[test]
+fn any_accent_is_saved_as_hex_and_old_names_still_load() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().into());
+    let own = Accent(bydlo_core::color::Rgb(0x1b, 0x6e, 0xf3));
+    store
+        .save_desktop(Settings {
+            accent: own,
+            ..Settings::default()
+        })
+        .unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.path().join("state.json")).unwrap()).unwrap();
+    assert_eq!(saved["state"]["settings"]["accent"], "#1b6ef3");
+    let Loaded::Current(state) = store.load().unwrap() else {
+        panic!()
+    };
+    assert_eq!(state.settings.accent, own);
+    for (name, accent) in [
+        ("iris", Accent::IRIS),
+        ("jade", Accent::JADE),
+        ("copper", Accent::COPPER),
+        ("#ABC", Accent(bydlo_core::color::Rgb(0xaa, 0xbb, 0xcc))),
+    ] {
+        let settings: Settings = serde_json::from_value(serde_json::json!({
+            "language": null, "auto_update_subscriptions": false, "theme": "system",
+            "accent": name, "tinted": false, "tray": false, "retry": false,
+            "bypass": false, "system_proxy": false,
+        }))
+        .unwrap();
+        assert_eq!(settings.accent, accent, "{name}");
+    }
+    assert!(serde_json::from_value::<Accent>(serde_json::json!("teal")).is_err());
 }

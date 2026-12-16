@@ -9,6 +9,7 @@ pub const VERSION: &str = match option_env!("BYDLO_RELEASE_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 
+pub mod color;
 pub mod config_import;
 mod domain;
 pub use domain::valid_domain;
