@@ -9,16 +9,19 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+bydlo-core.workspace = true
+bydlo-platform.workspace = true
+thiserror = "2"
+tokio = { version = "1", features = ["sync"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-thiserror = "2"
 tempfile = "3"
 chacha20poly1305 = "0.11"
 zeroize = "1"
 url = "2"
-bydlo-core.workspace = true
 bydlo-ipc.workspace = true
-bydlo-platform.workspace = true
 aes = { version = "0.9", features = ["zeroize"] }
 ctr = "0.10"
 futures-util = { version = "0.3", features = ["sink"] }
@@ -54,5 +57,5 @@ harness = false
 [lints]
 workspace = true
 
-[target.'cfg(unix)'.dependencies]
+[target.'cfg(all(unix, not(target_os = "android")))'.dependencies]
 rustix = { version = "1", features = ["process"] }

@@ -1,4 +1,6 @@
 //! Desktop session data. Credentials stay in memory and never enter the view model.
+#![cfg(not(target_os = "android"))]
+
 use crate::{
     components::Engine as Kind,
     engines::{self, Connection, Engine},

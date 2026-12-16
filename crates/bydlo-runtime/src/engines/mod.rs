@@ -11,78 +11,25 @@ mod tests;
 use crate::network::counters::{CounterClient, Meter};
 use crate::{
     components::{Binary, Component, Id, Package},
-    safety::{EngineMode, GuardedAction, SafetyError, SafetyPolicy, ensure_process_allows},
+    safety::{EngineMode, GuardedAction, SafetyPolicy, ensure_process_allows},
 };
 use bydlo_core::{
     engine::Engine as Kind,
-    generate::{self, Mode, Routing},
+    generate::{self, Mode},
     openvpn,
-    profile::{Credentials, ImportedProfile, Protocol, Secret},
+    profile::{Credentials, Protocol, Secret},
     redaction::Event,
 };
 use std::{num::NonZeroU16, path::Path, time::Duration};
-use thiserror::Error;
 use tokio::{
     sync::{broadcast, oneshot, watch},
     task::JoinHandle,
     time::timeout,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum State {
-    Stopped,
-    Starting,
-    Running,
-    Stopping,
-    Failed(Error),
-}
-
-#[derive(Debug, Clone, Copy, Error, PartialEq, Eq)]
-pub enum Error {
-    #[error(transparent)]
-    Safety(#[from] SafetyError),
-    #[error("engine already active")]
-    Busy,
-    #[error("install {0:?} or select a local executable")]
-    Missing(Kind),
-    #[error("incompatible engine version")]
-    Version,
-    #[error("unsupported profile or configuration")]
-    Config(#[from] generate::Error),
-    #[error("device mode requires the privileged helper")]
-    HelperRequired,
-    #[error("custom executables cannot run with elevated privileges")]
-    CustomTun,
-    #[error("system proxy unavailable or recovery pending")]
-    Proxy,
-    #[error("engine process failed")]
-    Process,
-    #[error("local proxy port is unavailable")]
-    PortUnavailable,
-    #[error("engine exited unexpectedly")]
-    Exited,
-    #[error("install the AmneziaWG component for the helper")]
-    AmneziaWgMissing,
-    #[error("device protocol is not available on this platform yet")]
-    Unsupported,
-    #[error("install the OpenVPN component for the helper")]
-    OpenVpnMissing,
-    #[error("install the OpenVPN DCO driver first")]
-    DriverRequired,
-    #[error("engine startup timed out")]
-    StartTimeout,
-    #[error("engine shutdown timed out")]
-    StopTimeout,
-}
-/// User choices for one connection. None selects an installed compatible engine.
-#[allow(missing_debug_implementations)]
-pub struct Connection<'a> {
-    pub data: &'a Path,
-    pub profile: &'a ImportedProfile,
-    pub mode: Mode,
-    pub routing: Routing<'a>,
-    pub selection: Option<(Kind, Option<&'a Path>)>,
-}
+mod shared;
+use shared::Streams;
+pub use shared::{Connection, Engine, Error, MockEngine, State};
 
 /// Only a component ID and generated config may cross the privileged boundary (#558).
 #[allow(missing_debug_implementations)]
@@ -182,60 +129,6 @@ struct Plan {
     component: Component,
     config: Secret<String>,
     mode: Mode,
-}
-
-pub trait Engine: Send {
-    fn state(&self) -> watch::Receiver<State>;
-    fn logs(&self) -> broadcast::Receiver<Event>;
-    fn start(
-        &mut self,
-        connection: &Connection<'_>,
-    ) -> impl Future<Output = Result<(), Error>> + Send;
-    fn stop(&mut self) -> impl Future<Output = Result<(), Error>> + Send;
-}
-
-#[derive(Debug)]
-struct Streams {
-    meter: watch::Sender<Meter>,
-    state: watch::Sender<State>,
-    logs: broadcast::Sender<Event>,
-}
-impl Default for Streams {
-    fn default() -> Self {
-        Self {
-            meter: watch::channel(Meter::default()).0,
-            state: watch::channel(State::Stopped).0,
-            logs: broadcast::channel(128).0,
-        }
-    }
-}
-#[derive(Debug, Default)]
-pub struct MockEngine {
-    streams: Streams,
-}
-impl Engine for MockEngine {
-    fn state(&self) -> watch::Receiver<State> {
-        self.streams.state.subscribe()
-    }
-    fn logs(&self) -> broadcast::Receiver<Event> {
-        self.streams.logs.subscribe()
-    }
-    async fn start(&mut self, _: &Connection<'_>) -> Result<(), Error> {
-        if *self.streams.state.borrow() == State::Running {
-            return Err(Error::Busy);
-        }
-        self.streams.state.send_replace(State::Starting);
-        self.streams.meter.send_replace(Meter::running());
-        self.streams.state.send_replace(State::Running);
-        let _ = self.streams.logs.send(Event::Started);
-        Ok(())
-    }
-    async fn stop(&mut self) -> Result<(), Error> {
-        if self.streams.state.send_replace(State::Stopped) != State::Stopped {
-            let _ = self.streams.logs.send(Event::Stopped);
-        }
-        Ok(())
-    }
 }
 
 trait Process: Send + 'static {

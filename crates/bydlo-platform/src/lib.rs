@@ -1,17 +1,21 @@
 //! OS services used by the runtime. User proxy access is guarded by the runtime.
+#[cfg(not(target_os = "android"))]
 use std::path::PathBuf;
 
+#[cfg(not(target_os = "android"))]
 pub mod autostart;
+#[cfg(not(target_os = "android"))]
 pub mod legacy04;
 
+#[cfg(not(target_os = "android"))]
 const DESKTOP_ID: &str = "org.bydlo.desktop";
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", all(test, not(target_os = "android"))))]
 fn mac_library(home: &std::path::Path) -> Option<PathBuf> {
     home.is_absolute().then(|| home.join("Library"))
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", all(test, not(target_os = "android"))))]
 fn mac_data(home: &std::path::Path) -> Option<PathBuf> {
     // Preserve the ProjectDirs name used by existing installations.
     Some(
@@ -23,6 +27,7 @@ fn mac_data(home: &std::path::Path) -> Option<PathBuf> {
 
 /// Linux desktop sessions must run as the user, including under Wayland and X11.
 /// Use the effective identity, independent of inherited sudo or display variables.
+#[cfg(not(target_os = "android"))]
 pub fn is_linux_root() -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -34,6 +39,7 @@ pub fn is_linux_root() -> bool {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 pub fn data_directory() -> Option<PathBuf> {
     resolve_data(std::env::var_os("BYDLO_DATA_DIR"), || {
         #[cfg(target_os = "macos")]
@@ -45,6 +51,7 @@ pub fn data_directory() -> Option<PathBuf> {
             .map(|dirs| dirs.data_local_dir().to_owned())
     })
 }
+#[cfg(not(target_os = "android"))]
 fn resolve_data(
     dir: Option<std::ffi::OsString>,
     default: impl FnOnce() -> Option<PathBuf>,
@@ -65,10 +72,13 @@ pub trait KeyStore {
 }
 
 #[derive(Debug)]
+#[cfg(not(target_os = "android"))]
 pub struct OsKeyring;
+#[cfg(not(target_os = "android"))]
 fn entry() -> Result<keyring::Entry, KeyringUnavailable> {
     keyring::Entry::new(DESKTOP_ID, "vault-v1").map_err(|_| KeyringUnavailable)
 }
+#[cfg(not(target_os = "android"))]
 impl KeyStore for OsKeyring {
     fn load(&self) -> Result<Option<Vec<u8>>, KeyringUnavailable> {
         read_key(&entry()?)
@@ -77,6 +87,7 @@ impl KeyStore for OsKeyring {
         write_key(&entry()?, key)
     }
 }
+#[cfg(not(target_os = "android"))]
 fn read_key(entry: &keyring::Entry) -> Result<Option<Vec<u8>>, KeyringUnavailable> {
     match entry.get_secret() {
         Ok(bytes) if bytes.len() == 32 => Ok(Some(bytes)),
@@ -89,6 +100,7 @@ fn read_key(entry: &keyring::Entry) -> Result<Option<Vec<u8>>, KeyringUnavailabl
         Err(_) => Err(KeyringUnavailable),
     }
 }
+#[cfg(not(target_os = "android"))]
 fn write_key(entry: &keyring::Entry, key: &[u8]) -> Result<(), KeyringUnavailable> {
     if key.len() != 32 {
         return Err(KeyringUnavailable);
@@ -96,18 +108,18 @@ fn write_key(entry: &keyring::Entry, key: &[u8]) -> Result<(), KeyringUnavailabl
     entry.set_secret(key).map_err(|_| KeyringUnavailable)
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "android")))]
 mod key_file;
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "android")))]
 pub use key_file::OwnerKeyFile;
 
 #[cfg(windows)]
 pub mod user_proxy;
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, not(target_os = "android"))))]
 pub mod desktop_proxy;
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "android")))]
 mod tests {
     use super::*;
     #[test]

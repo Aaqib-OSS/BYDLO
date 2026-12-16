@@ -3,6 +3,44 @@
 Здесь описана сборка 0.9 из ветки `main`. Сборка и релизы 0.4.x — в
 [`docs/BUILD.md` ветки `legacy/0.4`](https://github.com/endercodezz/BYDLO/blob/legacy/0.4/docs/BUILD.md).
 
+## Android · тестовая сборка
+
+Проект `apps/bydlo-android` собирает отдельное приложение `org.bydlo.preview` для
+Android 8.0 и новее (API 26). В одном отладочном APK находятся библиотеки для
+`arm64-v8a` и `x86_64`. Работают общий экран Slint и имитация подключения через
+`MockEngine`. В манифесте нет разрешения на доступ к сети и службы VPN.
+Импорт, хранение настроек и реальные подключения в эту сборку не входят.
+
+Понадобятся JDK 17 или 21, Gradle 9.1.0, Android SDK с платформой 36,
+Build Tools 36.0.0 и NDK 28.2.13676358. Укажите корень SDK в `ANDROID_HOME`,
+корень JDK в `JAVA_HOME`. В SDK Manager выберите нужные версии компонентов.
+В rustup для версии из `rust-toolchain.toml` нужны цели
+`aarch64-linux-android` и `x86_64-linux-android`.
+
+Из корня репозитория в Bash выполните
+
+```bash
+source scripts/env.sh
+export BYDLO_MOCK=1
+export GRADLE_USER_HOME="$PWD/.tmp/gradle-home"
+gradle -p apps/bydlo-android assembleDebug
+```
+
+В PowerShell выполните
+
+```powershell
+. ./scripts/env.ps1
+$env:BYDLO_MOCK = '1'
+$env:GRADLE_USER_HOME = "$PWD/.tmp/gradle-home"
+gradle -p apps/bydlo-android assembleDebug
+```
+
+Gradle вызывает Cargo для обеих архитектур и кладёт APK в
+`apps/bydlo-android/build/outputs/apk/debug/`. Для первой сборки нужен доступ
+к репозиториям Gradle, Google Maven, Maven Central, crates.io и релизам Skia.
+Тест интерфейса на компьютере запускается в том же окружении командой
+`cargo test --locked -p bydlo-android --lib`. Он не требует SDK или эмулятора.
+
 ## Требования
 
 - [rustup](https://rustup.rs). Версия Rust закреплена в `rust-toolchain.toml`; rustup установит её сам

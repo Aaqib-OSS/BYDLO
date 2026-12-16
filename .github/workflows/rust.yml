@@ -92,11 +92,60 @@ jobs:
       - name: Clippy for aarch64-apple-darwin
         run: cargo clippy --workspace --all-targets --locked --target aarch64-apple-darwin -- -D warnings
 
+  android:
+    name: Android (Mock APK)
+    # The Ubuntu 26.04 runner no longer ships the Android SDK.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Android targets and build tools
+        run: |
+          source scripts/env.sh
+          rustup toolchain install
+          rustup target add aarch64-linux-android x86_64-linux-android
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "ndk;28.2.13676358" "platforms;android-36" "build-tools;36.0.0"
+          curl -fsSL --retry 3 https://services.gradle.org/distributions/gradle-9.1.0-bin.zip -o .tmp/gradle.zip
+          echo "a17ddd85a26b6a7f5ddb71ff8b05fc5104c0202c6e64782429790c933686c806  .tmp/gradle.zip" | sha256sum -c -
+          unzip -q .tmp/gradle.zip -d .tmp
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: android
+      - name: Check shared Rust libraries on both targets
+        run: |
+          source scripts/env.sh
+          packages=(-p bydlo-core -p bydlo-ipc -p bydlo-platform -p bydlo-runtime)
+          for target in aarch64-linux-android x86_64-linux-android; do
+            cargo build --locked --lib --target "$target" "${packages[@]}"
+            cargo clippy --locked --lib --target "$target" "${packages[@]}" -- -D warnings
+          done
+      - name: Assemble and verify the preview APK
+        run: |
+          source scripts/env.sh
+          export GRADLE_USER_HOME="$PWD/.tmp/gradle-home"
+          .tmp/gradle-9.1.0/bin/gradle --no-daemon -p apps/bydlo-android assembleDebug
+          apk=(apps/bydlo-android/build/outputs/apk/debug/*.apk)
+          test "${#apk[@]}" -eq 1
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/apksigner" verify "$apk"
+          "$tools/aapt" dump permissions "$apk" > .tmp/apk-permissions
+          if grep -q 'android.permission.INTERNET' .tmp/apk-permissions; then exit 1; fi
+          for abi in arm64-v8a x86_64; do
+            unzip -t "$apk" "lib/$abi/libbydlo_android.so"
+          done
+
   deny:
     name: cargo deny
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
-        with:
-          command: check advisories bans licenses sources
+      - name: Verify and run cargo-deny without a Docker Hub pull
+        run: |
+          source scripts/env.sh
+          rustup toolchain install
+          archive=cargo-deny-0.22.2-x86_64-unknown-linux-musl
+          curl -fsSL --retry 3 "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.2/$archive.tar.gz" -o .tmp/deny.tar.gz
+          echo "9f831cfb5d03a5093c0810091a7bd3b5e4724a1288cbe5718d8ce8cef2590adf  .tmp/deny.tar.gz" | sha256sum -c -
+          tar -xzf .tmp/deny.tar.gz -C .tmp "$archive/cargo-deny"
+          ".tmp/$archive/cargo-deny" --all-features check advisories bans licenses sources
