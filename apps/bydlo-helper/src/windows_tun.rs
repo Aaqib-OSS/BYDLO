@@ -114,6 +114,7 @@ struct Running {
     session: u64,
     kind: Kind,
     child: Box<dyn ChildWrapper>,
+    control: Option<std::net::TcpStream>,
     _files: tempfile::TempDir,
 }
 pub(super) struct Windows {
@@ -293,11 +294,16 @@ impl Windows {
                 return Ok(false);
             }
             let config = desired.config.take().ok_or(io::ErrorKind::InvalidData)?;
-            let (child, files) = windows_openvpn::start(&self.dir, config)?;
+            let windows_openvpn::Session {
+                child,
+                files,
+                control,
+            } = windows_openvpn::start(&self.dir, config)?;
             self.running = Some(Running {
                 session: desired.session,
                 kind: Kind::OpenVpn,
                 child,
+                control: Some(control),
                 _files: files,
             });
             return Ok(true);
@@ -317,7 +323,17 @@ impl Windows {
                 return Err(io::ErrorKind::InvalidData.into());
             }
             if job.child.try_wait()?.is_none() {
-                job.child.start_kill()?;
+                if let Some(mut control) = job.control.take() {
+                    // Give OpenVPN time to restore its routes before the job fallback.
+                    let _ = control.write_all(b"signal SIGTERM\n");
+                    let until = Instant::now() + Duration::from_secs(1);
+                    while Instant::now() < until && job.child.try_wait()?.is_none() {
+                        std::thread::sleep(Duration::from_millis(25));
+                    }
+                }
+                if job.child.try_wait()?.is_none() {
+                    job.child.start_kill()?;
+                }
             }
             let deadline = Instant::now() + Duration::from_secs(2);
             while job.child.try_wait()?.is_none() {
@@ -367,6 +383,7 @@ impl Windows {
             session,
             kind: Kind::SingBox,
             child,
+            control: None,
             _files: files,
         });
         // Bound pipe writes even if the child dies or never reads its input.
