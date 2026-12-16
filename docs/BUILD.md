@@ -8,8 +8,19 @@
 - [rustup](https://rustup.rs). Версия Rust закреплена в `rust-toolchain.toml`; rustup установит её сам
   при первой команде `cargo`.
 - Git. Bash (на Windows — Git Bash) для скриптов `*.sh` или PowerShell для скриптов `*.ps1`.
-- Для сборки Slint на Ubuntu нужны `pkg-config`, `libfontconfig1-dev` и `libxkbcommon-dev`.
-  Проверить доступность библиотек можно командой `pkg-config --modversion fontconfig xkbcommon`.
+
+### Ubuntu 24.04
+
+Установите пакеты для сборки и запуска интерфейса:
+
+```bash
+sudo apt update
+sudo apt install build-essential pkg-config libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-0
+```
+
+Команда `pkg-config --modversion fontconfig xkbcommon` проверяет библиотеки для сборки.
+При запуске окна, в том числе с `--mock`, Slint загружает `libxkbcommon-x11.so.0`
+из пакета `libxkbcommon-x11-0`. Одного `libxkbcommon-dev` для этого недостаточно.
 
 ## Значки приложения
 
