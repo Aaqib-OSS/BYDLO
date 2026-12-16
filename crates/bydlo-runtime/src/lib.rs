@@ -13,7 +13,6 @@ pub mod safety;
 pub mod tg_ws;
 
 pub use bydlo_core::{VERSION, limits::IMPORT_BYTES};
-#[cfg(not(target_os = "android"))]
 pub mod desktop;
 #[cfg(not(target_os = "android"))]
 pub mod migration;
