@@ -27,7 +27,7 @@ pub(super) struct Session {
     pub(super) padded: bool,
 }
 
-fn cipher(init: &[u8; 64], reverse: bool, secret: Option<&[u8; 16]>) -> Cipher {
+fn cipher(init: &[u8; 64], reverse: bool, secret: Option<&[u8; 16]>) -> Result<Cipher> {
     let mut material = Zeroizing::new([0u8; 48]);
     material.copy_from_slice(&init[8..56]);
     if reverse {
@@ -42,7 +42,7 @@ fn cipher(init: &[u8; 64], reverse: bool, secret: Option<&[u8; 16]>) -> Cipher {
         key.copy_from_slice(&hash);
         hash.zeroize();
     }
-    Cipher::new((&*key).into(), (&*iv).into())
+    Cipher::new_from_slices(key, iv).map_err(|_| Error::Handshake)
 }
 
 fn relay_nonce() -> Result<[u8; 64]> {
@@ -69,7 +69,7 @@ fn relay_nonce() -> Result<[u8; 64]> {
 
 impl Session {
     pub(super) fn accept(client: &[u8; 64], secret: &[u8; 16]) -> Result<Self> {
-        let mut decrypt = cipher(client, false, Some(secret));
+        let mut decrypt = cipher(client, false, Some(secret))?;
         let mut plain = Zeroizing::new(*client);
         decrypt.apply_keystream(&mut plain[..]);
         let tag = [plain[56], plain[57], plain[58], plain[59]];
@@ -84,7 +84,7 @@ impl Session {
         };
 
         let mut init = relay_nonce()?;
-        let mut encrypt = cipher(&init, false, None);
+        let mut encrypt = cipher(&init, false, None)?;
         // Only the last eight bytes are encrypted on the wire. Both streams consume 64 bytes.
         let mut header = Zeroizing::new(init);
         header[56..60].copy_from_slice(&tag);
@@ -102,8 +102,8 @@ impl Session {
                 output: encrypt,
             },
             download: Direction {
-                input: cipher(&init, true, None),
-                output: cipher(client, true, Some(secret)),
+                input: cipher(&init, true, None)?,
+                output: cipher(client, true, Some(secret))?,
             },
         })
     }

@@ -102,7 +102,8 @@ async fn rejects_large_length_before_allocating() -> Result<()> {
 
 type Aes = ctr::Ctr128BE<aes::Aes256>;
 fn relay_cipher(material: &[u8]) -> Aes {
-    Aes::new((&material[..32]).into(), (&material[32..]).into())
+    Aes::new_from_slices(&material[..32], &material[32..])
+        .unwrap_or_else(|_| panic!("invalid test key or IV length"))
 }
 
 #[tokio::test]
