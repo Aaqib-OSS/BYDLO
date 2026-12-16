@@ -128,6 +128,7 @@ fn format_request(ui: &Desktop, request: &Request) -> String {
         Purpose::ConnectionCheck => ui.get_log_connection_check(),
         Purpose::Latency => ui.get_log_latency(),
         Purpose::ProxyDomains => ui.get_log_proxy_domains(),
+        Purpose::PeerLookup => ui.get_log_peer_lookup(),
         Purpose::Telegram => ui.get_log_telegram(),
     };
     format!(
@@ -250,6 +251,7 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
     import::bind(&ui, vpn.clone(), store.clone())?;
     let client = Client::online(policy).ok();
     let log = client.as_ref().map(Client::request_log).unwrap_or_default();
+    vpn.borrow_mut().log = log.clone();
     let client = client.map(|c| Arc::new(Mutex::new(c)));
     components::bind(&ui, &store, client.clone());
     let tg = tools::telegram(&ui, policy, client, log.clone());

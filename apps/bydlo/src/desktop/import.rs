@@ -121,7 +121,7 @@ impl Import {
         Ok(picker.pick_file().map(|path| Self::File(path, source == 2)))
     }
 
-    /// Read text sources once and recognize OpenVPN files before link parsing.
+    /// Read text sources once and recognize tunnel files before link parsing.
     fn resolve(self) -> Result<Step, Notice> {
         let (text, name) = match self {
             Self::Clipboard(text) => (text, None),
@@ -141,10 +141,20 @@ impl Import {
             }
             other => return Ok(Step::Import(other)),
         };
-        if !desktop::is_openvpn(&text) {
+        let config = text.trim_start_matches('\u{feff}');
+        if config.lines().any(|line| {
+            line.split('#')
+                .next()
+                .is_some_and(|s| s.trim() == "[Interface]")
+        }) {
+            return desktop::amneziawg_import(config, name)
+                .map(|data| Step::Import(Self::Ready(data)))
+                .map_err(|_| Notice::AwgRejected);
+        }
+        if !desktop::is_openvpn(config) {
             return Ok(Step::Import(Self::Clipboard(text)));
         }
-        let config = openvpn::parse(&text).map_err(|_| Notice::OpenvpnRejected)?;
+        let config = openvpn::parse(config).map_err(|_| Notice::OpenvpnRejected)?;
         if config.needs_credentials() {
             return Ok(Step::Login((Box::new(config), name)));
         }
@@ -313,6 +323,32 @@ mod tests {
             )
             .parse(),
             Err(Notice::InvalidQr)
+        ));
+    }
+
+    #[test]
+    fn amneziawg_from_file_or_clipboard_rejects_hooks() {
+        let key = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+        let text = format!(
+            "[Interface]\nPrivateKey={key}\nAddress=10.8.0.2/32\nJc=3\n[Peer]\nPublicKey={key}\nEndpoint=203.0.113.7:51820\nAllowedIPs=0.0.0.0/0\n"
+        );
+        let dir = std::env::temp_dir().join(format!("bydlo-awg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Office.conf");
+        std::fs::write(&file, format!("\u{feff}# comment\n{text}")).unwrap();
+        let mut profiles = Profiles::default();
+        profiles
+            .append(Import::File(file, false).parse().unwrap())
+            .unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            profiles.labels().next(),
+            Some(("Office".into(), "AmneziaWG"))
+        );
+        assert!(Import::Clipboard(text.clone()).parse().is_ok());
+        assert!(matches!(
+            Import::Clipboard(format!("{text}PostUp=x\n")).parse(),
+            Err(Notice::AwgRejected)
         ));
     }
 

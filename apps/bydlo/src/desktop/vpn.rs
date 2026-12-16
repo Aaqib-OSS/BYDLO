@@ -24,6 +24,7 @@ pub(super) fn bind(ui: &Desktop, policy: SafetyPolicy, state: Rc<RefCell<Vpn>>, 
 
 #[derive(Default)]
 pub(super) struct Vpn {
+    pub(super) log: bydlo_runtime::network::RequestLog,
     pub(super) profiles: Profiles,
     pub(super) session: Option<Session>,
     pub(super) previous: Option<SessionStats>,
@@ -52,9 +53,13 @@ impl Vpn {
             ui.set_notice(Notice::SafetyLock);
             return;
         }
-        self.session = self
-            .profiles
-            .connect(ui.get_selected() as usize, policy, ui.prefs(), store);
+        self.session = self.profiles.connect(
+            ui.get_selected() as usize,
+            policy,
+            ui.prefs(),
+            store,
+            self.log.clone(),
+        );
         if self.session.is_some() {
             ui.set_phase(Phase::Connecting);
         }
@@ -75,7 +80,8 @@ impl Vpn {
                 Ok(Err(Error::Safety(_))) => Notice::SafetyLock,
                 Ok(Err(Error::Proxy)) => Notice::ProxyRecoveryRequired,
                 Ok(Err(Error::DriverRequired)) => Notice::DriverRequired,
-                Ok(Err(Error::Unsupported)) => Notice::OpenvpnUnsupported,
+                Ok(Err(Error::Unsupported)) => Notice::ProtocolUnsupported,
+                Ok(Err(Error::AmneziaWgMissing)) => Notice::AwgMissing,
                 Ok(Err(Error::OpenVpnMissing)) => Notice::OpenvpnMissing,
                 Ok(Err(Error::HelperRequired)) => Notice::HelperRequired,
                 _ => Notice::ConnectionFailed,
@@ -147,7 +153,7 @@ fn openvpn_actions(ui: &Desktop, policy: SafetyPolicy, vpn: Rc<RefCell<Vpn>>, st
             let notice = match bydlo_runtime::engines::install_openvpn_driver(policy) {
                 Ok(()) => Notice::DriverInstalled,
                 Err(Error::Safety(_)) => Notice::SafetyLock,
-                Err(Error::Unsupported) => Notice::OpenvpnUnsupported,
+                Err(Error::Unsupported) => Notice::ProtocolUnsupported,
                 Err(Error::OpenVpnMissing) => Notice::OpenvpnMissing,
                 Err(Error::HelperRequired) => Notice::HelperRequired,
                 Err(_) => Notice::DriverInstallFailed,

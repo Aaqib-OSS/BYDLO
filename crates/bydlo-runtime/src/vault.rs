@@ -114,6 +114,7 @@ enum Auth {
     Uuid(String),
     Tuic(String, String),
     OpenVpn(String),
+    AmneziaWg(String),
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -130,7 +131,9 @@ impl Drop for Record {
                 a.zeroize();
                 b.zeroize()
             }
-            Auth::Password(s) | Auth::Uuid(s) | Auth::OpenVpn(s) => s.zeroize(),
+            Auth::Password(s) | Auth::Uuid(s) | Auth::OpenVpn(s) | Auth::AmneziaWg(s) => {
+                s.zeroize()
+            }
         }
         for (k, v) in &mut self.options {
             k.zeroize();
@@ -150,6 +153,7 @@ impl Record {
             Credentials::Tuic { uuid, password } => {
                 Auth::Tuic(uuid.expose().to_string(), password.expose().clone())
             }
+            Credentials::AmneziaWg(config) => Auth::AmneziaWg(config.expose().clone()),
             Credentials::OpenVpn(config) => Auth::OpenVpn(config.expose().clone()),
         };
         let mut binding = input.profile.clone();
@@ -181,6 +185,7 @@ impl Record {
                 uuid: Secret::new(id.parse().map_err(|_| VaultError::Invalid)?),
                 password: Secret::new(pw.clone()),
             },
+            Auth::AmneziaWg(config) => Credentials::AmneziaWg(Secret::new(config.clone())),
             Auth::OpenVpn(config) => Credentials::OpenVpn(Secret::new(config.clone())),
         };
         Ok(ImportedProfile {

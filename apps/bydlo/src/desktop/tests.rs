@@ -329,6 +329,27 @@ fn mock_desktop_session() {
         assert!(vpn.session.is_none() && vpn.previous.is_none());
         assert_eq!(ui.menu().labels[1], "Подключить");
     }
+    let key = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+    let conf = format!(
+        "[Interface]\nPrivateKey={key}\nAddress=10.8.0.2/32\nJc=3\n[Peer]\nPublicKey={key}\nEndpoint=vpn.example.org:51820\nAllowedIPs=0.0.0.0/0\n"
+    );
+    let update = ProfileUpdate::prepare(vpn.profiles.clone(), None, Import::Clipboard(conf), None);
+    ui.apply_profiles(&mut vpn, update);
+    assert_eq!(
+        vpn.profiles.labels().nth(ui.get_selected() as usize),
+        Some(("vpn.example.org".into(), "AmneziaWG"))
+    );
+    vpn.toggle(&ui, policy, &store);
+    for _ in 0..100 {
+        vpn.poll(&ui);
+        if ui.get_phase() == Phase::Connected {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(ui.get_phase(), Phase::Connected);
+    assert!(vpn.log.snapshot_since(0).is_none());
+    vpn.stop(&runtime);
     ui.hide().unwrap();
     let weak = ui.as_weak();
     drop(ui);
