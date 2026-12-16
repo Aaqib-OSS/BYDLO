@@ -57,14 +57,31 @@ pub(crate) fn launchd_plist(exe: &Path, owner: &Owner) -> io::Result<String> {
     ))
 }
 
+/// One path element of a root service binary. Everything must be owned by root and not
+/// writable by group or others. The one exception is a root-owned parent directory with the
+/// sticky bit, such as `/nix/store` (`1775 root:nixbld`): there nobody but root can rename or
+/// remove the root-owned entry below it, and that entry is checked by the same rule.
+#[cfg(any(unix, test))]
+fn root_controlled(uid: u32, mode: u32, symlink: bool, parent: bool) -> bool {
+    const SHARED_WRITE: u32 = 0o022;
+    const STICKY: u32 = 0o1000;
+    !symlink && uid == 0 && (mode & SHARED_WRITE == 0 || (parent && mode & STICKY != 0))
+}
+
 /// A root service must not run a binary that an ordinary user can replace: the file and
-/// every parent directory must be owned by root and not writable by group or others.
+/// every parent directory must be controlled by root (see [`root_controlled`]).
 #[cfg(unix)]
 pub(crate) fn ensure_root_owned(exe: &Path) -> io::Result<()> {
     use std::os::unix::fs::MetadataExt;
     for path in exe.ancestors() {
         let meta = std::fs::symlink_metadata(path)?;
-        if meta.file_type().is_symlink() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
+        let parent = path != exe && meta.is_dir();
+        if !root_controlled(
+            meta.uid(),
+            meta.mode(),
+            meta.file_type().is_symlink(),
+            parent,
+        ) {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "helper binary and its directories must be root-owned and not writable by others",
@@ -277,6 +294,23 @@ mod tests {
         ] {
             assert!(systemd_unit(Path::new(bad), &owner()).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn only_root_controlled_paths_are_trusted() {
+        // /usr/bin, a Nix store path and /nix/store itself.
+        assert!(root_controlled(0, 0o40755, false, true));
+        assert!(root_controlled(0, 0o40555, false, true));
+        assert!(root_controlled(0, 0o41775, false, true));
+        assert!(root_controlled(0, 0o100555, false, false));
+        // The binary itself never gets the sticky exception.
+        assert!(!root_controlled(0, 0o101775, false, false));
+        // Shared-writable without the sticky bit, foreign owner, links.
+        assert!(!root_controlled(0, 0o40775, false, true));
+        assert!(!root_controlled(0, 0o40777, false, true));
+        assert!(!root_controlled(1000, 0o41775, false, true));
+        assert!(!root_controlled(1000, 0o40755, false, true));
+        assert!(!root_controlled(0, 0o120777, true, true));
     }
 
     #[cfg(unix)]

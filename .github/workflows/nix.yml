@@ -1,0 +1,57 @@
+name: Nix
+
+# Builds the flake package and evaluates the NixOS module. Nothing here starts the helper
+# or an engine; the package is built without running tests (rust.yml runs them).
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - flake.nix
+      - flake.lock
+      - nix/**
+      - Cargo.lock
+      - Cargo.toml
+      - rust-toolchain.toml
+      - components/components.lock.json
+      - .github/workflows/nix.yml
+  pull_request:
+    paths:
+      - flake.nix
+      - flake.lock
+      - nix/**
+      - Cargo.lock
+      - Cargo.toml
+      - rust-toolchain.toml
+      - components/components.lock.json
+      - .github/workflows/nix.yml
+
+permissions:
+  contents: read
+
+env:
+  BYDLO_SAFE_DEV: "1"
+  BYDLO_MOCK: "1"
+
+jobs:
+  flake:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - name: Check the flake (package, helper unit, formatting of outputs)
+        run: nix flake check --print-build-logs --no-update-lock-file
+      - name: Inspect the package layout
+        run: |
+          out=$(nix build --no-link --print-out-paths --no-update-lock-file .#bydlo)
+          test -x "$out/bin/bydlo"
+          test -x "$out/libexec/bydlo/bydlo-helper"
+          test ! -e "$out/bin/bydlo-helper"
+          ls "$out/libexec/bydlo/components"
+          test -f "$out/share/applications/bydlo.desktop"
