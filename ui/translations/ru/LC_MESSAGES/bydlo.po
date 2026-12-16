@@ -129,8 +129,20 @@ msgid "Install the OpenVPN DCO driver in Settings first."
 msgstr "Сначала установите драйвер OpenVPN DCO в настройках."
 
 msgctxt "Desktop"
-msgid "OpenVPN is not available on this platform yet."
-msgstr "OpenVPN пока недоступен на этой платформе."
+msgid "This VPN protocol is not available on this platform yet."
+msgstr "Этот протокол VPN пока недоступен на этой платформе."
+
+msgctxt "Desktop"
+msgid "AmneziaWG peer lookup"
+msgstr "Определение адреса узла AmneziaWG"
+
+msgctxt "Desktop"
+msgid "Invalid or unsupported AmneziaWG configuration."
+msgstr "Некорректная или неподдерживаемая конфигурация AmneziaWG."
+
+msgctxt "Desktop"
+msgid "The AmneziaWG component is missing from the helper installation."
+msgstr "В установке helper нет компонента AmneziaWG."
 
 msgctxt "Desktop"
 msgid "The OpenVPN component is missing from the helper installation."
@@ -149,8 +161,8 @@ msgid "OpenVPN login is missing or contains unsupported characters."
 msgstr "Логин OpenVPN не указан или содержит недопустимые символы."
 
 msgctxt "Desktop"
-msgid "Install the BYDLO helper service to use device mode and OpenVPN."
-msgstr "Для режима всего устройства и OpenVPN установите службу BYDLO helper."
+msgid "Install the BYDLO helper service to use device mode, AmneziaWG and OpenVPN."
+msgstr "Для режима всего устройства, AmneziaWG и OpenVPN установите службу BYDLO helper."
 
 msgctxt "Desktop"
 msgid "Zapret did not start. Install the helper and turn off device mode."

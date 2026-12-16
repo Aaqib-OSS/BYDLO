@@ -32,6 +32,14 @@ pub enum Protocol {
     Tuic,
     /// Device-mode tunnel. Host and port name the first remote; the rest is in the credentials.
     OpenVpn,
+    AmneziaWg,
+}
+
+impl Protocol {
+    /// These profiles always use the helper, regardless of the desktop proxy settings.
+    pub fn requires_device_mode(&self) -> bool {
+        matches!(self, Self::OpenVpn | Self::AmneziaWg)
+    }
 }
 
 /// Only explicit access can reveal a value.
@@ -72,6 +80,8 @@ pub enum Credentials {
     },
     /// Canonical configuration from [`crate::openvpn::Config::render`], keys and login included.
     OpenVpn(Secret<String>),
+    /// Canonical `.conf` including private and preshared keys.
+    AmneziaWg(Secret<String>),
 }
 
 #[allow(missing_debug_implementations)] // ADR-0005

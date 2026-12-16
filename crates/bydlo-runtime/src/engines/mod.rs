@@ -61,7 +61,9 @@ pub enum Error {
     PortUnavailable,
     #[error("engine exited unexpectedly")]
     Exited,
-    #[error("OpenVPN is not available on this platform yet")]
+    #[error("install the AmneziaWG component for the helper")]
+    AmneziaWgMissing,
+    #[error("device protocol is not available on this platform yet")]
     Unsupported,
     #[error("install the OpenVPN component for the helper")]
     OpenVpnMissing,
@@ -98,12 +100,9 @@ fn tun_engine(kind: Kind) -> bydlo_ipc::TunEngine {
 impl Connection<'_> {
     /// OpenVPN always runs in device mode through the helper. The stored text is parsed
     /// again so a modified state file cannot reach the engine with extra directives.
-    fn openvpn(&self) -> Result<Option<TunRequest>, Error> {
-        let protocol = matches!(self.profile.profile.protocol, Protocol::OpenVpn);
-        let config = match &self.profile.credentials {
-            Credentials::OpenVpn(text) if protocol => text,
-            _ if protocol => return Err(Error::Config(generate::Error::Credentials)),
-            _ => return Ok(None),
+    fn openvpn(&self) -> Result<TunRequest, Error> {
+        let Credentials::OpenVpn(config) = &self.profile.credentials else {
+            return Err(generate::Error::Credentials.into());
         };
         let config = openvpn::parse(config.expose())
             .map_err(|_| Error::Config(generate::Error::Protocol))?;
@@ -111,11 +110,36 @@ impl Connection<'_> {
             return Err(Error::Config(generate::Error::Credentials));
         }
         let package = Package::current(Id::OpenVpn).map_err(|_| Error::Unsupported)?;
-        Ok(Some(TunRequest {
+        Ok(TunRequest {
             engine: bydlo_ipc::TunEngine::OpenVpn,
             version: package.version().to_owned(),
             config: config.render(),
-        }))
+        })
+    }
+    async fn amneziawg(&self, log: &crate::network::RequestLog) -> Result<TunRequest, Error> {
+        let Credentials::AmneziaWg(text) = &self.profile.credentials else {
+            return Err(generate::Error::Credentials.into());
+        };
+        let mut wg = bydlo_core::tunnel_import::wireguard(text.expose())
+            .map_err(|_| generate::Error::Protocol)?;
+        if !cfg!(windows) {
+            return Err(Error::Unsupported);
+        }
+        let mut addresses = std::collections::HashMap::new();
+        for peer in &wg.peers {
+            let host = &peer.endpoint.0;
+            if host.parse::<std::net::IpAddr>().is_err() && !addresses.contains_key(host.as_str()) {
+                let ip = log.peer_ip(host).await.ok_or(Error::Process)?;
+                addresses.insert(host.clone(), ip);
+            }
+        }
+        let req = crate::amneziawg::request(&mut wg, |host| addresses.get(host).copied())
+            .map_err(|_| generate::Error::Protocol)?;
+        Ok(TunRequest {
+            engine: bydlo_ipc::TunEngine::AmneziaWg,
+            version: req.version,
+            config: req.config,
+        })
     }
     fn prepare(&self) -> Result<Plan, Error> {
         let mut error = Error::Missing(Kind::SingBox);
@@ -256,6 +280,7 @@ struct Active {
 #[derive(Debug)]
 struct Supervisor<R> {
     runner: R,
+    journal: crate::network::RequestLog,
     streams: Streams,
     policy: SafetyPolicy,
     start_limit: Duration,
@@ -266,6 +291,7 @@ impl<R: Runner> Supervisor<R> {
     fn new(policy: SafetyPolicy, runner: R) -> Self {
         Self {
             runner,
+            journal: Default::default(),
             policy,
             streams: Streams::default(),
             start_limit: Duration::from_secs(15),
@@ -275,16 +301,23 @@ impl<R: Runner> Supervisor<R> {
     }
     async fn launch(&mut self, connection: &Connection<'_>) -> Result<(), Error> {
         self.policy.ensure_allowed(GuardedAction::StartEngine)?;
-        let openvpn = connection.openvpn()?;
-        if matches!(connection.mode, Mode::Tun) || openvpn.is_some() {
+        let protocol = &connection.profile.profile.protocol;
+        if matches!(connection.mode, Mode::Tun) || protocol.requires_device_mode() {
             self.policy
                 .ensure_allowed(GuardedAction::PrivilegedOperation)?;
         }
-        if let Some(request) = openvpn {
+        if protocol.requires_device_mode() {
             let logs = self.streams.logs.clone();
-            let child = timeout(self.start_limit, self.runner.launch_tun(request, logs))
-                .await
-                .map_err(|_| Error::StartTimeout)??;
+            let child = timeout(self.start_limit, async {
+                let request = match protocol {
+                    Protocol::OpenVpn => connection.openvpn()?,
+                    Protocol::AmneziaWg => connection.amneziawg(&self.journal).await?,
+                    _ => return Err(generate::Error::Protocol.into()),
+                };
+                self.runner.launch_tun(request, logs).await
+            })
+            .await
+            .map_err(|_| Error::StartTimeout)??;
             return self.supervise(child, None);
         }
         let mut plan = connection.prepare()?;
@@ -433,25 +466,28 @@ pub fn install_openvpn_driver(policy: SafetyPolicy) -> Result<(), Error> {
 
 /// Session factory. Mock selection happens before resolving a component or reading a profile.
 pub fn session(policy: SafetyPolicy) -> impl Engine {
-    session_with_options(policy, false).0
+    session_with_options(policy, false, Default::default()).0
 }
 
 /// System proxy requires the mixed HTTP/SOCKS listener on Windows.
 pub(crate) fn session_with_options(
     policy: SafetyPolicy,
     system_proxy: bool,
+    journal: crate::network::RequestLog,
 ) -> (impl Engine, watch::Receiver<Meter>) {
     let policy = policy.with_process();
     let engine = if policy.engine_mode() == EngineMode::Mock {
         Session::Mock(MockEngine::default())
     } else {
-        Session::Desktop(Supervisor::new(
+        let mut supervisor = Supervisor::new(
             policy,
             #[cfg(any(windows, target_os = "linux"))]
             helper::Host(guardian::Guardian { system_proxy }),
             #[cfg(not(any(windows, target_os = "linux")))]
             guardian::Guardian { system_proxy },
-        ))
+        );
+        supervisor.journal = journal;
+        Session::Desktop(supervisor)
     };
     let meter = match &engine {
         Session::Mock(m) => m.streams.meter.subscribe(),

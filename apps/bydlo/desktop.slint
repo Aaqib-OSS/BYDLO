@@ -27,7 +27,9 @@ export enum Notice {
     profiles-added,
     openvpn-rejected,
     driver-required,
-    openvpn-unsupported,
+    protocol-unsupported,
+    awg-rejected,
+    awg-missing,
     openvpn-missing,
     driver-install-failed,
     driver-installed,
@@ -237,7 +239,9 @@ export component Desktop inherits Window {
     in property <string> sent;
     private property <bool> waiting: phase == Phase.connecting || phase == Phase.stopping || downloading;
     out property <bool> connection-error: notice == Notice.engine-missing || notice == Notice.safety-lock
-        || notice == Notice.connection-failed || notice == Notice.proxy-recovery-required;
+        || notice == Notice.connection-failed || notice == Notice.proxy-recovery-required
+        || notice == Notice.protocol-unsupported || notice == Notice.helper-required
+        || notice == Notice.awg-missing || notice == Notice.openvpn-missing || notice == Notice.driver-required;
     private property <bool> informational: notice == Notice.entries-skipped || notice == Notice.link-copied
         || notice == Notice.duplicate-profiles || notice == Notice.profiles-added || notice == Notice.driver-installed;
     private property <bool> failed: phase == Phase.idle && connection-error;
@@ -258,6 +262,7 @@ export component Desktop inherits Window {
     out property <string> log-connection-check: @tr("Connection check");
     out property <string> log-latency: @tr("Latency");
     out property <string> log-proxy-domains: @tr("Proxy domains");
+    out property <string> log-peer-lookup: @tr("AmneziaWG peer lookup");
     out property <string> log-telegram: @tr("Telegram connection");
     in-out property <bool> login-open;
     in property <bool> driver-busy;
@@ -314,12 +319,14 @@ export component Desktop inherits Window {
         if notice == Notice.profiles-added { return @tr("Profiles added. Selection unchanged."); }
         if notice == Notice.openvpn-rejected { return @tr("OpenVPN file refused: scripts, plugins, external files or unsupported directives."); }
         if notice == Notice.driver-required { return @tr("Install the OpenVPN DCO driver in Settings first."); }
-        if notice == Notice.openvpn-unsupported { return @tr("OpenVPN is not available on this platform yet."); }
+        if notice == Notice.awg-rejected { return @tr("Invalid or unsupported AmneziaWG configuration."); }
+        if notice == Notice.awg-missing { return @tr("The AmneziaWG component is missing from the helper installation."); }
+        if notice == Notice.protocol-unsupported { return @tr("This VPN protocol is not available on this platform yet."); }
         if notice == Notice.openvpn-missing { return @tr("The OpenVPN component is missing from the helper installation."); }
         if notice == Notice.driver-install-failed { return @tr("Driver setup failed. If Windows asked for a restart, restart and try again."); }
         if notice == Notice.driver-installed { return @tr("OpenVPN DCO driver installed."); }
         if notice == Notice.invalid-login { return @tr("OpenVPN login is missing or contains unsupported characters."); }
-        if notice == Notice.helper-required { return @tr("Install the BYDLO helper service to use device mode and OpenVPN."); }
+        if notice == Notice.helper-required { return @tr("Install the BYDLO helper service to use device mode, AmneziaWG and OpenVPN."); }
         if notice == Notice.zapret-failed { return @tr("Zapret did not start. Install the helper and turn off device mode."); }
         if notice == Notice.autostart-failed { return @tr("Could not change the login entry."); }
         if notice == Notice.language-switch-failed { return @tr("Could not switch language."); }

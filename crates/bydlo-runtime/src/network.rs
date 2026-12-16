@@ -24,6 +24,7 @@ pub enum Purpose {
     /// TgWsProxy CF domain list, only while `tg_ws::Config::refresh_domains` is on.
     ProxyDomains,
     Telegram,
+    PeerLookup,
 }
 #[derive(Clone, Copy, Debug)]
 pub enum Trigger {
@@ -88,6 +89,17 @@ impl RequestLog {
             host: bydlo_core::redaction::journal_host(host),
         });
         entries.revision = entries.revision.wrapping_add(1);
+    }
+
+    /// Resolve a peer only during an explicit device connection.
+    pub(crate) async fn peer_ip(&self, host: &str) -> Option<std::net::IpAddr> {
+        crate::safety::ensure_process_allows(crate::safety::GuardedAction::StartEngine).ok()?;
+        self.record(Purpose::PeerLookup, host);
+        tokio::net::lookup_host((host, 0))
+            .await
+            .ok()?
+            .next()
+            .map(|addr| addr.ip())
     }
 
     /// Non-HTTP Telegram connections report only their destination host.

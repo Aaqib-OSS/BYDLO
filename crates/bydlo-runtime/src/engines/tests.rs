@@ -30,7 +30,21 @@ impl Runner for Fake {
         let kind = match req.engine {
             bydlo_ipc::TunEngine::SingBox => Kind::SingBox,
             bydlo_ipc::TunEngine::Xray => Kind::Xray,
-            _ => {
+            bydlo_ipc::TunEngine::AmneziaWg => {
+                let wg = bydlo_core::tunnel_import::wireguard(req.config.expose()).unwrap();
+                assert!(generate::amneziawg(&wg).is_ok());
+                assert_eq!(wg.awg.get("Jc"), Some(&3));
+                assert_eq!(
+                    req.version,
+                    Package::current(Id::AmneziaWg).unwrap().version()
+                );
+                return Ok(Child {
+                    stops: self.stops.clone(),
+                    hang: false,
+                    crash: false,
+                });
+            }
+            bydlo_ipc::TunEngine::OpenVpn => {
                 assert!(req.config.expose().starts_with("client\ndev tun\n"));
                 return Ok(Child {
                     stops: self.stops.clone(),
@@ -479,6 +493,38 @@ async fn each_reconnect_waits_for_guardian_cleanup_and_aborts_on_rollback_error(
         assert_eq!(proxy.stops.load(Ordering::SeqCst), expected);
         assert_eq!(proxy.enabled.load(Ordering::SeqCst), usize::from(fail));
     }
+}
+
+#[tokio::test]
+async fn amneziawg_revalidates_saved_profiles_and_only_uses_the_helper() {
+    let key = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+    let text = format!(
+        "[Interface]\nPrivateKey={key}\nAddress=10.8.0.2/32\nJc=3\n[Peer]\nPublicKey={key}\nEndpoint=203.0.113.7:51820\nAllowedIPs=0.0.0.0/0\n"
+    );
+    let mut p = crate::desktop::amneziawg_import(&text, None)
+        .unwrap()
+        .profiles
+        .remove(0);
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = Supervisor::new(SafetyPolicy::default(), Fake::default());
+    let result = s.start(&request(&p, tmp.path())).await;
+    if cfg!(windows) {
+        result.unwrap();
+        assert_eq!(s.runner.tun, Some(bydlo_ipc::TunEngine::AmneziaWg));
+        s.stop().await.unwrap();
+    } else {
+        assert_eq!(result, Err(Error::Unsupported));
+        assert_eq!(s.runner.tun, None);
+    }
+    assert_eq!(s.runner.starts, 0);
+    assert!(s.journal.snapshot_since(0).is_none());
+    p.credentials = Credentials::AmneziaWg(Secret::new(format!("{text}PostUp=x\n")));
+    let mut s = Supervisor::new(SafetyPolicy::default(), Fake::default());
+    assert!(matches!(
+        s.start(&request(&p, tmp.path())).await,
+        Err(Error::Config(_))
+    ));
+    assert_eq!(s.runner.tun, None);
 }
 
 #[tokio::test]

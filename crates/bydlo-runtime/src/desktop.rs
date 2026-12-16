@@ -37,6 +37,36 @@ pub fn set_autostart(policy: SafetyPolicy, enabled: bool) -> std::io::Result<()>
     }
 }
 
+/// Import a device profile without resolving peer names or exposing keys in metadata.
+pub fn amneziawg_import(
+    text: &str,
+    name: Option<String>,
+) -> Result<Subscription, bydlo_core::tunnel_import::Invalid> {
+    use bydlo_core::{
+        generate::amneziawg_conf,
+        profile::{Credentials, Profile, Secret},
+        tunnel_import::{Invalid, wireguard},
+    };
+    let wg = wireguard(text)?;
+    let (host, port) = wg.peers.first().ok_or(Invalid(1))?.endpoint.clone();
+    Ok(Subscription {
+        profiles: vec![ImportedProfile {
+            profile: Profile {
+                name,
+                host,
+                port,
+                protocol: Protocol::AmneziaWg,
+                transport: None,
+                security: None,
+                server_name: None,
+            },
+            credentials: Credentials::AmneziaWg(amneziawg_conf(&wg)),
+            options: Secret::new(Vec::new()),
+        }],
+        skipped: Vec::new(),
+    })
+}
+
 /// True when the text looks like an OpenVPN file rather than links or a subscription.
 pub fn is_openvpn(text: &str) -> bool {
     text.lines().any(|line| {
@@ -217,6 +247,7 @@ impl Profiles {
                 Protocol::Hysteria2 => "Hysteria 2",
                 Protocol::Tuic => "TUIC",
                 Protocol::OpenVpn => "OpenVPN",
+                Protocol::AmneziaWg => "AmneziaWG",
             };
             (name, protocol)
         })
@@ -233,20 +264,27 @@ impl Profiles {
         policy: SafetyPolicy,
         prefs: Settings,
         store: &Store,
+        log: crate::network::RequestLog,
     ) -> Option<Session> {
         let profile = self.0.get(index)?.clone();
         let data = store.directory().to_owned();
-        let proxy = cfg!(windows) && prefs.system_proxy;
+        let device = profile.profile.protocol.requires_device_mode();
+        let proxy = !device && cfg!(windows) && prefs.system_proxy;
         let (stop, shutdown) = oneshot::channel();
-        let (engine, meter) = engines::session_with_options(policy, proxy);
+        let (engine, meter) = engines::session_with_options(policy, proxy, log);
         let state = engine.state();
         let task = tokio::spawn(async move {
             let connection = Connection {
                 data: &data,
                 profile: &profile,
-                mode: Mode::Proxy(
-                    NonZeroU16::new(LOCAL_PROXY.port()).ok_or(engines::Error::PortUnavailable)?,
-                ),
+                mode: if device {
+                    Mode::Tun
+                } else {
+                    Mode::Proxy(
+                        NonZeroU16::new(LOCAL_PROXY.port())
+                            .ok_or(engines::Error::PortUnavailable)?,
+                    )
+                },
                 routing: if prefs.bypass {
                     Routing::EXCEPT_RUSSIAN
                 } else {
@@ -329,6 +367,29 @@ mod tests {
     }
 
     #[test]
+    fn amneziawg_config_roundtrips_only_in_the_vault() {
+        let key = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+        let text = format!(
+            "[Interface]\nPrivateKey={key}\nAddress=10.8.0.2/32\nJc=3\n[Peer]\nPublicKey={key}\nEndpoint=vpn.example.org:51820\nAllowedIPs=0.0.0.0/0\n"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().into());
+        let keys = Keys::default();
+        let batch = amneziawg_import(&text, None).unwrap();
+        Profiles::read_or_append(&store, &keys, Some(batch), None).unwrap();
+        let (profiles, _) = Profiles::read_or_append(&store, &keys, None, None).unwrap();
+        assert_eq!(
+            profiles.labels().next(),
+            Some(("vpn.example.org".into(), "AmneziaWG"))
+        );
+        assert!(
+            matches!(&profiles.0[0].credentials, bydlo_core::profile::Credentials::AmneziaWg(conf) if conf.expose() == &text)
+        );
+        let state = std::fs::read_to_string(dir.path().join("state.json")).unwrap();
+        assert!(!state.contains(key) && !state.contains("PrivateKey"));
+    }
+
+    #[test]
     fn batch_import_roundtrips_and_refuses_missing_keys_or_damaged_state() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().into());
@@ -405,7 +466,13 @@ mod tests {
         );
         let policy = SafetyPolicy::from_sources(|_| None, ["--mock"]);
         let mut session = profiles
-            .connect(0, policy, Settings::default(), &Store::at("unused".into()))
+            .connect(
+                0,
+                policy,
+                Settings::default(),
+                &Store::at("unused".into()),
+                Default::default(),
+            )
             .unwrap();
         session
             .state

@@ -247,7 +247,8 @@ impl Runner for Host {
                 return Err(match request.engine {
                     TunEngine::OpenVpn => Error::OpenVpnMissing,
                     TunEngine::Xray => Error::Missing(Kind::Xray),
-                    _ => Error::Missing(Kind::SingBox),
+                    TunEngine::AmneziaWg => Error::AmneziaWgMissing,
+                    TunEngine::SingBox => Error::Missing(Kind::SingBox),
                 });
             }
             Response::Refused {
