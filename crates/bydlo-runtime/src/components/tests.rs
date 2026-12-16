@@ -15,7 +15,7 @@ fn zip(files: &[(&str, &str)]) -> Vec<u8> {
 }
 fn fixture(bytes: &[u8]) -> Package {
     let mut c = Package::for_target(Id::Xray, "windows-x86_64".into()).unwrap();
-    c.asset.sha256 = format!("{:x}", Sha256::digest(bytes));
+    c.asset.sha256 = sha256_hex(bytes);
     c.asset.size = bytes.len() as u64;
     c
 }
@@ -187,7 +187,7 @@ fn tar_installs_only_regular_members() {
         .unwrap();
         let bytes = tar.into_inner().unwrap().finish().unwrap();
         c.asset.size = bytes.len() as u64;
-        c.asset.sha256 = format!("{:x}", Sha256::digest(&bytes));
+        c.asset.sha256 = sha256_hex(&bytes);
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(c.install(dir.path(), &bytes).is_ok(), !link);
     }
@@ -213,7 +213,7 @@ fn desktop_catalog_is_complete() {
 
 fn package(id: Id, platform: &str, bytes: &[u8]) -> Package {
     let mut p = Package::for_target(id, platform.into()).unwrap();
-    p.asset.sha256 = format!("{:x}", Sha256::digest(bytes));
+    p.asset.sha256 = sha256_hex(bytes);
     p.asset.size = bytes.len() as u64;
     p
 }
@@ -449,7 +449,7 @@ fn amneziawg_layout_keeps_daemon_wintun_and_licenses_only() {
             format!("{prefix}/sub/evil.exe"),
         ];
         let bytes = tar_gz(&names.iter().map(|n| (n.as_str(), "x")).collect::<Vec<_>>());
-        p.asset.sha256 = format!("{:x}", Sha256::digest(&bytes));
+        p.asset.sha256 = sha256_hex(&bytes);
         p.asset.size = bytes.len() as u64;
         let dir = tempfile::tempdir().unwrap();
         let binary = p.install(dir.path(), &bytes).unwrap();
