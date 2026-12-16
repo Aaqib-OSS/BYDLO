@@ -104,6 +104,9 @@ pub use key_file::OwnerKeyFile;
 #[cfg(windows)]
 pub mod user_proxy;
 
+#[cfg(any(target_os = "linux", test))]
+pub mod desktop_proxy;
+
 #[cfg(test)]
 mod tests {
     use super::*;
