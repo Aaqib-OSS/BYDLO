@@ -19,7 +19,7 @@ url = "2"
 bydlo-core.workspace = true
 bydlo-ipc.workspace = true
 bydlo-platform.workspace = true
-aes = { version = "0.8", features = ["zeroize"] }
+aes = { version = "0.9", features = ["zeroize"] }
 ctr = "0.10"
 futures-util = { version = "0.3", features = ["sink"] }
 getrandom = "0.4"
