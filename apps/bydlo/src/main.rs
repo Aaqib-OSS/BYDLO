@@ -27,17 +27,32 @@ fn main() -> std::process::ExitCode {
     {
         return recover(policy, true);
     }
-    if action.is_none() {
-        recover(policy, false);
-    }
-    match desktop::run(policy) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(_) => {
-            eprintln!("Не удалось открыть интерфейс / Cannot open desktop UI");
-            ExitCode::FAILURE
+    // Check before automatic recovery, user storage and display initialization.
+    start_desktop(bydlo_runtime::desktop::is_linux_root(), || {
+        if action.is_none() {
+            recover(policy, false);
         }
-    }
+        match desktop::run(policy) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => {
+                eprintln!("Не удалось открыть интерфейс / Cannot open desktop UI");
+                ExitCode::FAILURE
+            }
+        }
+    })
 }
+
+fn start_desktop(is_linux_root: bool, start: impl FnOnce() -> ExitCode) -> ExitCode {
+    if is_linux_root {
+        eprintln!(
+            "Запустите BYDLO от обычного пользователя без sudo. Для операций с правами root используйте bydlo-helper.\n\
+             Run BYDLO as a regular user without sudo. Use bydlo-helper for privileged operations."
+        );
+        return ExitCode::FAILURE;
+    }
+    start()
+}
+
 fn recover(policy: SafetyPolicy, manual: bool) -> ExitCode {
     let report = match recovery::restore_network(policy) {
         Ok(report) => report,
@@ -88,5 +103,26 @@ fn recover(policy: SafetyPolicy, manual: bool) -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    }
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+
+    #[test]
+    fn linux_root_cannot_reach_recovery_or_the_display() {
+        assert_eq!(
+            start_desktop(true, || panic!("desktop startup must not run")),
+            ExitCode::FAILURE
+        );
+    }
+
+    #[test]
+    fn regular_user_gets_the_desktop_exit_status() {
+        assert_eq!(
+            start_desktop(false, || ExitCode::from(7)),
+            ExitCode::from(7)
+        );
     }
 }
