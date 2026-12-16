@@ -62,6 +62,30 @@ fn launch_agent_plist_runs_at_load_with_escaped_arguments() {
 }
 
 #[test]
+fn launch_agent_replacement_preserves_unrelated_files_and_rejects_relative_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let agent = LaunchAgent {
+        dir: dir.path().to_owned(),
+    };
+    let sibling = dir.path().join("org.bydlo.desktop.plist.tmp");
+    fs::write(&sibling, "unrelated").unwrap();
+    agent
+        .enable(&command("/Applications/Old.app/bydlo", &[]))
+        .unwrap();
+    agent
+        .enable(&command("/Applications/Мои программы/BYDLO.app/bydlo", &[]))
+        .unwrap();
+    let saved = fs::read_to_string(agent.file()).unwrap();
+    assert!(saved.contains("Мои программы"));
+    assert!(!saved.contains("Old.app"));
+    assert!(agent.enable(&command("bydlo", &[])).is_err());
+    assert_eq!(fs::read_to_string(agent.file()).unwrap(), saved);
+    agent.disable().unwrap();
+    agent.disable().unwrap();
+    assert_eq!(fs::read_to_string(sibling).unwrap(), "unrelated");
+}
+
+#[test]
 fn control_characters_and_empty_programs_are_refused() {
     let dir = tempfile::tempdir().unwrap();
     let autostart = XdgAutostart {

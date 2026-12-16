@@ -16,19 +16,16 @@ zeroize = "1"
 directories = "6"
 keyring = { version = "3", features = ["windows-native","apple-native","sync-secret-service","crypto-rust","vendored"] }
 bydlo-core.workspace = true
+tempfile = "3"
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 dbus-secret-service = { version = "4", features = ["crypto-rust", "vendored"] }
-
-[dev-dependencies]
-tempfile = "3"
 
 [lints]
 workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs", "process"] }
-tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Networking_WinInet", "Win32_Foundation", "Win32_System_Registry", "Win32_Security_Cryptography"] }
