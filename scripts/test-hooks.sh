@@ -41,4 +41,46 @@ check 0 'gh workflow run e2e.yml'
 if [ "$fail" = 0 ]; then
   echo "network guard self-test: OK"
 fi
+
+# Exercise real Git file selection without touching the developer's index.
+(
+  set -eu
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+  mkdir -p "$root/.tmp"
+  repo="$(mktemp -d "$root/.tmp/post-hook.XXXXXXXX")"
+  trap 'rm -rf -- "$repo"' EXIT
+  cd "$repo"
+  git init -q
+  git config core.autocrlf false
+  mkdir -p .claude/hooks crates/example/src apps/example/tests
+  cp "$root/.claude/hooks/post-tool-use-check.sh" .claude/hooks/
+  fixture='const PATH: &str = "C:\\x.inf";'
+  echo "$fixture" > crates/example/src/unchanged.rs
+  touch crates/example/src/lib.rs
+  git add .
+  git -c core.hooksPath=/dev/null -c commit.gpgSign=false -c user.name=Test -c user.email=test@example.invalid commit -qm baseline
+
+  check_post() {
+    local code=0 output
+    output="$(bash .claude/hooks/post-tool-use-check.sh </dev/null 2>&1)" || code=$?
+    if [[ $code != "$1" || "$output" != *"$2"* ]]; then
+      echo "FAIL post-tool-use ($1 $2): got $code $output"
+      exit 1
+    fi
+  }
+  check_post 0 ""
+  echo "$fixture" > crates/example/src/tests.rs
+  echo "$fixture" > apps/example/tests/import.rs
+  printf '%s\n' '#[cfg(test)]' 'mod tests {' "    $fixture" '}' > crates/example/src/lib.rs
+  git add crates/example/src/tests.rs
+  check_post 0 ""
+  echo "$fixture" >> crates/example/src/lib.rs
+  check_post 2 "src/lib.rs"
+  git add crates/example/src/lib.rs
+  check_post 2 "src/lib.rs"
+  echo "$fixture" > "apps/example/new file.rs"
+  check_post 2 "new file.rs"
+  echo "post-tool-use self-test: OK"
+)
+if [ "$?" != 0 ]; then fail=1; fi
 exit "$fail"

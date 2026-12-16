@@ -18,9 +18,30 @@ if printf '%s' "$input" | grep -q 'git commit'; then
   fi
 fi
 
-# Hardcoded absolute drive paths in Rust sources.
-hits="$(grep -rnE '"[A-Za-z]:\\\\' "$root/crates" "$root/apps" --include='*.rs' 2>/dev/null | head -3)"
-[ -n "$hits" ] && problems+=("possible hardcoded absolute path: $hits")
+# Inspect the working copy of staged, unstaged and new Rust sources.
+while IFS= read -r -d '' path; do
+  case "$path" in
+    */tests/*|*/tests.rs|*/test.rs|*_test.rs|*_tests.rs) continue ;;
+    *.rs) ;;
+    *) continue ;;
+  esac
+  file="$root/$path"
+  [[ -f "$file" && ! -L "$file" ]] || continue
+  # Rustfmt puts the closing brace of a top-level test module in column one.
+  hit="$(awk '
+    /^#\[cfg\(test\)\]/ { test_attr = 1; next }
+    test_attr && /^mod [[:alnum:]_]+ \{/ { in_tests = 1 }
+    { test_attr = 0 }
+    in_tests { if (/^}/) in_tests = 0; next }
+    /"[A-Za-z]:\\\\/ { print NR ":" $0; exit }
+  ' "$file")"
+  if [[ -n "$hit" ]]; then
+    problems+=("possible hardcoded absolute path: $path:$hit")
+  fi
+done < <(
+  git -C "$root" diff --name-only -z --diff-filter=ACMRT HEAD -- crates apps
+  git -C "$root" ls-files -z --others --exclude-standard -- crates apps
+)
 
 if [ ${#problems[@]} -gt 0 ]; then
   printf 'BYDLO policy check:\n' >&2

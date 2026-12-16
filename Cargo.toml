@@ -1,8 +1,6 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/*"]
-# Throwaway experiments with their own lock files (ADR-0002 prototype).
-exclude = ["prototypes"]
 
 [workspace.package]
 version = "0.9.0-dev"
