@@ -8,7 +8,7 @@ pub mod engines;
 pub mod safety;
 pub mod tg_ws;
 
-pub use bydlo_core::{VERSION, limits::IMPORT_BYTES};
+pub use bydlo_core::{VERSION, color, limits::IMPORT_BYTES};
 pub mod desktop;
 pub mod migration;
 pub mod network;

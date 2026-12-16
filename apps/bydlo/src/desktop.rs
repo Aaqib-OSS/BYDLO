@@ -33,7 +33,8 @@ use vpn::Vpn;
 mod generated {
     slint::include_modules!();
 }
-use generated::{Desktop, Language, Metrics, Notice, Phase};
+use bydlo_runtime::color::{self, Rgb};
+use generated::{AccentPreset, Desktop, Language, Metrics, Notice, Phase};
 
 impl Desktop {
     fn prefs(&self) -> Settings {
@@ -47,11 +48,9 @@ impl Desktop {
                 2 => Theme::Dark,
                 _ => Theme::System,
             },
-            accent: match self.get_accent() {
-                1 => Accent::Jade,
-                2 => Accent::Copper,
-                _ => Accent::Iris,
-            },
+            accent: Rgb::parse(&self.get_accent_hex())
+                .map(Accent)
+                .unwrap_or_default(),
             tinted: self.get_tinted(),
             tray: self.get_minimize(),
             retry: self.get_retry(),
@@ -81,13 +80,48 @@ impl Desktop {
             }
         });
         self.set_theme(p.theme as i32);
-        self.set_accent(p.accent as i32);
+        self.set_accent_presets(
+            Rc::new(slint::VecModel::from(
+                color::PRESETS
+                    .iter()
+                    .map(|&(seed, dark)| AccentPreset {
+                        hex: seed.to_string().into(),
+                        light: slint_color(seed),
+                        dark: slint_color(dark),
+                    })
+                    .collect::<Vec<_>>(),
+            ))
+            .into(),
+        );
+        self.apply_accent(p.accent);
+        let weak = self.as_weak();
+        self.on_pick_accent(move |text, typed| {
+            let Some(ui) = weak.upgrade() else {
+                return false;
+            };
+            // While typing, wait for all six digits instead of flashing #RGB colours.
+            let digits = text.trim().trim_start_matches('#').len();
+            match Rgb::parse(&text) {
+                Some(seed) if !typed || digits == 6 => {
+                    ui.apply_accent(Accent(seed));
+                    true
+                }
+                _ => false,
+            }
+        });
         self.set_tinted(p.tinted);
         self.set_minimize(p.tray);
         self.set_retry(p.retry);
         self.set_except_ru(p.bypass);
         self.set_system_proxy(p.system_proxy);
         Ok(())
+    }
+
+    fn apply_accent(&self, accent: Accent) {
+        let palette = color::palette(accent.0);
+        self.set_accent_hex(accent.0.to_string().into());
+        self.set_accent_light(slint_color(palette.light));
+        self.set_accent_dark(slint_color(palette.dark));
     }
 
     fn apply_language(
@@ -111,6 +145,10 @@ impl Desktop {
             enabled: self.get_can_toggle(),
         }
     }
+}
+
+fn slint_color(Rgb(r, g, b): Rgb) -> slint::Color {
+    slint::Color::from_rgb_u8(r, g, b)
 }
 
 type Network = Arc<Mutex<Client<Https>>>;

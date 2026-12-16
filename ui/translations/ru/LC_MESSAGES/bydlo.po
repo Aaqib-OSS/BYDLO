@@ -595,3 +595,23 @@ msgstr "Не удалось изменить настройку автозапу
 msgctxt "RouteSummary"
 msgid "Off"
 msgstr "Выкл."
+
+msgctxt "Desktop"
+msgid "Blue"
+msgstr "Синий"
+
+msgctxt "Desktop"
+msgid "Rose"
+msgstr "Роза"
+
+msgctxt "Desktop"
+msgid "Graphite"
+msgstr "Графит"
+
+msgctxt "Desktop"
+msgid "Own colour"
+msgstr "Свой цвет"
+
+msgctxt "Desktop"
+msgid "Enter a colour as #RRGGBB, for example #1B6EF3."
+msgstr "Введите цвет в виде #RRGGBB, например #1B6EF3."

@@ -93,7 +93,7 @@ fn mock_desktop_session() {
     let imported = Settings {
         language: Some(AppLanguage::En),
         theme: Theme::Dark,
-        accent: Accent::Jade,
+        accent: Accent::JADE,
         ..Settings::default()
     };
     ui.configure(&imported).unwrap();
@@ -338,6 +338,30 @@ fn mock_desktop_session() {
     snapshot(&ui, 29, 380., 720.);
     ui.set_page(0);
     ui.global::<super::generated::Metrics>().set_touch(false);
+    // Any accent colour (#680): live edits wait for six digits, Enter
+    // reports a bad value, and the saved seed keeps the exact text.
+    let before = ui.prefs().accent;
+    assert!(!ui.invoke_pick_accent("#1b6".into(), true));
+    assert!(!ui.invoke_pick_accent("teal".into(), false));
+    assert_eq!(ui.prefs().accent, before);
+    assert!(ui.invoke_pick_accent("FFFF00".into(), true));
+    assert_eq!(ui.get_accent_hex(), "#ffff00");
+    assert_eq!(
+        ui.prefs().accent,
+        Accent(bydlo_runtime::color::Rgb(255, 255, 0))
+    );
+    // Pure yellow is darkened for light surfaces and kept readable.
+    let light = ui.get_accent_light();
+    assert!(light.red() == light.green() && light.blue() == 0 && light.red() < 200);
+    ui.set_page(2);
+    ui.set_theme(2);
+    snapshot(&ui, 30, 820., 760.);
+    assert!(ui.invoke_pick_accent("#b82b66".into(), false));
+    ui.set_theme(1);
+    snapshot(&ui, 31, 380., 760.);
+    assert!(ui.invoke_pick_accent("#6d50cf".into(), false));
+    assert_eq!(ui.prefs().accent, Accent::IRIS);
+    ui.set_page(0);
     let result = ProfileUpdate::prepare(
         vpn.profiles.clone(),
         None,

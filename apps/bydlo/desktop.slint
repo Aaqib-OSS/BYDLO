@@ -40,6 +40,12 @@ export enum Notice {
     autostart-failed,
 }
 
+export struct AccentPreset {
+    hex: string,
+    light: color,
+    dark: color,
+}
+
 export struct ProfileRow {
     name: string,
     protocol: string,
@@ -247,7 +253,14 @@ export component Desktop inherits Window {
     out property <string> tray-toggle: phase == Phase.idle ? @tr("Connect") : @tr("Disconnect");
     out property <string> tray-quit: @tr("Quit");
     in-out property <int> theme;
-    in-out property <int> accent;
+    /// Saved seed as `#rrggbb`; the runtime derives readable variants per theme.
+    in-out property <string> accent-hex;
+    in property <color> accent-light: #6d50cf;
+    in property <color> accent-dark: #b29bff;
+    in property <[AccentPreset]> accent-presets;
+    /// Applies a colour; `typed` is a live edit, applied only once complete.
+    callback pick-accent(string, bool) -> bool;
+    private property <bool> accent-invalid;
     in-out property <bool> tinted;
     in-out property <bool> minimize;
     in-out property <bool> retry;
@@ -336,8 +349,8 @@ export component Desktop inherits Window {
     private property <color> ink: dark ? #eeeeF1 : #202125;
     private property <color> muted: dark ? #a1a1ac : #63636d;
     private property <color> line: dark ? #2a2a31 : #dedee4;
-    private property <color> accent-color: accent == 1 ? #08725f : accent == 2 ? #954523 : #6d50cf;
-    private property <color> highlight: !dark ? accent-color : accent == 1 ? #71cfb7 : accent == 2 ? #eab293 : #b29bff;
+    private property <color> accent-color: accent-light;
+    private property <color> highlight: dark ? accent-dark : accent-light;
     private property <color> ring: failed ? danger : waiting ? pending : phase == Phase.connected ? highlight : dark ? #d5d2df : #65636f;
     private property <[string]> pages: [@tr("VPN"), @tr("Tools"), @tr("Settings")];
     private property <[image]> symbols: [@image-url("../../ui/icons/vpn.svg"), @image-url("../../ui/icons/tools.svg"), @image-url("../../ui/icons/settings.svg")];
@@ -774,14 +787,56 @@ export component Desktop inherits Window {
                             current-index <=> root.theme;
                         }
                     }
+                    Text { text: @tr("Accent"); color: root.ink; height: 32px; vertical-alignment: center; }
                     HorizontalLayout {
-                        height: 40px; spacing: 10px;
-                        Text { text: @tr("Accent"); color: root.ink; vertical-alignment: center; }
-                        Rectangle { width: 10px; height: 10px; border-radius: 5px; background: root.highlight; y: 15px; }
-                        ComboBox {
-                            width: 168px; model: [@tr("Iris"), @tr("Jade"), @tr("Copper")];
-                            current-index <=> root.accent;
+                        spacing: 4px; alignment: start;
+                        for preset[i] in root.accent-presets : swatch := Command {
+                            width: max(36px, Metrics.target); height: self.width;
+                            border-radius: self.width / 2;
+                            ink: root.ink;
+                            label: [@tr("Iris"), @tr("Jade"), @tr("Copper"), @tr("Blue"), @tr("Rose"), @tr("Graphite")][i];
+                            accessible-role: radio-button;
+                            accessible-checkable: true;
+                            accessible-checked: preset.hex == root.accent-hex;
+                            activate => {
+                                if root.pick-accent(preset.hex, false) {
+                                    hex.text = preset.hex;
+                                    root.accent-invalid = false;
+                                }
+                            }
+                            Rectangle {
+                                width: 30px; height: 30px; border-radius: 15px;
+                                border-width: preset.hex == root.accent-hex ? 2px : 0px;
+                                border-color: root.ink;
+                                Rectangle {
+                                    width: 22px; height: 22px; border-radius: 11px;
+                                    background: root.dark ? preset.dark : preset.light;
+                                }
+                            }
                         }
+                    }
+                    HorizontalLayout {
+                        height: max(40px, Metrics.target); spacing: 10px;
+                        Text { text: @tr("Own colour"); color: root.ink; vertical-alignment: center; }
+                        Rectangle {
+                            width: 18px; height: 18px; border-radius: 9px; y: (parent.height - self.height) / 2;
+                            background: root.highlight;
+                        }
+                        hex := LineEdit {
+                            width: 168px;
+                            text: root.accent-hex;
+                            placeholder-text: "#1B6EF3";
+                            accessible-label: @tr("Own colour");
+                            edited(text) => {
+                                root.accent-invalid = false;
+                                root.pick-accent(text, true);
+                            }
+                            accepted(text) => { root.accent-invalid = !root.pick-accent(text, false); }
+                        }
+                    }
+                    if root.accent-invalid : Text {
+                        text: @tr("Enter a colour as #RRGGBB, for example #1B6EF3.");
+                        color: root.danger; wrap: word-wrap; font-size: 13px;
                     }
                     Action {
                         label: root.expanded ? @tr("Hide advanced") : @tr("Advanced");
