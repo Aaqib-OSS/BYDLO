@@ -3,8 +3,8 @@ use crate::storage::{SavedProfile, Store, atomic};
 use bydlo_core::profile::{Credentials, ImportedProfile, Profile, Secret};
 use bydlo_platform::{KeyStore, OsKeyring};
 use chacha20poly1305::{
-    KeyInit, XChaCha20Poly1305, XNonce,
-    aead::{Aead, OsRng, Payload, rand_core::RngCore},
+    KeyInit, XChaCha20Poly1305,
+    aead::{Aead, Payload},
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, io, path::PathBuf};
@@ -50,9 +50,7 @@ impl<K: KeyStore> Vault<K> {
             Some(bytes) => Zeroizing::new(bytes),
             None if create => {
                 let mut key = Zeroizing::new(vec![0; 32]);
-                OsRng
-                    .try_fill_bytes(&mut key)
-                    .map_err(|_| VaultError::Random)?;
+                getrandom::fill(&mut key).map_err(|_| VaultError::Random)?;
                 self.keys.save(&key).map_err(|_| VaultError::Keyring)?;
                 key
             }
@@ -66,7 +64,10 @@ impl<K: KeyStore> Vault<K> {
             .and_then(|b| b.split_at_checked(NONCE))
             .ok_or(VaultError::Invalid)?;
         cipher
-            .decrypt(XNonce::from_slice(nonce), Payload { msg, aad: MAGIC })
+            .decrypt(
+                nonce.try_into().map_err(|_| VaultError::Invalid)?,
+                Payload { msg, aad: MAGIC },
+            )
             .map(Zeroizing::new)
             .map_err(|_| VaultError::Invalid)
     }
@@ -90,12 +91,10 @@ impl<K: KeyStore> Vault<K> {
             Self::decrypt(&cipher, &bytes)?;
         }
         let mut nonce = [0u8; NONCE];
-        OsRng
-            .try_fill_bytes(&mut nonce)
-            .map_err(|_| VaultError::Random)?;
+        getrandom::fill(&mut nonce).map_err(|_| VaultError::Random)?;
         let encrypted = cipher
             .encrypt(
-                XNonce::from_slice(&nonce),
+                (&nonce).into(),
                 Payload {
                     msg: data.expose().as_ref(),
                     aad: MAGIC,
@@ -238,9 +237,7 @@ impl<K: KeyStore> Vault<K> {
         let mut saved = Vec::with_capacity(inputs.len());
         for input in inputs {
             let mut id = [0; 16];
-            OsRng
-                .try_fill_bytes(&mut id)
-                .map_err(|_| VaultError::Random)?;
+            getrandom::fill(&mut id).map_err(|_| VaultError::Random)?;
             let id = format!("{:032x}", u128::from_le_bytes(id));
             saved.push(data.insert(id, input)?);
         }
