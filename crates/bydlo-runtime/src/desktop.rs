@@ -269,7 +269,7 @@ impl Profiles {
         let profile = self.0.get(index)?.clone();
         let data = store.directory().to_owned();
         let device = profile.profile.protocol.requires_device_mode();
-        let proxy = !device && cfg!(windows) && prefs.system_proxy;
+        let proxy = !device && crate::recovery::system_proxy_available() && prefs.system_proxy;
         let (stop, shutdown) = oneshot::channel();
         let (engine, meter) = engines::session_with_options(policy, proxy, log);
         let state = engine.state();
