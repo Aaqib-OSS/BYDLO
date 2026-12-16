@@ -7,6 +7,7 @@ use crate::{
 use bydlo_core::profile::Secret;
 use std::{
     collections::VecDeque,
+    io::Read,
     sync::{Arc, Mutex},
     time::{Duration, SystemTime},
 };
@@ -165,26 +166,20 @@ impl<T: Transport> Client<T> {
 }
 
 #[derive(Debug)]
-pub struct Https(ureq::Agent);
+pub struct Https(reqwest::blocking::Client);
 impl Client<Https> {
     pub fn online(policy: SafetyPolicy) -> Result<Self, RequestError> {
-        use ureq::tls::{TlsConfig, TlsProvider};
         let policy = policy.with_process();
         if policy.is_safe_dev() || policy.engine_mode() == EngineMode::Mock {
             return Err(RequestError::Disabled);
         }
-        let config = ureq::Agent::config_builder()
-            .tls_config(
-                TlsConfig::builder()
-                    .provider(TlsProvider::NativeTls)
-                    .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-                    .build(),
-            )
+        let client = reqwest::blocking::Client::builder()
             .https_only(true)
-            .max_redirects(0)
-            .timeout_global(Some(Duration::from_secs(60)))
-            .build();
-        Ok(Self::new(Https(config.into())))
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent(concat!("BYDLO/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .map_err(|_| RequestError::Failed)?;
+        Ok(Self::new(Https(client)))
     }
 }
 impl Transport for Https {
@@ -195,15 +190,16 @@ impl Transport for Https {
         }
     }
     fn component(&mut self, url: &Url) -> Result<ComponentResponse, RequestError> {
-        let mut response = self
+        let response = self
             .0
-            .get(url.as_str())
-            .call()
+            .get(url.clone())
+            .timeout(Duration::from_secs(60))
+            .send()
             .map_err(|_| RequestError::Failed)?;
         if matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
             let location = response
                 .headers()
-                .get("location")
+                .get(reqwest::header::LOCATION)
                 .and_then(|v| v.to_str().ok())
                 .ok_or(RequestError::Failed)?;
             return Url::parse(location)
@@ -213,13 +209,17 @@ impl Transport for Https {
         if !response.status().is_success() {
             return Err(RequestError::Failed);
         }
+        const LIMIT: usize = 128 * 1024 * 1024;
+        // Read one extra byte to reject oversized bodies even without Content-Length.
+        let mut bytes = Vec::new();
         response
-            .body_mut()
-            .with_config()
-            .limit(128 * 1024 * 1024)
-            .read_to_vec()
-            .map(ComponentResponse::Bytes)
-            .map_err(|_| RequestError::Failed)
+            .take(LIMIT as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| RequestError::Failed)?;
+        if bytes.len() > LIMIT {
+            return Err(RequestError::Failed);
+        }
+        Ok(ComponentResponse::Bytes(bytes))
     }
 }
 
