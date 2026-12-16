@@ -1,0 +1,26 @@
+[package]
+name = "bydlo-android"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+bydlo-runtime.workspace = true
+slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "renderer-software"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+slint = { version = "1.19.1", default-features = false, features = ["backend-android-activity-06"] }
+
+[build-dependencies]
+slint-build = "1.19.1"
+
+[dev-dependencies]
+i-slint-backend-testing = { version = "1.19.1", features = ["renderer-software"] }
+
+[lints]
+workspace = true

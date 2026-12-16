@@ -185,8 +185,8 @@ component SectionLabel inherits Text {
 export component Desktop inherits Window {
     title: @tr("BYDLO");
     icon: @image-url("../../ui/assets/bydlo-256.png");
-    min-width: 380px;
-    min-height: 580px;
+    min-width: root.preview ? 0px : 380px;
+    min-height: root.preview ? 0px : 580px;
     preferred-width: 820px;
     preferred-height: 580px;
     default-font-size: 14px;
@@ -211,6 +211,7 @@ export component Desktop inherits Window {
     /// Zapret has a helper backend here: Windows and Linux. zapret2 does not support macOS.
     in property <bool> zap-supported;
     in property <bool> mock;
+    in property <bool> preview;
     in property <bool> safe;
     in property <bool> has-tray;
     in property <[ProfileRow]> profiles;
@@ -451,7 +452,7 @@ export component Desktop inherits Window {
                             add := Command {
                                 width: 32px; height: 32px;
                                 label: @tr("Import profiles");
-                                ink: root.highlight; enabled: !root.loading;
+                                ink: root.highlight; enabled: !root.loading && !root.preview;
                                 opacity: self.enabled ? 1 : 0.5;
                                 activate => { sources.show(); }
                                 Rectangle { width: 16px; height: 1.5px; background: add.ink; }
@@ -588,7 +589,7 @@ export component Desktop inherits Window {
                             }
                         }
                         Action {
-                            width: 116px; enabled: !root.tool-busy; ink: root.tg ? root.ink : root.highlight; outlined: true;
+                            width: 116px; enabled: !root.tool-busy && !root.preview; ink: root.tg ? root.ink : root.highlight; outlined: true;
                             label: root.tool-busy ? @tr("Please wait") : root.tg ? @tr("Stop") : @tr("Start");
                             activate => { root.telegram(); }
                         }
@@ -599,7 +600,7 @@ export component Desktop inherits Window {
                         activate => { root.copy-link(); }
                     }
                     Rectangle { height: 1px; background: root.line; }
-                    if root.mock : SwitchRow {
+                    if root.mock && !root.preview : SwitchRow {
                         label: @tr("Simulate Zapret");
                         ink: root.ink; accent: root.accent-color; checked <=> root.zap;
                     }
@@ -788,7 +789,7 @@ export component Desktop inherits Window {
                     Rectangle { height: 1px; background: root.line; }
                     SectionLabel { text: @tr("About BYDLO · {}", root.app-version); color: root.muted; }
                     Text { text: @tr("Thanks to {}", "SagerNet, XTLS, Amnezia, OpenVPN, bol-van, Flowseal, TgWsProxy, Slint"); color: root.ink; wrap: word-wrap; }
-                    Action { label: @tr("Quit"); ink: root.ink; outlined: true; activate => { root.quit(); } }
+                    if !root.preview : Action { label: @tr("Quit"); ink: root.ink; outlined: true; activate => { root.quit(); } }
                 }
             }
         }
