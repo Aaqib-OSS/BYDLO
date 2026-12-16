@@ -67,6 +67,9 @@ pub struct Lease<B: Backend> {
     _lock: fs::File,
     path: PathBuf,
     journal: Journal<B::Snapshot>,
+    // A failed checkpoint must not make completed operations eligible for replay
+    // in this process, or allow the next session to start with a stale disk copy.
+    checkpoint_pending: bool,
     backend: B,
 }
 
@@ -97,6 +100,7 @@ impl<B: Backend> Lease<B> {
             _lock: lock,
             path,
             journal,
+            checkpoint_pending: false,
             backend,
         })
     }
@@ -109,10 +113,17 @@ impl<B: Backend> Lease<B> {
         atomic(&self.path, &bytes).map_err(|_| Error::Storage)
     }
 
+    fn checkpoint(&mut self) -> Result<(), Error> {
+        self.checkpoint_pending = true;
+        self.save()?;
+        self.checkpoint_pending = false;
+        Ok(())
+    }
+
     /// The caller holds this lease until the engine and all mutations finish.
     /// No detached writes can race a replacement session.
     pub fn apply(&mut self, targets: Vec<B::Snapshot>) -> Result<(), Error> {
-        if !self.journal.changes.is_empty() {
+        if self.checkpoint_pending || !self.journal.changes.is_empty() {
             return Err(Error::Pending);
         }
         for applied in targets {
@@ -135,7 +146,7 @@ impl<B: Backend> Lease<B> {
             return Err(Error::Invalid);
         }
         self.journal.changes.push(Change { before, applied });
-        if let Err(e) = self.save() {
+        if let Err(e) = self.checkpoint() {
             self.journal.changes.pop();
             return Err(e);
         }
@@ -144,7 +155,7 @@ impl<B: Backend> Lease<B> {
             Ok(true) => Ok(()),
             Ok(false) => {
                 self.journal.changes.pop();
-                self.save()?;
+                self.checkpoint()?;
                 Err(Error::Unavailable)
             }
             Err(_) => Err(Error::Unavailable),
@@ -154,6 +165,9 @@ impl<B: Backend> Lease<B> {
     /// Keep every applied change, for example a driver the user chose to install.
     /// Sessions never commit: their changes are always rolled back.
     pub fn commit(&mut self) -> Result<(), Error> {
+        if self.checkpoint_pending {
+            return Err(Error::Pending);
+        }
         let changes = std::mem::take(&mut self.journal.changes);
         if let Err(error) = self.save() {
             self.journal.changes = changes;
@@ -164,6 +178,7 @@ impl<B: Backend> Lease<B> {
 
     pub fn restore(&mut self) -> Result<Report, Error> {
         let mut report = Report::default();
+        let mut checkpoint = Ok(());
         for index in (0..self.journal.changes.len()).rev() {
             let c = &self.journal.changes[index];
             let resource = B::resource(&c.applied);
@@ -175,12 +190,14 @@ impl<B: Backend> Lease<B> {
                     continue;
                 }
             }
-            let change = self.journal.changes.remove(index);
-            if let Err(error) = self.save() {
-                // Keep the on-disk entry pending in memory until a durable retry.
-                self.journal.changes.insert(index, change);
-                return Err(error);
-            }
+            self.journal.changes.remove(index);
+            // A full disk must not prevent the remaining network rollback.
+            // Each later checkpoint covers all previous removals too.
+            checkpoint = self.checkpoint();
+        }
+        checkpoint?;
+        if self.checkpoint_pending {
+            self.checkpoint()?;
         }
         Ok(report)
     }
@@ -377,6 +394,40 @@ mod tests {
         assert!(retry.journal.changes.is_empty());
     }
     #[test]
+    fn restart_between_journaling_and_each_mutation_restores_only_owned_values() {
+        let steps = [(Tun, 1), (Route, 1), (Dns, 1), (Proxy, 1)];
+        for (index, &target) in steps.iter().enumerate() {
+            for applied in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let mut os = Fake::new(dir.path());
+                let original = os.values;
+                {
+                    let mut lease = Lease::open(dir.path(), &mut os).unwrap();
+                    lease.apply(steps[..=index].to_vec()).unwrap();
+                    // Same durable record on either side of the OS write.
+                    if !applied {
+                        lease.backend.values[target.0 as usize] = original[target.0 as usize];
+                    }
+                }
+                let mut reboot = Lease::open(dir.path(), &mut os).unwrap();
+                let report = reboot.restore().unwrap();
+                let expected: Vec<_> = steps[..index + usize::from(applied)]
+                    .iter()
+                    .rev()
+                    .map(|step| step.0)
+                    .collect();
+                assert_eq!(report.restored, expected);
+                assert_eq!(
+                    report.skipped,
+                    if applied { vec![] } else { vec![target.0] }
+                );
+                assert_eq!(reboot.backend.values, original);
+                assert!(reboot.restore().unwrap().restored.is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn failed_restore_reopens_only_the_pending_write() {
         let dir = tempfile::tempdir().unwrap();
         let mut os = Fake::new(dir.path());
@@ -411,15 +462,38 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut os = Fake::new(dir.path());
         let mut lease = Lease::open(dir.path(), &mut os).unwrap();
-        lease.apply(vec![(Dns, 1)]).unwrap();
+        lease.apply(vec![(Tun, 1), (Route, 1), (Dns, 1)]).unwrap();
         // Force persist to fail after the backend has restored the old value.
         let path = std::mem::replace(&mut lease.path, dir.path().to_owned());
         assert!(matches!(lease.restore(), Err(Error::Storage)));
+        assert_eq!(lease.backend.values, [7, 8, 0, 0]);
+        assert!(matches!(lease.apply(vec![(Dns, 2)]), Err(Error::Pending)));
+        assert!(matches!(lease.commit(), Err(Error::Pending)));
+        // A different client can reuse our old value during the disk failure.
+        lease.backend.values[Dns as usize] = 1;
+        lease.path = path;
+        assert!(lease.restore().unwrap().restored.is_empty());
+        assert_eq!(lease.backend.values[Dns as usize], 1);
+        assert!(lease.journal.changes.is_empty());
+        drop(lease);
+        let mut reopened = Lease::open(dir.path(), &mut os).unwrap();
+        assert!(reopened.restore().unwrap().restored.is_empty());
+        assert_eq!(reopened.backend.values[Dns as usize], 1);
+    }
+
+    #[test]
+    fn failed_write_ahead_never_reaches_backend_or_allows_reuse() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut os = Fake::new(dir.path());
+        let mut lease = Lease::open(dir.path(), &mut os).unwrap();
+        let path = std::mem::replace(&mut lease.path, dir.path().to_owned());
+        assert!(matches!(lease.apply(vec![(Dns, 1)]), Err(Error::Storage)));
+        assert_eq!(lease.backend.values, [7, 8, 0, 0]);
         assert!(matches!(lease.apply(vec![(Dns, 2)]), Err(Error::Pending)));
         lease.path = path;
-        assert_eq!(lease.restore().unwrap().skipped, [Dns]);
-        assert_eq!(lease.backend.values[Dns as usize], 8);
-        assert!(lease.journal.changes.is_empty());
+        lease.restore().unwrap();
+        lease.apply(vec![(Dns, 2)]).unwrap();
+        assert_eq!(lease.restore().unwrap().restored, [Dns]);
     }
     #[test]
     fn invalid_journal_is_preserved_and_mock_denied() {

@@ -122,6 +122,8 @@ pub trait System {
     fn link_dns(&self, link: &str) -> io::Result<LinkDns>;
     /// Empty settings revert the link.
     fn set_link_dns(&mut self, link: &str, settings: &LinkDns) -> io::Result<()>;
+    /// Unsupported when another resolver has replaced the regular file, for
+    /// example with a symlink, or its size exceeds our snapshot limit.
     fn resolv_conf(&self) -> io::Result<String>;
     fn set_resolv_conf(&mut self, contents: &str) -> io::Result<()>;
 }
@@ -248,8 +250,21 @@ pub fn replace(sys: &mut impl System, expected: &Net, desired: &Net) -> io::Resu
     if !same_object(expected, desired) || !valid(desired) {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    if observe(sys, expected)? != *expected {
-        return Ok(false);
+    match observe(sys, expected) {
+        Ok(current) if current == *expected => {}
+        Ok(_) => return Ok(false),
+        // A vanished or replaced file cannot match our recorded regular file.
+        // Never recreate it or follow a new resolver's symlink during recovery.
+        Err(e)
+            if matches!(expected, Net::Dns(Dns::File { .. }))
+                && matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::Unsupported
+                ) =>
+        {
+            return Ok(false);
+        }
+        Err(e) => return Err(e),
     }
     match desired {
         Net::Address(a) => sys.set_address(&a.link, &a.cidr, a.present)?,
@@ -363,6 +378,7 @@ pub(crate) mod fake {
         pub(crate) rules: Vec<Rule>,
         pub(crate) dns: Vec<(String, LinkDns)>,
         pub(crate) resolv_conf: String,
+        pub(crate) resolv_error: Option<io::ErrorKind>,
         pub(crate) writes: usize,
         /// Fail the n-th write (1-based) after applying it, like a lost acknowledgement.
         pub(crate) fail_after: Option<usize>,
@@ -467,6 +483,9 @@ pub(crate) mod fake {
             self.ack()
         }
         fn resolv_conf(&self) -> io::Result<String> {
+            if let Some(kind) = self.resolv_error {
+                return Err(kind.into());
+            }
             Ok(self.resolv_conf.clone())
         }
         fn set_resolv_conf(&mut self, contents: &str) -> io::Result<()> {
@@ -595,6 +614,22 @@ mod tests {
             assert!(!replace(&mut sys, applied, before).unwrap());
         }
         assert_eq!(sys.resolv_conf, "nameserver 10.0.0.1\n");
+    }
+
+    #[test]
+    fn resolver_takeover_is_skipped_but_temporary_read_errors_need_retry() {
+        let mut sys = Fake::default();
+        let file = dns(DnsMode::File, "bydlo1", &["1.1.1.1".parse().unwrap()]).unwrap();
+        let journal = up(&mut sys, &[file]);
+        let (before, applied) = &journal[0];
+        sys.resolv_error = Some(io::ErrorKind::PermissionDenied);
+        assert!(replace(&mut sys, applied, before).is_err());
+        for kind in [io::ErrorKind::Unsupported, io::ErrorKind::NotFound] {
+            sys.resolv_error = Some(kind);
+            assert!(!replace(&mut sys, applied, before).unwrap());
+            assert!(capture(&sys, applied).is_err());
+        }
+        assert_eq!(sys.writes, 1);
     }
 
     #[test]
