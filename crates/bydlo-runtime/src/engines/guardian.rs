@@ -41,6 +41,7 @@ const PORT_ERROR: u8 = 2;
 const PROXY_ERROR: u8 = 3;
 const BUSY: u8 = 4;
 const CONFIRM: u8 = 5;
+const SYSTEM_PROXY: bool = cfg!(any(windows, target_os = "linux"));
 
 impl Runner for Guardian {
     type Child = Remote;
@@ -53,7 +54,7 @@ impl Runner for Guardian {
         let Mode::Proxy(port) = plan.mode else {
             return Err(Error::HelperRequired);
         };
-        if self.system_proxy && (!cfg!(windows) || plan.component.engine() != Kind::SingBox) {
+        if self.system_proxy && (!SYSTEM_PROXY || plan.component.engine() != Kind::SingBox) {
             return Err(Error::Proxy);
         }
         let config = plan.config.expose().as_bytes();
@@ -165,7 +166,7 @@ fn read_plan(args: &[OsString], mut input: impl Read) -> Result<(Plan, bool), Er
     }
     let mut proxy = [0];
     input.read_exact(&mut proxy).map_err(|_| Error::Process)?;
-    if proxy[0] > 1 || (proxy[0] == 1 && (!cfg!(windows) || kind != Kind::SingBox)) {
+    if proxy[0] > 1 || (proxy[0] == 1 && (!SYSTEM_PROXY || kind != Kind::SingBox)) {
         return Err(Error::Proxy);
     }
     let mut bytes = vec![0; size];

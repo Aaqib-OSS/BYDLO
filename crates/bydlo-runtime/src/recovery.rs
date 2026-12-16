@@ -203,22 +203,95 @@ impl<B: Backend> Lease<B> {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct Proxy {
     flags: u32,
     server: String,
 }
+// WinINet PROXY_TYPE_DIRECT | PROXY_TYPE_PROXY.
+#[cfg(not(target_os = "linux"))]
+const DIRECT_AND_PROXY: u32 = 0x01 | 0x02;
+#[cfg(not(target_os = "linux"))]
+const LOOPBACK_PREFIX: &str = "127.0.0.1:";
+#[cfg(not(target_os = "linux"))]
+impl Proxy {
+    fn loopback(port: std::num::NonZeroU16) -> Result<Self, Error> {
+        Ok(Self {
+            flags: DIRECT_AND_PROXY,
+            server: format!("{LOOPBACK_PREFIX}{port}"),
+        })
+    }
+    fn is_loopback(&self) -> bool {
+        self.flags == DIRECT_AND_PROXY
+            && self
+                .server
+                .strip_prefix(LOOPBACK_PREFIX)
+                .and_then(|port| port.parse::<std::num::NonZeroU16>().ok())
+                .is_some()
+    }
+}
+
+/// The desktop is recorded so a rollback writes the store that was changed,
+/// even from a different session.
+#[cfg(target_os = "linux")]
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Proxy {
+    desktop: String,
+    values: Vec<String>,
+}
+#[cfg(target_os = "linux")]
+use bydlo_platform::desktop_proxy::{self, Desktop};
+#[cfg(target_os = "linux")]
+impl Proxy {
+    fn desktop(&self) -> io::Result<Desktop> {
+        Desktop::parse(&self.desktop).ok_or_else(|| io::ErrorKind::InvalidData.into())
+    }
+    fn loopback(port: std::num::NonZeroU16) -> Result<Self, Error> {
+        let desktop = Desktop::detect().ok_or(Error::Unavailable)?;
+        Ok(Self {
+            desktop: desktop.as_str().into(),
+            values: desktop_proxy::loopback(desktop, port),
+        })
+    }
+    fn is_loopback(&self) -> bool {
+        self.desktop()
+            .is_ok_and(|desktop| desktop_proxy::is_loopback(desktop, &self.values))
+    }
+}
+
 struct User;
 impl User {
     #[cfg(windows)]
-    fn current() -> io::Result<Proxy> {
+    fn current(_: &Proxy) -> io::Result<Proxy> {
         let (flags, server) = bydlo_platform::user_proxy::read()?;
         bydlo_platform::user_proxy::validate(flags, &server)?;
         Ok(Proxy { flags, server })
     }
-    #[cfg(not(windows))]
-    fn current() -> io::Result<Proxy> {
+    #[cfg(target_os = "linux")]
+    fn current(target: &Proxy) -> io::Result<Proxy> {
+        let desktop = target.desktop()?;
+        Ok(Proxy {
+            desktop: target.desktop.clone(),
+            values: desktop_proxy::read(desktop)?,
+        })
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    fn current(_: &Proxy) -> io::Result<Proxy> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    #[cfg(windows)]
+    fn write(desired: &Proxy) -> io::Result<()> {
+        bydlo_platform::user_proxy::write(desired.flags, &desired.server)
+    }
+    #[cfg(target_os = "linux")]
+    fn write(desired: &Proxy) -> io::Result<()> {
+        desktop_proxy::write(desired.desktop()?, &desired.values)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    fn write(_: &Proxy) -> io::Result<()> {
         Err(io::ErrorKind::Unsupported.into())
     }
 }
@@ -227,29 +300,17 @@ impl Backend for User {
     fn resource(_: &Proxy) -> Resource {
         Resource::Proxy
     }
-    fn capture(&self, _: &Proxy) -> io::Result<Proxy> {
-        Self::current()
+    fn capture(&self, target: &Proxy) -> io::Result<Proxy> {
+        Self::current(target)
     }
     fn replace(&mut self, expected: &Proxy, desired: &Proxy) -> io::Result<bool> {
-        if Self::current()? != *expected {
+        if Self::current(expected)? != *expected {
             return Ok(false);
         }
-        #[cfg(windows)]
-        {
-            bydlo_platform::user_proxy::write(desired.flags, &desired.server)?;
-            Ok(true)
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = desired;
-            Err(io::ErrorKind::Unsupported.into())
-        }
+        Self::write(desired)?;
+        Ok(true)
     }
 }
-
-// WinINet PROXY_TYPE_DIRECT | PROXY_TYPE_PROXY.
-const DIRECT_AND_PROXY: u32 = 0x01 | 0x02;
-const LOOPBACK_PREFIX: &str = "127.0.0.1:";
 
 pub(crate) struct ProxyLease(Lease<User>);
 impl ProxyLease {
@@ -261,28 +322,33 @@ impl ProxyLease {
         let store = Store::local().map_err(|_| Error::Storage)?;
         let lease = Lease::open(&store.directory().join("user-network"), User)?;
         if lease.journal.changes.len() > 1
-            || lease.journal.changes.iter().any(|change| {
-                let applied = &change.applied;
-                applied.flags != DIRECT_AND_PROXY
-                    || applied
-                        .server
-                        .strip_prefix(LOOPBACK_PREFIX)
-                        .and_then(|port| port.parse::<std::num::NonZeroU16>().ok())
-                        .is_none()
-            })
+            || lease
+                .journal
+                .changes
+                .iter()
+                .any(|change| !change.applied.is_loopback())
         {
             return Err(Error::Invalid);
         }
         Ok(Self(lease))
     }
     pub(crate) fn enable(&mut self, port: std::num::NonZeroU16) -> Result<(), Error> {
-        self.0.apply(vec![Proxy {
-            flags: DIRECT_AND_PROXY,
-            server: format!("{LOOPBACK_PREFIX}{port}"),
-        }])
+        self.0.apply(vec![Proxy::loopback(port)?])
     }
     pub(crate) fn restore(&mut self) -> Result<Report, Error> {
         self.0.restore()
+    }
+}
+
+/// Windows always has a user proxy; Linux only in a desktop with a known proxy store.
+pub fn system_proxy_available() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        Desktop::detect().is_some()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        cfg!(windows)
     }
 }
 

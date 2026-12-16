@@ -225,6 +225,7 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
     ui.set_mock(policy.engine_mode() == EngineMode::Mock);
     ui.set_safe(policy.is_safe_dev());
     ui.set_windows(cfg!(windows));
+    ui.set_system_proxy_available(bydlo_runtime::recovery::system_proxy_available());
     if let Ok(enabled) = desktop::autostart_enabled(policy) {
         ui.set_autostart(enabled);
         ui.set_autostart_available(true);

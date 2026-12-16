@@ -436,7 +436,7 @@ pub fn session(policy: SafetyPolicy) -> impl Engine {
     session_with_options(policy, false).0
 }
 
-/// System proxy requires the mixed HTTP/SOCKS listener on Windows.
+/// System proxy requires the mixed HTTP/SOCKS listener on Windows and Linux.
 pub(crate) fn session_with_options(
     policy: SafetyPolicy,
     system_proxy: bool,

@@ -204,6 +204,8 @@ export component Desktop inherits Window {
     in-out property <bool> except-ru;
     in-out property <bool> system-proxy;
     in property <bool> windows;
+    /// Windows user proxy, or a Linux desktop with a known proxy store (GNOME family, KDE).
+    in property <bool> system-proxy-available;
     /// Zapret has a helper backend here: Windows and Linux. zapret2 does not support macOS.
     in property <bool> zap-supported;
     in property <bool> mock;
@@ -724,7 +726,7 @@ export component Desktop inherits Window {
                         label: @tr("Bypass .ru, .su and .рф");
                         ink: root.ink; accent: root.accent-color; checked <=> root.except-ru; enabled: root.phase == Phase.idle;
                     }
-                    if root.windows : SwitchRow {
+                    if root.system-proxy-available : SwitchRow {
                         label: @tr("System proxy (sing-box)");
                         ink: root.ink; accent: root.accent-color; checked <=> root.system-proxy; enabled: root.phase == Phase.idle;
                     }

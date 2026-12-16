@@ -236,7 +236,7 @@ impl Profiles {
     ) -> Option<Session> {
         let profile = self.0.get(index)?.clone();
         let data = store.directory().to_owned();
-        let proxy = cfg!(windows) && prefs.system_proxy;
+        let proxy = crate::recovery::system_proxy_available() && prefs.system_proxy;
         let (stop, shutdown) = oneshot::channel();
         let (engine, meter) = engines::session_with_options(policy, proxy);
         let state = engine.state();
