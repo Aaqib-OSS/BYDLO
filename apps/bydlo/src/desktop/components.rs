@@ -14,7 +14,12 @@ pub(super) fn details(id: Id) -> slint::SharedString {
         package.version(),
         package.size() as f64 / 1_048_576.0,
         package.license(),
-        package.url()
+        // A built component has no published URL; it ships only inside the release archive.
+        if package.is_built() {
+            package.filename()
+        } else {
+            package.url()
+        }
     )
     .into()
 }
