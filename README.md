@@ -40,6 +40,12 @@ OpenVPN), [Zapret](https://github.com/Flowseal/zapret-discord-youtube) и
 - Flake для 0.9 из `main` и модуль NixOS описаны в [docs/NIXOS.md](docs/NIXOS.md).
 - Файлы `notice.json` и `themes/` остаются в `main`, потому что установленные 0.4 читают их оттуда.
 
+## Установка
+
+Сборок 0.9 ещё нет. Архивы релизов не подписаны сертификатами разработчика, поэтому Windows и macOS
+предупредят о неизвестном издателе. Как проверить архив (аттестация сборки и `SHA256SUMS`) и открыть
+приложение — в [docs/VERIFY.md](docs/VERIFY.md).
+
 ## Сборка из исходников
 
 ```bash

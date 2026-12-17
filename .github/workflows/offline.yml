@@ -64,6 +64,9 @@ jobs:
     permissions:
       actions: read
       contents: write
+      # Sigstore build provenance for the archives and SHA256SUMS (#692)
+      id-token: write
+      attestations: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -84,6 +87,12 @@ jobs:
           done
           sha256sum "${files[@]}" > SHA256SUMS
           sha256sum --check SHA256SUMS
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: checksums
@@ -95,5 +104,17 @@ jobs:
         run: |
           flags=()
           if [[ "$GITHUB_REF_NAME" == *-beta.* ]]; then flags+=(--prerelease); fi
+          cat > "$RUNNER_TEMP/verify.md" <<'NOTES'
+          ## Проверка архивов
+
+          Сборки не подписаны сертификатами разработчика. Как открыть их в Windows и macOS и что делать с антивирусом —
+          в [docs/VERIFY.md](https://github.com/endercodezz/BYDLO/blob/main/docs/VERIFY.md).
+
+          ```bash
+          gh attestation verify bydlo-<версия>-linux-x86_64.tar.gz --repo endercodezz/BYDLO
+          sha256sum --check --ignore-missing SHA256SUMS
+          ```
+          NOTES
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --draft "${flags[@]}" --generate-notes dist/*.tar.gz dist/SHA256SUMS
+            --draft "${flags[@]}" --notes-file "$RUNNER_TEMP/verify.md" --generate-notes \
+            dist/*.tar.gz dist/SHA256SUMS
