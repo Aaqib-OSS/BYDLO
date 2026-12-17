@@ -104,8 +104,41 @@ fn run(program: &str, args: &[&str]) -> io::Result<()> {
 #[cfg(all(unix, not(target_os = "macos")))]
 const UNIT_PATH: &str = "/etc/systemd/system/bydlo-helper.service";
 
+/// Exists exactly when systemd is the running init system (`sd_booted()`).
+#[cfg(all(unix, not(target_os = "macos")))]
+const SYSTEMD_RUNTIME: &str = "/run/systemd/system";
+
+/// Explains a missing systemd in the user's language (`LC_ALL`, `LC_MESSAGES`, `LANG`;
+/// sudo keeps them). Only Proxy mode works without the helper.
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+fn no_systemd_message(locale: Option<&str>) -> &'static str {
+    if locale.is_some_and(|value| value.starts_with("ru")) {
+        "systemd не запущен. Служба helper устанавливается только в системах с systemd. \
+         Без helper работает режим «Прокси», режим «Всё устройство» недоступен."
+    } else {
+        "systemd is not running. The helper service installs only on systemd systems. \
+         Without the helper, Proxy mode works and device mode is unavailable."
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn ensure_systemd() -> io::Result<()> {
+    if Path::new(SYSTEMD_RUNTIME).is_dir() {
+        return Ok(());
+    }
+    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|value| !value.is_empty());
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        no_systemd_message(locale.as_deref()),
+    ))
+}
+
 #[cfg(all(unix, not(target_os = "macos")))]
 pub(crate) fn install(exe: &Path, owner: &Owner) -> io::Result<()> {
+    ensure_systemd()?;
     ensure_root_owned(exe)?;
     std::fs::write(UNIT_PATH, systemd_unit(exe, owner)?)?;
     run("systemctl", &["daemon-reload"])?;
@@ -281,6 +314,16 @@ mod tests {
         assert!(plist.contains("<string>/Applications/BYDLO &amp; Co/helper</string>"));
         assert!(plist.contains("<string>--owner</string>\n\t\t<string>1000</string>"));
         assert!(plist.contains("<key>KeepAlive</key>"));
+    }
+
+    #[test]
+    fn missing_systemd_is_explained_in_the_user_language() {
+        let russian = no_systemd_message(Some("ru_RU.UTF-8"));
+        assert!(russian.contains("systemd") && russian.contains("«Прокси»"));
+        for locale in [None, Some("en_US.UTF-8"), Some("C.UTF-8")] {
+            let english = no_systemd_message(locale);
+            assert!(english.contains("systemd is not running") && english.contains("Proxy mode"));
+        }
     }
 
     #[test]
