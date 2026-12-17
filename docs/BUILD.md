@@ -143,6 +143,17 @@ PR сливают вручную или через GitHub auto-merge (см. [GIT
 истории основной ветки. Для Windows, Linux и macOS собираются два архива на архитектуре раннера.
 Файл `SHA256SUMS` содержит суммы всех шести архивов. После проверки CI создаёт черновик
 релиза с архивами и суммами. Мейнтейнер проверяет его и публикует вручную.
+Тот же job публикует аттестацию сборки (Sigstore, `actions/attest-build-provenance`) для каждого архива
+и `SHA256SUMS`; права `id-token: write` и `attestations: write` есть только у него. Описание черновика
+содержит команды проверки:
+
+```bash
+gh attestation verify bydlo-<версия>-linux-x86_64.tar.gz --repo endercodezz/BYDLO
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+Сборки не подписаны (нет Authenticode и Apple Developer ID). Что видит пользователь при первом запуске
+и как проверить архив — в [VERIFY.md](VERIFY.md).
 Ручной запуск workflow сохраняет только артефакты GitHub Actions.
 
 Файлы `bydlo-<версия>-<ОС>-<архитектура>.tar.gz` содержат приложение, лицензию и уведомления.
