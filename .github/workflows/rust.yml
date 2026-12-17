@@ -36,12 +36,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS runners often wait in GitHub's queue, so pull requests check macOS
-        # code with the Linux cross-check below; main, nightly and manual runs
-        # still test on a real Mac.
-        os: ${{ fromJSON(github.event_name == 'pull_request'
-          && '["ubuntu-latest","windows-latest"]'
-          || '["ubuntu-latest","windows-latest","macos-latest"]') }}
+        # macOS runners often wait in GitHub's queue for a long time, so pull requests
+        # and pushes to main check macOS code with the Linux cross-check below; only
+        # nightly and manual runs test on a real Mac, where waiting blocks nobody.
+        os: ${{ fromJSON(contains(fromJSON('["schedule","workflow_dispatch"]'), github.event_name)
+          && '["ubuntu-latest","windows-latest","macos-latest"]'
+          || '["ubuntu-latest","windows-latest"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Slint build dependencies

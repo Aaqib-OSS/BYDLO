@@ -101,8 +101,8 @@ source scripts/env.sh
 ```
 
 PowerShell: `. ./scripts/env.ps1; ./scripts/check.ps1`. CI (`.github/workflows/rust.yml`) runs the same on
-Windows and Linux plus `cargo deny`; pull requests check macOS code with a Linux cross-clippy, and the full
-macOS run happens on `main`, nightly and on demand. Android is part of 0.9.0 (ADR-0012); its CI job builds the APK
+Windows and Linux plus `cargo deny`; pull requests and pushes to `main` check macOS code with a Linux cross-clippy;
+the full macOS run happens nightly and on demand (GitHub's macOS queue is slow). Android is part of 0.9.0 (ADR-0012); its CI job builds the APK
 and runs the Rust tests for the Android targets, never the `VpnService` or engines.
 
 ## 4. Architecture rules

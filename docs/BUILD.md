@@ -122,7 +122,8 @@ Flake в корне собирает пакет: `nix build` (или `nix build 
 - `Rust (macOS cross-check)` — `clippy` для `aarch64-apple-darwin` на Linux, без запуска тестов. macOS-раннеры
   GitHub часто стоят в очереди, поэтому PR их не ждёт. `ring` собирается clang в собственном режиме без
   системных заголовков; вместо SDK Apple подставляется одна заглушка `TargetConditionals.h`;
-- `Rust (macos-latest)` с тестами — на push в `main`, ночью и вручную, не блокирует PR;
+- `Rust (macos-latest)` с тестами — только ночью и вручную (`gh workflow run rust.yml`): очередь macOS-раннеров
+  бывает долгой, поэтому ни PR, ни push в `main` её не ждут;
 - `cargo deny` — уязвимости (RustSec), лицензии, запрещённые крейты и источники по [`deny.toml`](../deny.toml).
 
 Фильтров по путям нет, поэтому проверки отчитываются и в PR только с документацией. Сторонние действия закреплены
