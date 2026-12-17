@@ -475,11 +475,22 @@ async fn through_proxy(proxy: u16, target: u16) -> Result<(), String> {
         .map_err(|_| "timeout".to_string())?
 }
 
-struct Server(Child);
+/// The test server. Its log goes to a file: readiness probes and the control request
+/// make it log aborted connections, which is only noise unless the case fails.
+struct Server {
+    child: Child,
+    log: PathBuf,
+}
+impl Server {
+    fn print_log(&self) {
+        let log = std::fs::read_to_string(&self.log).unwrap_or_default();
+        println!("server log:\n{log}");
+    }
+}
 impl Drop for Server {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -507,12 +518,17 @@ fn start_server(
     });
     let path = dir.join(format!("server-{port}.json"));
     std::fs::write(&path, config.to_string()).map_err(|e| e.to_string())?;
-    Command::new(singbox)
+    let log = dir.join(format!("server-{port}.log"));
+    let file = std::fs::File::create(&log).map_err(|e| e.to_string())?;
+    let stderr = file.try_clone().map_err(|e| e.to_string())?;
+    let child = Command::new(singbox)
         .args([OsString::from("run"), OsString::from("-c"), path.into()])
         .stdin(Stdio::null())
+        .stdout(file)
+        .stderr(stderr)
         .spawn()
-        .map(Server)
-        .map_err(|e| format!("server spawn: {e}"))
+        .map_err(|e| format!("server spawn: {e}"))?;
+    Ok(Server { child, log })
 }
 
 async fn wait_listening(port: u16, udp: bool) {
@@ -557,8 +573,11 @@ async fn run_case(
         .map_err(|e| format!("client start: {e}"))?;
 
     let result = through_proxy(proxy, target).await;
-    if result.is_err() && case.tls && matches!(case.client, Kind::Xray) {
-        xray_debug(xray, data, &profile, target).await;
+    if result.is_err() {
+        server.print_log();
+        if case.tls && matches!(case.client, Kind::Xray) {
+            xray_debug(xray, data, &profile, target).await;
+        }
     }
     // Control: without the server the same request must fail, so success above
     // really went through the tunnel.

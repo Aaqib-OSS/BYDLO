@@ -227,4 +227,8 @@ jobs:
           status=0
           sudo ip netns exec bydlo-c bash "$RUNNER_TEMP/device.sh" || status=$?
           sudo ip netns pids bydlo-t | xargs -r sudo kill || true
+          if [ "$status" -ne 0 ]; then
+            echo "target server log:"
+            cat "$RUNNER_TEMP/bydlo-target/server-8443.log" || true
+          fi
           exit $status
