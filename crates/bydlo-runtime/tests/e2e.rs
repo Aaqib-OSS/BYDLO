@@ -365,13 +365,44 @@ async fn device_case(
     }
 }
 
+/// Diagnostics for a failed Xray device-mode start: let Xray check the exact config the
+/// helper would give it and print its answer.
+fn xray_tun_check(xray: &Path, dir: &Path, profile: &bydlo_core::profile::ImportedProfile) {
+    let config = generate::generate(Kind::Xray, profile, Mode::Tun, Routing::All)
+        .and_then(|c| generate::linux_tun(Kind::Xray, c.expose(), "bydlo00000000", 0x6279));
+    let config = match config {
+        Ok(config) => config,
+        Err(error) => return println!("xray tun check: generate: {error}"),
+    };
+    let path = dir.join("xray-tun.json");
+    if std::fs::write(&path, config.expose()).is_err() {
+        return;
+    }
+    match Command::new(xray)
+        .args([
+            OsString::from("run"),
+            "-test".into(),
+            "-c".into(),
+            path.into(),
+        ])
+        .output()
+    {
+        Ok(out) => println!(
+            "xray tun check:\n{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
+        Err(error) => println!("xray tun check: {error}"),
+    }
+}
+
 /// Level 2 client, run by the workflow inside the client namespace next to the helper.
 async fn run_device(policy: SafetyPolicy) -> Result<(), String> {
     let data = bydlo_platform::data_directory().ok_or("BYDLO_DATA_DIR")?;
     let inputs = PathBuf::from(std::env::var_os("BYDLO_E2E_INPUTS").ok_or("BYDLO_E2E_INPUTS")?);
     std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
     install(&data, &inputs, Kind::SingBox)?;
-    install(&data, &inputs, Kind::Xray)?;
+    let xray = install(&data, &inputs, Kind::Xray)?;
     // The target namespace starts in parallel; the direct path proves the topology.
     let mut direct = Err("no attempt".to_string());
     for _ in 0..100 {
@@ -394,6 +425,9 @@ async fn run_device(policy: SafetyPolicy) -> Result<(), String> {
             Err(error) => {
                 failed += 1;
                 println!("FAIL  {label}: {error}");
+                if client == Kind::Xray {
+                    xray_tun_check(&xray, &data, &profile);
+                }
             }
         }
     }
