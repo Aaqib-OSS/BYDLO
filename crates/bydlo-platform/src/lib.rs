@@ -1,13 +1,14 @@
 //! OS services used by the runtime. User proxy access is guarded by the runtime.
-#[cfg(not(target_os = "android"))]
 use std::path::PathBuf;
 
-#[cfg(not(target_os = "android"))]
+#[cfg(any(target_os = "android", test))]
+pub mod android;
+#[cfg(target_os = "android")]
+pub use android::OsKeyring;
 pub mod autostart;
 #[cfg(not(target_os = "android"))]
 pub mod legacy04;
 
-#[cfg(not(target_os = "android"))]
 const DESKTOP_ID: &str = "org.bydlo.desktop";
 
 #[cfg(any(target_os = "macos", all(test, not(target_os = "android"))))]
@@ -50,6 +51,14 @@ pub fn data_directory() -> Option<PathBuf> {
         directories::ProjectDirs::from("org", "BYDLO", "BYDLO")
             .map(|dirs| dirs.data_local_dir().to_owned())
     })
+}
+/// `BYDLO_DATA_DIR`, otherwise `Context.getFilesDir()` passed in by [`android::init`].
+#[cfg(target_os = "android")]
+pub fn data_directory() -> Option<PathBuf> {
+    android::resolve_data(
+        std::env::var_os("BYDLO_DATA_DIR"),
+        android::files_directory().as_deref(),
+    )
 }
 #[cfg(not(target_os = "android"))]
 fn resolve_data(

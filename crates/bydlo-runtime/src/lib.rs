@@ -13,6 +13,10 @@ pub mod safety;
 pub mod tg_ws;
 
 pub use bydlo_core::{VERSION, color, limits::IMPORT_BYTES};
+/// Android: read `Context.getFilesDir()` and connect Android Keystore. Call once at start,
+/// before [`storage::Store::local`] and [`vault::Vault::system`].
+#[cfg(target_os = "android")]
+pub use bydlo_platform::android::init as init_android;
 pub mod desktop;
 #[cfg(not(target_os = "android"))]
 pub mod migration;
@@ -20,9 +24,7 @@ pub mod migration;
 pub mod network;
 #[cfg(not(target_os = "android"))]
 pub mod recovery;
-#[cfg(not(target_os = "android"))]
 pub mod storage;
-#[cfg(not(target_os = "android"))]
 pub mod vault;
 #[cfg(not(target_os = "android"))]
 pub mod zapret;

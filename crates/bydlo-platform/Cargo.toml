@@ -8,15 +8,23 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[dependencies]
+tempfile = "3"
+zeroize = "1"
+
 [target.'cfg(not(target_os = "android"))'.dependencies]
 aes-gcm = "0.11"
 serde_json = "1"
 sha2 = "0.11"
-zeroize = "1"
 directories = "6"
 keyring = { version = "3", features = ["windows-native","apple-native","sync-secret-service","crypto-rust","vendored"] }
 bydlo-core.workspace = true
-tempfile = "3"
+
+# Android Keystore through the activity (ADR-0012). Both crates are already in the
+# Android build through Slint's android-activity backend; the same versions are used.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22.4"
+ndk-context = "0.1.1"
 
 [target.'cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))'.dependencies]
 dbus-secret-service = { version = "4", features = ["crypto-rust", "vendored"] }

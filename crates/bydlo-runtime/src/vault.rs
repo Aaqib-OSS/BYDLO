@@ -213,6 +213,8 @@ impl<K: KeyStore> Vault<K> {
         }
     }
 
+    // Only the desktop session uses it so far; the Android session will share it.
+    #[cfg(not(target_os = "android"))]
     pub(crate) fn unlock_all(
         &self,
         saved: &[SavedProfile],
@@ -234,6 +236,8 @@ impl<K: KeyStore> Vault<K> {
     }
 
     /// One encryption for the entire import, under the public state's writer lock.
+    // Only the desktop session uses it so far; the Android session will share it.
+    #[cfg(not(target_os = "android"))]
     pub(crate) fn append_locked(
         &self,
         inputs: &[ImportedProfile],
