@@ -282,8 +282,15 @@ pub fn current_user() -> Option<impl Autostart> {
     })
 }
 
+/// Android has no login entries; "Always-on VPN" in system settings replaces autostart
+/// (ADR-0012). Callers report `Unsupported`.
+#[cfg(target_os = "android")]
+pub fn current_user() -> Option<impl Autostart> {
+    None::<XdgAutostart>
+}
+
 /// The login entry of the current user on this OS.
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 pub fn current_user() -> Option<impl Autostart> {
     let config = directories::BaseDirs::new()?.config_dir().to_owned();
     Some(XdgAutostart {

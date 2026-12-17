@@ -76,6 +76,9 @@ fn android_main(app: slint::android::AndroidApp) {
     if slint::android::init(app).is_err() {
         return;
     }
+    // Storage and the secret store report their own errors when opened; the Mock preview
+    // does not open them yet.
+    let _ = bydlo_runtime::init_android();
     if let Ok(ui) = preview(SafetyPolicy::from_process()) {
         let _ = ui.run();
     }

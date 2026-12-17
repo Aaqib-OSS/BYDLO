@@ -11,4 +11,11 @@ class MainActivity : NativeActivity() {
         Os.setenv("BYDLO_MOCK", "1", true)
         super.onCreate(savedInstanceState)
     }
+
+    // Called from Rust through JNI (bydlo-platform, android/jni_keystore.rs).
+    @Suppress("unused")
+    fun wrapVaultKey(key: ByteArray): ByteArray = VaultKeystore.wrap(key)
+
+    @Suppress("unused")
+    fun unwrapVaultKey(wrapped: ByteArray): ByteArray = VaultKeystore.unwrap(wrapped)
 }
