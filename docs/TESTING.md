@@ -45,14 +45,20 @@ GitHub Actions. В PR с изменениями генераторов, движ
 | Протокол | Клиент | ОС |
 |---|---|---|
 | VLESS, VMess, Shadowsocks | sing-box, Xray | Windows, Linux, macOS |
-| Trojan, VLESS + TLS | sing-box, Xray | Linux (тестовый сертификат добавляется в доверенные) |
-| Hysteria 2, TUIC | sing-box | Linux |
+| VLESS и VMess поверх WebSocket | sing-box, Xray | Windows, Linux, macOS |
+| Trojan, Trojan + WebSocket, VLESS + TLS, VLESS + REALITY | sing-box, Xray | Windows, Linux, macOS |
+| Hysteria 2, TUIC | sing-box | Windows, Linux, macOS |
+
+Для TLS-случаев workflow создаёт одноразовый тестовый CA и добавляет его в доверенные только
+на раннере: `update-ca-certificates` на Linux, `certutil` на Windows, `security add-trusted-cert` на macOS.
+Для REALITY сервер берёт рукопожатие у второго локального TLS-входа; ключи REALITY — фиксированная
+тестовая пара в `tests/e2e.rs`.
 
 Вне CI тот же бинарь не запускает процессов: он только проверяет, что для каждого случая импорт
 ссылки и генерация конфигурации проходят (это часть `./scripts/check.sh`).
 
-Не проверяется в CI: REALITY и XHTTP, WireGuard, AmneziaWG и OpenVPN, режим «Всё устройство»
-(уровень 2, Linux в network namespace — следующий шаг #581), TLS на Windows и macOS,
+Не проверяется в CI: WireGuard, AmneziaWG и OpenVPN (работают только в режиме «Всё устройство»),
+сам режим «Всё устройство» (уровень 2, Linux в network namespace — следующий шаг #581),
 а также обход блокировок — на раннерах их нет. Это остаётся ручной проверкой мейнтейнера.
 
 ## Ручной чек-лист релиза

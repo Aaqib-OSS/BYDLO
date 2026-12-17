@@ -37,6 +37,12 @@ const UUID: &str = "6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11";
 const PASSWORD: &str = "e2e-password-not-a-secret";
 const SERVER_NAME: &str = "e2e.test";
 const PAYLOAD: &[u8] = b"bydlo e2e payload";
+const WS_PATH: &str = "/e2e";
+/// Fixed X25519 pair for the REALITY case only (base64url, bytes 1..=32). Test material,
+/// never used outside this loopback check.
+const REALITY_PRIVATE: &str = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA";
+const REALITY_PUBLIC: &str = "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw";
+const REALITY_SHORT_ID: &str = "0123456789abcdef";
 
 struct Case {
     name: &'static str,
@@ -45,6 +51,26 @@ struct Case {
     /// sing-box server inbound without listen fields.
     inbound: Value,
     link: fn(u16) -> String,
+    /// REALITY needs a real TLS 1.3 server to borrow the handshake from; the test server
+    /// gets a second, plain TLS inbound for that.
+    handshake: bool,
+}
+
+fn ws() -> Value {
+    json!({"type":"ws","path":WS_PATH})
+}
+
+fn reality_server() -> Value {
+    json!({
+        "enabled": true,
+        "server_name": SERVER_NAME,
+        "reality": {
+            "enabled": true,
+            "handshake": {"server": "127.0.0.1", "server_port": 0},
+            "private_key": REALITY_PRIVATE,
+            "short_id": [REALITY_SHORT_ID],
+        },
+    })
 }
 
 fn tls_server(alpn: Option<&str>) -> Value {
@@ -65,6 +91,18 @@ fn vmess_link(port: u16) -> String {
     format!("vmess://{}", STANDARD.encode(json.to_string()))
 }
 
+fn vmess_ws_link(port: u16) -> String {
+    let json = json!({"v":"2","ps":"e2e","add":"127.0.0.1","port":port,"id":UUID,"aid":0,"net":"ws","path":WS_PATH,"scy":"auto"});
+    format!("vmess://{}", STANDARD.encode(json.to_string()))
+}
+
+fn reality_link(port: u16) -> String {
+    format!(
+        "vless://{UUID}@127.0.0.1:{port}?type=tcp&security=reality&sni={SERVER_NAME}\
+         &pbk={REALITY_PUBLIC}&sid={REALITY_SHORT_ID}&fp=chrome#e2e"
+    )
+}
+
 fn ss_link(port: u16) -> String {
     format!(
         "ss://{}@127.0.0.1:{port}#e2e",
@@ -81,6 +119,7 @@ fn cases() -> Vec<Case> {
             tls: false,
             inbound: json!({"type":"vless","users":[{"uuid":UUID}]}),
             link: |p| format!("vless://{UUID}@127.0.0.1:{p}?type=tcp&security=none#e2e"),
+            handshake: false,
         });
         cases.push(Case {
             name: "vmess",
@@ -88,6 +127,7 @@ fn cases() -> Vec<Case> {
             tls: false,
             inbound: json!({"type":"vmess","users":[{"uuid":UUID,"alterId":0}]}),
             link: vmess_link,
+            handshake: false,
         });
         cases.push(Case {
             name: "shadowsocks",
@@ -95,6 +135,7 @@ fn cases() -> Vec<Case> {
             tls: false,
             inbound: json!({"type":"shadowsocks","method":"aes-256-gcm","password":PASSWORD}),
             link: ss_link,
+            handshake: false,
         });
         cases.push(Case {
             name: "trojan",
@@ -102,6 +143,7 @@ fn cases() -> Vec<Case> {
             tls: true,
             inbound: json!({"type":"trojan","users":[{"password":PASSWORD}],"tls":tls_server(None)}),
             link: |p| format!("trojan://{PASSWORD}@127.0.0.1:{p}?security=tls&sni={SERVER_NAME}#e2e"),
+            handshake: false,
         });
         cases.push(Case {
             name: "vless-tls",
@@ -111,6 +153,43 @@ fn cases() -> Vec<Case> {
             link: |p| {
                 format!("vless://{UUID}@127.0.0.1:{p}?type=tcp&security=tls&sni={SERVER_NAME}#e2e")
             },
+            handshake: false,
+        });
+        cases.push(Case {
+            name: "vless-ws",
+            client,
+            tls: false,
+            inbound: json!({"type":"vless","users":[{"uuid":UUID}],"transport":ws()}),
+            link: |p| format!("vless://{UUID}@127.0.0.1:{p}?type=ws&path=%2Fe2e&security=none#e2e"),
+            handshake: false,
+        });
+        cases.push(Case {
+            name: "vmess-ws",
+            client,
+            tls: false,
+            inbound: json!({"type":"vmess","users":[{"uuid":UUID,"alterId":0}],"transport":ws()}),
+            link: vmess_ws_link,
+            handshake: false,
+        });
+        cases.push(Case {
+            name: "trojan-ws",
+            client,
+            tls: true,
+            inbound: json!({"type":"trojan","users":[{"password":PASSWORD}],"tls":tls_server(None),"transport":ws()}),
+            link: |p| {
+                format!("trojan://{PASSWORD}@127.0.0.1:{p}?type=ws&path=%2Fe2e&security=tls&sni={SERVER_NAME}#e2e")
+            },
+            handshake: false,
+        });
+        cases.push(Case {
+            name: "vless-reality",
+            client,
+            // The borrowed handshake comes from the test certificate; the client checks the
+            // REALITY key, not the certificate chain.
+            tls: true,
+            inbound: json!({"type":"vless","users":[{"uuid":UUID}],"tls":reality_server()}),
+            link: reality_link,
+            handshake: true,
         });
     }
     cases.push(Case {
@@ -119,6 +198,7 @@ fn cases() -> Vec<Case> {
         tls: true,
         inbound: json!({"type":"hysteria2","users":[{"password":PASSWORD}],"tls":tls_server(Some("h3"))}),
         link: |p| format!("hysteria2://{PASSWORD}@127.0.0.1:{p}?sni={SERVER_NAME}#e2e"),
+        handshake: false,
     });
     cases.push(Case {
         name: "tuic",
@@ -130,6 +210,7 @@ fn cases() -> Vec<Case> {
                 "tuic://{UUID}:{PASSWORD}@127.0.0.1:{p}?sni={SERVER_NAME}&alpn=h3#e2e"
             )
         },
+        handshake: false,
     });
     cases
 }
@@ -249,9 +330,16 @@ fn start_server(singbox: &Path, dir: &Path, case: &Case, port: u16) -> Result<Se
     let mut inbound = case.inbound.clone();
     inbound["listen"] = json!("127.0.0.1");
     inbound["listen_port"] = json!(port);
+    let mut inbounds = vec![];
+    if case.handshake {
+        let handshake = free_port().map_err(|e| e.to_string())?;
+        inbound["tls"]["reality"]["handshake"]["server_port"] = json!(handshake);
+        inbounds.push(json!({"type":"http","listen":"127.0.0.1","listen_port":handshake,"tls":tls_server(None)}));
+    }
+    inbounds.insert(0, inbound);
     let config = json!({
         "log": {"level": "warn"},
-        "inbounds": [inbound],
+        "inbounds": inbounds,
         "outbounds": [{"type": "direct"}],
     });
     let path = dir.join(format!("server-{port}.json"));
