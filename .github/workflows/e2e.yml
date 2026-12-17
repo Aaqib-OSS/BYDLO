@@ -164,13 +164,15 @@ jobs:
           set -euo pipefail
           uid=$(id -u)
           gid=$(id -g)
-          opt=/opt/bydlo-e2e
+          # /opt on hosted runners is not root-controlled; /usr/libexec is.
+          opt=/usr/libexec/bydlo-e2e
           inputs="$RUNNER_TEMP/e2e-inputs"
           # The helper refuses a binary that is not root-owned; it extracts engines from its
           # own directory, like an installed helper.
           sudo install -d -o root -g root -m 0755 "$opt"
           sudo install -o root -g root -m 0755 target/debug/bydlo-helper "$opt/"
           sudo install -o root -g root -m 0644 "$inputs"/* "$opt/"
+          stat -c '%U %a %n' / /usr /usr/libexec "$opt" "$opt/bydlo-helper"
 
           sudo ip netns add bydlo-c
           sudo ip netns add bydlo-t
@@ -182,6 +184,8 @@ jobs:
           sudo ip -n bydlo-c link set veth-c up
           sudo ip -n bydlo-t link set veth-t up
           sudo ip -n bydlo-c route add default via 198.51.100.1
+          # sing-box looks for a default interface even when it only serves.
+          sudo ip -n bydlo-t route add default via 198.51.100.2
           # Let IPv6 link-local addresses settle before the "before" snapshot.
           sleep 3
 
