@@ -264,6 +264,21 @@ helper с задержками 5 и 30 секунд. После часа без 
 
 После подключения адаптеров мейнтейнер повторяет сценарии #592 на каждой ОС.
 
+### Linux: неизменяемые системы (#691)
+
+Проходит мейнтейнер на beta: Steam Deck (SteamOS) и Fedora Silverblue, каждая в своей установке, без других VPN.
+Пока проверки нет, [COMPATIBILITY.md](COMPATIBILITY.md#требования-linux) не обещает эти системы.
+
+- [ ] Распаковать архив в `/opt/bydlo` от root (на SteamOS сначала проверить, что `/opt` доступен на запись
+      и переживает обновление системы). Интерфейс запускается от обычного пользователя, режим «Прокси» работает.
+- [ ] `sudo /opt/bydlo/bydlo-helper install --owner $(id -u)` создаёт активную службу `bydlo-helper.service`.
+      После перезагрузки служба снова активна.
+- [ ] После обновления системы (`rpm-ostree upgrade` или обновление SteamOS) и перезагрузки helper и служба на месте.
+- [ ] `sudo /opt/bydlo/bydlo-helper uninstall` удаляет службу и сокет.
+
+Без systemd (например, Alpine или Artix в виртуальной машине) `bydlo-helper install` завершается сообщением
+«systemd не запущен…» (при `LANG=ru_RU.UTF-8`) или «systemd is not running…» и ничего не меняет.
+
 ## OpenVPN (#562, #617)
 
 Автотесты: `cargo test --locked -p bydlo-core --lib openvpn` (разбор `.ovpn`, отказ от скриптов,
