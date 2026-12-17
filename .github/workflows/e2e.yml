@@ -75,6 +75,8 @@ jobs:
         run: |
           dir="$RUNNER_TEMP/e2e-tls"
           mkdir -p "$dir"
+          # Git Bash on Windows would rewrite "/CN=..." into a file path.
+          export MSYS2_ARG_CONV_EXCL='*'
           # macOS ships LibreSSL; the preinstalled Homebrew OpenSSL 3 understands -addext.
           openssl=openssl
           if [ "$RUNNER_OS" = macOS ]; then openssl="$(brew --prefix openssl@3)/bin/openssl"; fi
