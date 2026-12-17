@@ -18,6 +18,7 @@
 | [0011](0011-amneziawg.md) | AmneziaWG: воспроизводимая сборка amneziawg-go и UAPI из helper | Принято |
 | [0012](0012-android.md) | Android в 0.9.0 | Принято |
 | [0013](0013-bundled-engines.md) | Все движки в комплекте | Принято |
+| [0014](0014-bydlo-transfer.md) | Перенос профилей между устройствами в файле `.bydlo` | Принято |
 
 ## Как писать ADR
 
