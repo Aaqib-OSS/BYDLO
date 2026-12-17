@@ -189,11 +189,21 @@ impl<H: Host> Backend for Linux<H> {
         self.policy
             .ensure_allowed(GuardedAction::PrivilegedOperation)
             .map_err(io::Error::other)?;
-        match (expected, desired) {
+        let result = match (expected, desired) {
             (Snapshot::Device(e), Snapshot::Device(d)) => self.replace_device(e, d),
             (Snapshot::Net(e), Snapshot::Net(d)) => linux_net::replace(&mut self.host, e, d),
             _ => Err(io::ErrorKind::InvalidData.into()),
+        };
+        // The service log (journald) says which step failed. Only the resource kind and
+        // the OS error: no addresses, link names or configuration.
+        if let Err(error) = &result {
+            eprintln!(
+                "bydlo-helper: cannot change {:?}: {}",
+                Self::resource(desired),
+                error.kind()
+            );
         }
+        result
     }
 }
 

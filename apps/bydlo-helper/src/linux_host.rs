@@ -159,20 +159,34 @@ impl Launcher for Host {
         };
         {
             let mut child = running.child.lock().map_err(|_| io::ErrorKind::Other)?;
+            // SIGTERM first: sing-box removes the policy rules it adds for its own link
+            // only on a graceful exit. SIGKILL is the fallback for a stuck engine.
             if child.try_wait()?.is_none() {
-                child.kill()?;
-            }
-            let deadline = Instant::now() + Duration::from_secs(2);
-            while child.try_wait()?.is_none() {
-                if Instant::now() >= deadline {
-                    return Err(io::ErrorKind::TimedOut.into());
+                use rustix::process::{Pid, Signal, kill_process};
+                let _ = kill_process(Pid::from_child(&child), Signal::TERM);
+                // Within the runtime's 5 s stop limit, including the link check afterwards.
+                if !exited(&mut child, Duration::from_millis(1500))? {
+                    child.kill()?;
                 }
-                std::thread::sleep(Duration::from_millis(25));
+            }
+            if !exited(&mut child, Duration::from_secs(1))? {
+                return Err(io::ErrorKind::TimedOut.into());
             }
         }
         self.running = None;
         Ok(())
     }
+}
+
+fn exited(child: &mut Child, limit: Duration) -> io::Result<bool> {
+    let deadline = Instant::now() + limit;
+    while child.try_wait()?.is_none() {
+        if Instant::now() >= deadline {
+            return Ok(false);
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    Ok(true)
 }
 
 fn kind(engine: TunEngine) -> Option<Engine> {
@@ -414,12 +428,17 @@ fn rule_message(rule: &Rule) -> RuleMessage {
     message
 }
 
-/// Compare selector, action and target; ignore kernel-added attributes such as protocol.
+/// The kernel reports an unset suppress_prefixlength as -1 in every dump.
+const SUPPRESS_UNSET: u32 = u32::MAX;
+
+/// Compare selector, action and target; ignore kernel-added attributes such as protocol
+/// and the unset suppress_prefixlength the kernel always reports.
 fn same_rule(found: &RuleMessage, wanted: &RuleMessage) -> bool {
     let relevant = |m: &RuleMessage| {
         let mut attrs: Vec<String> = m
             .attributes
             .iter()
+            .filter(|a| !matches!(a, RuleAttribute::SuppressPrefixLen(SUPPRESS_UNSET)))
             .filter(|a| {
                 matches!(
                     a,
@@ -586,5 +605,41 @@ mod resolved {
         manager.call_method("SetLinkDNS", &(index, servers))?;
         manager.call_method("SetLinkDomains", &(index, settings.domains.clone()))?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_kernel_dump_of_our_rules_matches_them() {
+        for not_fwmark in [None, Some(0x6279)] {
+            let rule = Rule {
+                family: Family::V4,
+                priority: 30991,
+                table: 0x6279,
+                not_fwmark,
+                suppress_prefixlength: not_fwmark.is_none().then_some(0),
+                present: true,
+            };
+            let wanted = rule_message(&rule);
+            // What the kernel returns: compat table in the header, protocol, and
+            // suppress_prefixlength even when it is unset.
+            let mut found = wanted.clone();
+            found.header.table = 252;
+            found.attributes.push(RuleAttribute::Protocol(
+                netlink_packet_route::route::RouteProtocol::Boot,
+            ));
+            if not_fwmark.is_some() {
+                found
+                    .attributes
+                    .push(RuleAttribute::SuppressPrefixLen(SUPPRESS_UNSET));
+            }
+            assert!(same_rule(&found, &wanted), "{not_fwmark:?}");
+            let mut other = found.clone();
+            other.attributes.push(RuleAttribute::Priority(1));
+            assert!(!same_rule(&other, &wanted));
+        }
     }
 }

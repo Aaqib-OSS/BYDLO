@@ -763,6 +763,7 @@ dependencies = [
  "netlink-packet-route",
  "netlink-sys",
  "process-wrap",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "tempfile",

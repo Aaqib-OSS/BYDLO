@@ -1,6 +1,10 @@
 //! Connection e2e checks (ADR-0008, #581). Level 1: BYDLO's own client config in Proxy mode
 //! reaches a pinned upstream server on 127.0.0.1, which forwards to an echo target.
 //!
+//! Level 2 (`BYDLO_E2E_LEVEL=2`, Linux only): the same client in device mode through the
+//! helper inside a network namespace. The workflow builds the namespaces; this binary only
+//! connects, and with `--device-target` runs the server and echo in the target namespace.
+//!
 //! Real engines start only when `SafetyPolicy::ci_e2e` allows it: on a GitHub Actions runner
 //! inside the e2e workflow. Everywhere else this binary starts nothing; it only checks that
 //! every case produces a valid BYDLO configuration.
@@ -43,6 +47,15 @@ const WS_PATH: &str = "/e2e";
 const REALITY_PRIVATE: &str = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA";
 const REALITY_PUBLIC: &str = "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw";
 const REALITY_SHORT_ID: &str = "0123456789abcdef";
+
+/// Level 2 addresses (documentation ranges, outside BYDLO's direct-route list). The
+/// workflow creates the same topology: client 198.51.100.2 <-> server 198.51.100.1,
+/// echo target 203.0.113.10 behind the server.
+const DEVICE_CLIENT: &str = "198.51.100.2";
+const DEVICE_SERVER: &str = "198.51.100.1";
+const DEVICE_TARGET: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 10);
+const DEVICE_SERVER_PORT: u16 = 8443;
+const DEVICE_ECHO_PORT: u16 = 7007;
 
 struct Case {
     name: &'static str,
@@ -244,7 +257,190 @@ fn generate_all() -> Result<(), String> {
             },
         )?;
     }
+    let profile = parse_link(&device_link()).map_err(|e| format!("device: import: {e}"))?;
+    for client in [Kind::SingBox, Kind::Xray] {
+        generate::generate(client, &profile, Mode::Tun, Routing::All)
+            .map_err(|e| format!("device ({}): generate: {e}", engine_name(client)))?;
+    }
     Ok(())
+}
+
+/// Shadowsocks: Xray refuses VLESS without TLS to a public address, and the documentation
+/// ranges of Level 2 count as public.
+fn device_link() -> String {
+    format!(
+        "ss://{}@{DEVICE_SERVER}:{DEVICE_SERVER_PORT}#e2e",
+        STANDARD.encode(format!("aes-256-gcm:{PASSWORD}"))
+    )
+}
+
+fn device_server() -> Case {
+    Case {
+        name: "shadowsocks",
+        client: Kind::SingBox,
+        tls: false,
+        inbound: json!({"type":"shadowsocks","method":"aes-256-gcm","password":PASSWORD}),
+        link: |_| device_link(),
+        handshake: false,
+    }
+}
+
+/// The echo target of Level 2 answers with the address it sees the caller from: the
+/// client's own address on the direct path, the server side through the tunnel.
+async fn peer_echo() -> std::io::Result<()> {
+    let listener = TcpListener::bind((DEVICE_TARGET, DEVICE_ECHO_PORT)).await?;
+    loop {
+        let (mut stream, peer) = listener.accept().await?;
+        tokio::spawn(async move {
+            let _ = stream.write_all(peer.ip().to_string().as_bytes()).await;
+            let _ = stream.shutdown().await;
+        });
+    }
+}
+
+async fn seen_as() -> Result<String, String> {
+    let exchange = async {
+        let mut s = TcpStream::connect((DEVICE_TARGET, DEVICE_ECHO_PORT))
+            .await
+            .map_err(|e| format!("connect: {e}"))?;
+        let mut seen = String::new();
+        s.read_to_string(&mut seen)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(seen)
+    };
+    timeout(Duration::from_secs(5), exchange)
+        .await
+        .map_err(|_| "timeout".to_string())?
+}
+
+/// `--device-target`: the sing-box server and the echo target in the target namespace.
+async fn run_target() -> Result<(), String> {
+    let data = bydlo_platform::data_directory().ok_or("BYDLO_DATA_DIR")?;
+    let inputs = PathBuf::from(std::env::var_os("BYDLO_E2E_INPUTS").ok_or("BYDLO_E2E_INPUTS")?);
+    std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
+    let singbox = install(&data, &inputs, Kind::SingBox)?;
+    let _server = start_server(
+        &singbox,
+        &data,
+        &device_server(),
+        "0.0.0.0",
+        DEVICE_SERVER_PORT,
+    )?;
+    println!("target: server and echo ready");
+    peer_echo().await.map_err(|e| format!("echo: {e}"))
+}
+
+async fn device_case(
+    policy: SafetyPolicy,
+    data: &Path,
+    profile: &bydlo_core::profile::ImportedProfile,
+    client: Kind,
+) -> Result<(), String> {
+    let mut engine = engines::session(policy);
+    engine
+        .start(&Connection {
+            data,
+            profile,
+            mode: Mode::Tun,
+            routing: Routing::All,
+            selection: Some((client, None)),
+        })
+        .await
+        .map_err(|e| format!("client start: {e}"))?;
+    let mut seen = Err("no attempt".to_string());
+    for _ in 0..30 {
+        seen = seen_as().await;
+        if seen.as_deref().is_ok_and(|ip| ip != DEVICE_CLIENT) {
+            break;
+        }
+        sleep(Duration::from_millis(300)).await;
+    }
+    let stopped = engine.stop().await;
+    sleep(Duration::from_millis(500)).await;
+    let after = seen_as().await;
+    let seen = seen.map_err(|e| format!("through the tunnel: {e}"))?;
+    if seen == DEVICE_CLIENT {
+        return Err("the request bypassed the tunnel".into());
+    }
+    stopped.map_err(|e| format!("stop: {e}"))?;
+    match after {
+        Ok(ip) if ip == DEVICE_CLIENT => Ok(()),
+        other => Err(format!("direct path after disconnect: {other:?}")),
+    }
+}
+
+/// Diagnostics for a failed Xray device-mode start: let Xray check the exact config the
+/// helper would give it and print its answer.
+fn xray_tun_check(xray: &Path, dir: &Path, profile: &bydlo_core::profile::ImportedProfile) {
+    let config = generate::generate(Kind::Xray, profile, Mode::Tun, Routing::All)
+        .and_then(|c| generate::linux_tun(Kind::Xray, c.expose(), "bydlo00000000", 0x6279));
+    let config = match config {
+        Ok(config) => config,
+        Err(error) => return println!("xray tun check: generate: {error}"),
+    };
+    let path = dir.join("xray-tun.json");
+    if std::fs::write(&path, config.expose()).is_err() {
+        return;
+    }
+    match Command::new(xray)
+        .args([
+            OsString::from("run"),
+            "-test".into(),
+            "-c".into(),
+            path.into(),
+        ])
+        .output()
+    {
+        Ok(out) => println!(
+            "xray tun check:\n{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
+        Err(error) => println!("xray tun check: {error}"),
+    }
+}
+
+/// Level 2 client, run by the workflow inside the client namespace next to the helper.
+async fn run_device(policy: SafetyPolicy) -> Result<(), String> {
+    let data = bydlo_platform::data_directory().ok_or("BYDLO_DATA_DIR")?;
+    let inputs = PathBuf::from(std::env::var_os("BYDLO_E2E_INPUTS").ok_or("BYDLO_E2E_INPUTS")?);
+    std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
+    install(&data, &inputs, Kind::SingBox)?;
+    let xray = install(&data, &inputs, Kind::Xray)?;
+    // The target namespace starts in parallel; the direct path proves the topology.
+    let mut direct = Err("no attempt".to_string());
+    for _ in 0..100 {
+        direct = seen_as().await;
+        if direct.is_ok() {
+            break;
+        }
+        sleep(Duration::from_millis(300)).await;
+    }
+    match direct {
+        Ok(ip) if ip == DEVICE_CLIENT => println!("ok    direct path"),
+        other => return Err(format!("direct path before connect: {other:?}")),
+    }
+    let profile = parse_link(&device_link()).map_err(|e| e.to_string())?;
+    let mut failed = 0;
+    for client in [Kind::SingBox, Kind::Xray] {
+        let label = format!("shadowsocks device mode via {}", engine_name(client));
+        match device_case(policy, &data, &profile, client).await {
+            Ok(()) => println!("ok    {label}"),
+            Err(error) => {
+                failed += 1;
+                println!("FAIL  {label}: {error}");
+                if client == Kind::Xray {
+                    xray_tun_check(&xray, &data, &profile);
+                }
+            }
+        }
+    }
+    if failed == 0 {
+        Ok(())
+    } else {
+        Err(format!("{failed} case(s) failed"))
+    }
 }
 
 /// Echo every connection on 127.0.0.1 and, when free, ::1 with the same port.
@@ -318,17 +514,34 @@ async fn through_proxy(proxy: u16, target: u16) -> Result<(), String> {
         .map_err(|_| "timeout".to_string())?
 }
 
-struct Server(Child);
+/// The test server. Its log goes to a file: readiness probes and the control request
+/// make it log aborted connections, which is only noise unless the case fails.
+struct Server {
+    child: Child,
+    log: PathBuf,
+}
+impl Server {
+    fn print_log(&self) {
+        let log = std::fs::read_to_string(&self.log).unwrap_or_default();
+        println!("server log:\n{log}");
+    }
+}
 impl Drop for Server {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
-fn start_server(singbox: &Path, dir: &Path, case: &Case, port: u16) -> Result<Server, String> {
+fn start_server(
+    singbox: &Path,
+    dir: &Path,
+    case: &Case,
+    listen: &str,
+    port: u16,
+) -> Result<Server, String> {
     let mut inbound = case.inbound.clone();
-    inbound["listen"] = json!("127.0.0.1");
+    inbound["listen"] = json!(listen);
     inbound["listen_port"] = json!(port);
     let mut inbounds = vec![];
     if case.handshake {
@@ -344,12 +557,17 @@ fn start_server(singbox: &Path, dir: &Path, case: &Case, port: u16) -> Result<Se
     });
     let path = dir.join(format!("server-{port}.json"));
     std::fs::write(&path, config.to_string()).map_err(|e| e.to_string())?;
-    Command::new(singbox)
+    let log = dir.join(format!("server-{port}.log"));
+    let file = std::fs::File::create(&log).map_err(|e| e.to_string())?;
+    let stderr = file.try_clone().map_err(|e| e.to_string())?;
+    let child = Command::new(singbox)
         .args([OsString::from("run"), OsString::from("-c"), path.into()])
         .stdin(Stdio::null())
+        .stdout(file)
+        .stderr(stderr)
         .spawn()
-        .map(Server)
-        .map_err(|e| format!("server spawn: {e}"))
+        .map_err(|e| format!("server spawn: {e}"))?;
+    Ok(Server { child, log })
 }
 
 async fn wait_listening(port: u16, udp: bool) {
@@ -376,7 +594,7 @@ async fn run_case(
     target: u16,
 ) -> Result<(), String> {
     let server_port = free_port().map_err(|e| e.to_string())?;
-    let server = start_server(singbox, data, case, server_port)?;
+    let server = start_server(singbox, data, case, "127.0.0.1", server_port)?;
     wait_listening(server_port, matches!(case.name, "hysteria2" | "tuic")).await;
 
     let profile = parse_link(&(case.link)(server_port)).map_err(|e| e.to_string())?;
@@ -394,8 +612,11 @@ async fn run_case(
         .map_err(|e| format!("client start: {e}"))?;
 
     let result = through_proxy(proxy, target).await;
-    if result.is_err() && case.tls && matches!(case.client, Kind::Xray) {
-        xray_debug(xray, data, &profile, target).await;
+    if result.is_err() {
+        server.print_log();
+        if case.tls && matches!(case.client, Kind::Xray) {
+            xray_debug(xray, data, &profile, target).await;
+        }
     }
     // Control: without the server the same request must fail, so success above
     // really went through the tunnel.
@@ -494,9 +715,11 @@ async fn run(policy: SafetyPolicy) -> Result<(), String> {
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() == Some("--proxy-guardian".as_ref()) {
+    let first = args.next();
+    if first.as_deref() == Some("--proxy-guardian".as_ref()) {
         return engines::run_guardian(args.collect());
     }
+    let target = first.as_deref() == Some("--device-target".as_ref());
     if let Err(error) = generate_all() {
         eprintln!("e2e config check failed: {error}");
         return ExitCode::FAILURE;
@@ -517,7 +740,15 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(run(policy)) {
+    let device = std::env::var("BYDLO_E2E_LEVEL").is_ok_and(|v| v == "2");
+    let result = if target {
+        runtime.block_on(run_target())
+    } else if device {
+        runtime.block_on(run_device(policy))
+    } else {
+        runtime.block_on(run(policy))
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("e2e: {error}");

@@ -121,3 +121,113 @@ jobs:
           export BYDLO_DATA_DIR="$RUNNER_TEMP/bydlo-data"
           export BYDLO_E2E_INPUTS="$RUNNER_TEMP/e2e-inputs"
           cargo test --locked -p bydlo-runtime --test e2e
+
+  # Level 2: device mode through the helper, Linux only. Everything runs inside two network
+  # namespaces of the disposable runner, so the runner's own connection is never touched:
+  # client 198.51.100.2 (helper as root, the test as the runner user) <-> target
+  # 198.51.100.1 (sing-box server) with the echo target 203.0.113.10 behind it.
+  device:
+    name: e2e device mode (Linux netns)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Fetch pinned engine archives for this host
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, platform, urllib.request
+          arch = {"amd64": "x86_64", "arm64": "aarch64"}.get(platform.machine().lower(), platform.machine().lower())
+          catalog = json.loads(pathlib.Path("components/components.lock.json").read_text())
+          inputs = pathlib.Path(os.environ["RUNNER_TEMP"]) / "e2e-inputs"
+          inputs.mkdir(parents=True, exist_ok=True)
+          for key in ("sing-box", "xray"):
+              asset = catalog[key]["assets"][f"linux-{arch}"]
+              with urllib.request.urlopen(asset["url"], timeout=120) as response:
+                  data = response.read(128 * 1024 * 1024)
+              if hashlib.sha256(data).hexdigest() != asset["sha256"]:
+                  raise SystemExit(f"SHA-256 mismatch: {key}")
+              (inputs / asset["url"].split("/")[-1]).write_bytes(data)
+          PY
+      - name: Build the helper and the e2e binary
+        run: |
+          cargo build --locked -p bydlo-helper
+          bin=$(cargo test --locked -p bydlo-runtime --test e2e --no-run --message-format=json \
+            | jq -r 'select(.executable != null) | .executable')
+          echo "E2E_BIN=$bin" >> "$GITHUB_ENV"
+      - name: Device mode in network namespaces
+        run: |
+          set -euo pipefail
+          uid=$(id -u)
+          gid=$(id -g)
+          # /opt on hosted runners is not root-controlled; /usr/libexec is.
+          opt=/usr/libexec/bydlo-e2e
+          inputs="$RUNNER_TEMP/e2e-inputs"
+          # The helper refuses a binary that is not root-owned; it extracts engines from its
+          # own components/ directory, like an installed helper from the release archive.
+          sudo install -d -o root -g root -m 0755 "$opt" "$opt/components"
+          sudo install -o root -g root -m 0755 target/debug/bydlo-helper "$opt/"
+          sudo install -o root -g root -m 0644 "$inputs"/* "$opt/components/"
+
+          sudo ip netns add bydlo-c
+          sudo ip netns add bydlo-t
+          sudo ip link add veth-c netns bydlo-c type veth peer name veth-t netns bydlo-t
+          sudo ip -n bydlo-c addr add 198.51.100.2/24 dev veth-c
+          sudo ip -n bydlo-t addr add 198.51.100.1/24 dev veth-t
+          sudo ip -n bydlo-t addr add 203.0.113.10/32 dev lo
+          for ns in bydlo-c bydlo-t; do sudo ip -n "$ns" link set lo up; done
+          sudo ip -n bydlo-c link set veth-c up
+          sudo ip -n bydlo-t link set veth-t up
+          sudo ip -n bydlo-c route add default via 198.51.100.1
+          # sing-box looks for a default interface even when it only serves.
+          sudo ip -n bydlo-t route add default via 198.51.100.2
+          # Let IPv6 link-local addresses settle before the "before" snapshot.
+          sleep 3
+
+          as_runner="setpriv --reuid=$uid --regid=$gid --init-groups env -i PATH=$PATH HOME=$HOME \
+            GITHUB_ACTIONS=true BYDLO_E2E=1 BYDLO_E2E_INPUTS=$inputs"
+          sudo ip netns exec bydlo-t $as_runner BYDLO_DATA_DIR="$RUNNER_TEMP/bydlo-target" \
+            "$E2E_BIN" --device-target &
+
+          cat > "$RUNNER_TEMP/device.sh" <<EOS
+          set -euo pipefail
+          # A private /etc for this mount namespace: the helper replaces /etc/resolv.conf
+          # atomically, which a bind mount would not allow. The runner's /etc stays as it is.
+          mkdir -p /run/bydlo-e2e/upper /run/bydlo-e2e/work
+          mount -t overlay overlay \
+            -o lowerdir=/etc,upperdir=/run/bydlo-e2e/upper,workdir=/run/bydlo-e2e/work /etc
+          rm -f /etc/resolv.conf
+          printf 'nameserver 203.0.113.53\n' > /etc/resolv.conf
+          snapshot() {
+            ip -4 rule; ip -6 rule
+            ip -4 route show table all; ip -6 route show table all
+            ip -o link | awk -F': ' '{print \$2}'
+            cat /etc/resolv.conf
+          }
+          snapshot > /run/bydlo-e2e/before
+          $opt/bydlo-helper serve --owner $uid &
+          helper=\$!
+          for _ in \$(seq 50); do [ -S /run/bydlo-helper.sock ] && break; sleep 0.2; done
+          status=0
+          $as_runner BYDLO_E2E_LEVEL=2 BYDLO_DATA_DIR=$RUNNER_TEMP/bydlo-device "$E2E_BIN" || status=\$?
+          snapshot > /run/bydlo-e2e/after
+          kill \$helper
+          wait \$helper || true
+          if ! diff -u /run/bydlo-e2e/before /run/bydlo-e2e/after; then
+            echo "::error::device mode left routes, rules, links or DNS behind"
+            status=1
+          fi
+          exit \$status
+          EOS
+          status=0
+          sudo ip netns exec bydlo-c bash "$RUNNER_TEMP/device.sh" || status=$?
+          sudo ip netns pids bydlo-t | xargs -r sudo kill || true
+          if [ "$status" -ne 0 ]; then
+            echo "target server log:"
+            cat "$RUNNER_TEMP/bydlo-target/server-8443.log" || true
+          fi
+          exit $status
