@@ -71,25 +71,36 @@ jobs:
                   raise SystemExit(f"SHA-256 mismatch: {key}")
               (inputs / asset["url"].split("/")[-1]).write_bytes(data)
           PY
-      - name: Trust a throwaway test certificate (Linux only)
-        if: runner.os == 'Linux'
+      - name: Trust a throwaway test certificate
         run: |
           dir="$RUNNER_TEMP/e2e-tls"
           mkdir -p "$dir"
+          # macOS ships LibreSSL; the preinstalled Homebrew OpenSSL 3 understands -addext.
+          openssl=openssl
+          if [ "$RUNNER_OS" = macOS ]; then openssl="$(brew --prefix openssl@3)/bin/openssl"; fi
           # A throwaway CA and a separate leaf: some clients (Xray) refuse a CA used as leaf.
-          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+          "$openssl" req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
             -subj "/CN=BYDLO e2e CA" -addext "basicConstraints=critical,CA:TRUE" \
             -addext "keyUsage=critical,keyCertSign,cRLSign" \
             -keyout "$dir/ca-key.pem" -out "$dir/ca.pem"
-          openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+          "$openssl" req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
             -subj "/CN=e2e.test" -keyout "$dir/key.pem" -out "$dir/leaf.csr"
           printf '%s\n' "subjectAltName=DNS:e2e.test" "basicConstraints=critical,CA:FALSE" \
             "keyUsage=critical,digitalSignature" "extendedKeyUsage=serverAuth" > "$dir/leaf.ext"
-          openssl x509 -req -in "$dir/leaf.csr" -CA "$dir/ca.pem" -CAkey "$dir/ca-key.pem" \
+          "$openssl" x509 -req -in "$dir/leaf.csr" -CA "$dir/ca.pem" -CAkey "$dir/ca-key.pem" \
             -CAcreateserial -days 1 -extfile "$dir/leaf.ext" -out "$dir/leaf.pem"
           cat "$dir/leaf.pem" "$dir/ca.pem" > "$dir/cert.pem"
-          sudo cp "$dir/ca.pem" /usr/local/share/ca-certificates/bydlo-e2e.crt
-          sudo update-ca-certificates
+          # The CA goes only into the trust store of this disposable runner.
+          case "$RUNNER_OS" in
+            Linux)
+              sudo cp "$dir/ca.pem" /usr/local/share/ca-certificates/bydlo-e2e.crt
+              sudo update-ca-certificates ;;
+            Windows)
+              certutil -addstore -f Root "$(cygpath -w "$dir/ca.pem")" ;;
+            macOS)
+              sudo security add-trusted-cert -d -r trustRoot \
+                -k /Library/Keychains/System.keychain "$dir/ca.pem" ;;
+          esac
           {
             echo "BYDLO_E2E_TLS=1"
             echo "BYDLO_E2E_CERT=$dir/cert.pem"
