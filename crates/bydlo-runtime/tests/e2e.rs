@@ -265,16 +265,21 @@ fn generate_all() -> Result<(), String> {
     Ok(())
 }
 
+/// Shadowsocks: Xray refuses VLESS without TLS to a public address, and the documentation
+/// ranges of Level 2 count as public.
 fn device_link() -> String {
-    format!("vless://{UUID}@{DEVICE_SERVER}:{DEVICE_SERVER_PORT}?type=tcp&security=none#e2e")
+    format!(
+        "ss://{}@{DEVICE_SERVER}:{DEVICE_SERVER_PORT}#e2e",
+        STANDARD.encode(format!("aes-256-gcm:{PASSWORD}"))
+    )
 }
 
 fn device_server() -> Case {
     Case {
-        name: "vless",
+        name: "shadowsocks",
         client: Kind::SingBox,
         tls: false,
-        inbound: json!({"type":"vless","users":[{"uuid":UUID}]}),
+        inbound: json!({"type":"shadowsocks","method":"aes-256-gcm","password":PASSWORD}),
         link: |_| device_link(),
         handshake: false,
     }
@@ -419,7 +424,7 @@ async fn run_device(policy: SafetyPolicy) -> Result<(), String> {
     let profile = parse_link(&device_link()).map_err(|e| e.to_string())?;
     let mut failed = 0;
     for client in [Kind::SingBox, Kind::Xray] {
-        let label = format!("vless device mode via {}", engine_name(client));
+        let label = format!("shadowsocks device mode via {}", engine_name(client));
         match device_case(policy, &data, &profile, client).await {
             Ok(()) => println!("ok    {label}"),
             Err(error) => {
