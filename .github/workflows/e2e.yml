@@ -168,11 +168,10 @@ jobs:
           opt=/usr/libexec/bydlo-e2e
           inputs="$RUNNER_TEMP/e2e-inputs"
           # The helper refuses a binary that is not root-owned; it extracts engines from its
-          # own directory, like an installed helper.
-          sudo install -d -o root -g root -m 0755 "$opt"
+          # own components/ directory, like an installed helper from the release archive.
+          sudo install -d -o root -g root -m 0755 "$opt" "$opt/components"
           sudo install -o root -g root -m 0755 target/debug/bydlo-helper "$opt/"
-          sudo install -o root -g root -m 0644 "$inputs"/* "$opt/"
-          stat -c '%U %a %n' / /usr /usr/libexec "$opt" "$opt/bydlo-helper"
+          sudo install -o root -g root -m 0644 "$inputs"/* "$opt/components/"
 
           sudo ip netns add bydlo-c
           sudo ip netns add bydlo-t
