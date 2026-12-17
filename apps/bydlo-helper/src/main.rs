@@ -67,11 +67,46 @@ fn execute(command: Command, policy: SafetyPolicy) -> Result<()> {
     match command {
         Command::Serve(owner) => serve(owner, policy),
         Command::Install(owner) => {
+            refuse_on_nixos()?;
             let exe = std::env::current_exe().context("cannot locate the helper binary")?;
             install::install(&exe, &owner).context("cannot install the helper service")
         }
-        Command::Uninstall => install::uninstall().context("cannot remove the helper service"),
+        Command::Uninstall => {
+            refuse_on_nixos()?;
+            install::uninstall().context("cannot remove the helper service")
+        }
     }
+}
+
+/// NixOS builds `/etc` from its configuration, so the module declares the service and
+/// self-installation would fail on a read-only `/etc/systemd/system`.
+#[cfg(any(target_os = "linux", test))]
+fn nixos_message(locale: Option<&str>) -> &'static str {
+    if locale.is_some_and(|value| value.starts_with("ru")) {
+        "На NixOS helper устанавливает модуль NixOS: включите programs.bydlo.helper.enable \
+         и programs.bydlo.helper.owner, затем выполните nixos-rebuild switch (docs/NIXOS.md)."
+    } else {
+        "On NixOS the NixOS module installs the helper: set programs.bydlo.helper.enable \
+         and programs.bydlo.helper.owner, then run nixos-rebuild switch (docs/NIXOS.md)."
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn refuse_on_nixos() -> Result<()> {
+    // Present on every NixOS system, created by its activation script.
+    if !std::path::Path::new("/etc/NIXOS").exists() {
+        return Ok(());
+    }
+    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|value| !value.is_empty());
+    bail!(nixos_message(locale.as_deref()))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn refuse_on_nixos() -> Result<()> {
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -125,6 +160,19 @@ mod tests {
 
     fn args(text: &str) -> Vec<String> {
         text.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn nixos_points_to_the_module_option() {
+        let russian = nixos_message(Some("ru_RU.UTF-8"));
+        assert!(russian.contains("programs.bydlo.helper.enable") && russian.contains("модуль"));
+        for locale in [None, Some("en_US.UTF-8")] {
+            let english = nixos_message(locale);
+            assert!(
+                english.contains("programs.bydlo.helper.enable")
+                    && english.contains("NixOS module")
+            );
+        }
     }
 
     #[cfg(unix)]

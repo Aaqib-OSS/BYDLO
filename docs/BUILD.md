@@ -107,6 +107,12 @@ cargo test --workspace --locked
 без `BYDLO_MOCK` и `BYDLO_SAFE_DEV`, с выключенным сохранённым Mock-режимом. Порядок проверки — в
 [TESTING.md](TESTING.md#ручной-чек-лист-релиза). Нейросетевые агенты этот сценарий не выполняют (см. `CLAUDE.md`).
 
+## NixOS
+
+Flake в корне собирает пакет: `nix build` (или `nix build .#bydlo`), проверка — `nix flake check`.
+Модуль, DNS и обновление описаны в [NIXOS.md](NIXOS.md). В CI это делает
+[`nix.yml`](../.github/workflows/nix.yml): только сборка, helper и движки не запускаются.
+
 ## CI
 
 `.github/workflows/rust.yml` на каждый PR и push в `main`:
