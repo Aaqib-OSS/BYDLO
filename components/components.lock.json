@@ -134,6 +134,7 @@
     "source": "https://codeload.github.com/amnezia-vpn/amneziawg-go/tar.gz/08fe3d33bbb116be09a6183d02609311b8b0c9e8",
     "source_sha256": "e33d8a62928222592df23b75356d79e0ea6b590943cbe3a4cfcdf9c357bb416e",
     "license": "MIT",
+    "build": "components/amneziawg-go/build.py",
     "assets": {
       "windows-x86_64": {
         "url": "https://github.com/endercodezz/BYDLO/releases/download/amneziawg-go-v3.1.20261116/amneziawg-go-3.1.20261116-windows-x86_64.tar.gz",

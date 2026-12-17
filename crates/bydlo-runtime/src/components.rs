@@ -47,6 +47,10 @@ struct Release {
     /// Upstream release of a tool. Proxy engines use the generator schema instead.
     #[serde(default)]
     version: Option<String>,
+    /// Built from pinned sources by the release workflow (ADR-0011), never downloaded:
+    /// the asset URL only names the file inside the release archive.
+    #[serde(default)]
+    build: Option<String>,
     assets: BTreeMap<String, Asset>,
 }
 #[derive(Debug, Deserialize)]
@@ -113,6 +117,7 @@ pub struct Package {
     license: String,
     asset: Asset,
     platform: String,
+    built: bool,
 }
 
 /// A proxy engine and its [`Package`].
@@ -188,6 +193,7 @@ impl Package {
             license: release.license,
             asset,
             platform,
+            built: release.build.is_some(),
         };
         package.layout()?;
         Ok(package)
@@ -209,6 +215,10 @@ impl Package {
     }
     pub fn sha256(&self) -> &str {
         &self.asset.sha256
+    }
+    /// Built by the release workflow and shipped only inside the release archive.
+    pub fn is_built(&self) -> bool {
+        self.built
     }
     pub fn filename(&self) -> &str {
         self.url().rsplit('/').next().unwrap_or_default()
@@ -393,6 +403,10 @@ impl Package {
         client: &mut Client<T>,
         settings: &Settings,
     ) -> Result<Binary, Error> {
+        if self.built {
+            // Only the release archive carries it; its URL is not published.
+            return Err(Error::Unsupported);
+        }
         let bytes = client.request(Trigger::User(Purpose::Component), settings, self.url())?;
         self.install(data, bytes.expose())
     }

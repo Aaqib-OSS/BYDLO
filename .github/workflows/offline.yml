@@ -20,8 +20,26 @@ jobs:
   component-urls:
     uses: ./.github/workflows/components.yml
 
+  # amneziawg-go has no upstream binaries (ADR-0011). It is built here from pinned sources and
+  # must match components.lock.json byte for byte; it is never published on its own.
+  amneziawg:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Reproducible build, compared with the lock file
+        run: |
+          source scripts/env.sh
+          python3 components/amneziawg-go/build.py .tmp/amneziawg-go --check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: amneziawg-go
+          path: .tmp/amneziawg-go/amneziawg-go-*.tar.gz
+          if-no-files-found: error
+
   package:
-    needs: component-urls
+    needs: [component-urls, amneziawg]
     strategy:
       fail-fast: false
       matrix:
@@ -45,6 +63,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libxkbcommon-dev
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: amneziawg-go
+          path: .tmp/inputs
       - name: Build both archives from pinned inputs
         run: |
           source scripts/env.sh

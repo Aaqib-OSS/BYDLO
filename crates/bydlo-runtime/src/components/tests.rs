@@ -495,3 +495,21 @@ fn helper_wire_names_match_catalog_identifiers() {
         assert_eq!(serde_json::to_value(engine).unwrap(), id.as_str());
     }
 }
+
+#[test]
+fn only_amneziawg_is_built_by_the_release_workflow() {
+    for id in [
+        Id::SingBox,
+        Id::Xray,
+        Id::Zapret2,
+        Id::FlowsealZapret,
+        Id::AmneziaWg,
+        Id::OpenVpn,
+    ] {
+        for platform in ["windows-x86_64", "linux-x86_64"] {
+            if let Ok(p) = Package::for_target(id, platform.into()) {
+                assert_eq!(p.is_built(), id == Id::AmneziaWg, "{id:?} {platform}");
+            }
+        }
+    }
+}
