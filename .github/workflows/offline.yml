@@ -17,7 +17,11 @@ defaults:
     shell: bash
 
 jobs:
+  component-urls:
+    uses: ./.github/workflows/components.yml
+
   package:
+    needs: component-urls
     strategy:
       fail-fast: false
       matrix:
