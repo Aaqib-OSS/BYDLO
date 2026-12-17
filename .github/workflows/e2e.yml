@@ -20,6 +20,11 @@ on:
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
+    inputs:
+      macos:
+        description: "Also run on macOS (GitHub's macOS queue can be slow)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -44,9 +49,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request'
-          && '["ubuntu-latest","windows-latest"]'
-          || '["ubuntu-latest","windows-latest","macos-latest"]') }}
+        # macOS only nightly, or on a manual run that asks for it.
+        os: ${{ fromJSON((github.event_name == 'schedule' || inputs.macos)
+          && '["ubuntu-latest","windows-latest","macos-latest"]'
+          || '["ubuntu-latest","windows-latest"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
