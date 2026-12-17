@@ -1,0 +1,30 @@
+name: Component URLs
+
+# HEAD request for every pinned component download (#687). Nothing is downloaded or executed.
+# Runs weekly, on lock-file changes and before the desktop archives of a release tag.
+on:
+  pull_request:
+    paths:
+      - components/components.lock.json
+      - components/amneziawg-go/pins.json
+      - scripts/check-component-urls.py
+      - .github/workflows/components.yml
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  urls:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check that every pinned URL is published
+        run: |
+          source scripts/env.sh
+          python3 scripts/check-component-urls.py

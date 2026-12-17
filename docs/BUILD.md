@@ -140,7 +140,11 @@ PR сливают вручную или через GitHub auto-merge (см. [GIT
 
 Релизы — теги на `main`: `v0.9.0-beta.N`, затем `v0.9.0` ([ADR-0007](adr/0007-git-and-review.md)).
 [Desktop archives](../.github/workflows/offline.yml) проверяет формат тега и принадлежность коммита
-истории основной ветки. Для Windows, Linux и macOS собираются два архива на архитектуре раннера.
+истории основной ветки. Перед сборкой [Component URLs](../.github/workflows/components.yml)
+отправляет HEAD-запрос на каждый URL из `components.lock.json` и `components/amneziawg-go/pins.json`
+и останавливает релиз, если файл не опубликован или его размер не совпадает с lock-файлом. Тот же workflow
+запускается раз в неделю и в PR, которые меняют lock-файл; локально — `python3 scripts/check-component-urls.py`.
+Для Windows, Linux и macOS собираются два архива на архитектуре раннера.
 Файл `SHA256SUMS` содержит суммы всех шести архивов. После проверки CI создаёт черновик
 релиза с архивами и суммами. Мейнтейнер проверяет его и публикует вручную.
 Ручной запуск workflow сохраняет только артефакты GitHub Actions.
