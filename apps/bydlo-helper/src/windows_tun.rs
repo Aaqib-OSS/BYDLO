@@ -3,7 +3,10 @@
 //! OpenVPN sessions use the dedicated adapter created by the explicit driver setup.
 use crate::windows_awg::WindowsAwg;
 use crate::windows_openvpn;
-use bydlo_core::{generate, profile::Secret};
+use bydlo_core::{
+    generate::{self, Prefix},
+    profile::Secret,
+};
 use bydlo_helper::awg::Os as _;
 use bydlo_helper::{
     awg::{self, Awg, Step},
@@ -72,6 +75,7 @@ pub(super) fn open(policy: SafetyPolicy) -> io::Result<Network<Windows>> {
 pub(super) enum Kind {
     #[default]
     SingBox,
+    Xray,
     /// An OpenVPN process on the dedicated adapter.
     #[serde(rename = "openvpn")]
     OpenVpn,
@@ -106,7 +110,7 @@ impl Eq for Adapter {}
 #[derive(PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub(super) enum Change {
-    /// sing-box or OpenVPN process, or the dedicated OpenVPN adapter.
+    /// sing-box, Xray or OpenVPN process, or the dedicated OpenVPN adapter.
     Adapter(Adapter),
     Awg(Step),
 }
@@ -142,6 +146,85 @@ fn exists(alias: &str) -> io::Result<bool> {
         code => Err(io::Error::from_raw_os_error(code as i32)),
     }
 }
+fn xray_plan(config: &Config, session: u64, uplink: &str) -> Result<Adapter, Refusal> {
+    let checked =
+        generate::windows_xray(&config.0, session, uplink).map_err(|_| Refusal::InvalidConfig)?;
+    Ok(Adapter {
+        session,
+        up: true,
+        kind: Kind::Xray,
+        config: RefCell::new(Some(checked)),
+    })
+}
+
+// The adapter is the unit of rollback: it owns every address, route and DNS
+// setting below. Split defaults leave the original default routes untouched.
+fn configure_xray(os: &mut impl Device, session: u64) -> io::Result<()> {
+    let addresses = [
+        Prefix {
+            ip: [172, 19, 0, 1].into(),
+            bits: 30,
+        },
+        Prefix {
+            ip: [0xfdfe, 0xdcba, 0x9876, 0, 0, 0, 0, 1].into(),
+            bits: 126,
+        },
+    ];
+    let routes = [
+        Prefix {
+            ip: [0; 4].into(),
+            bits: 1,
+        },
+        Prefix {
+            ip: [128, 0, 0, 0].into(),
+            bits: 1,
+        },
+        Prefix {
+            ip: [0; 8].into(),
+            bits: 1,
+        },
+        Prefix {
+            ip: [0x8000, 0, 0, 0, 0, 0, 0, 0].into(),
+            bits: 1,
+        },
+    ];
+    os.configure(
+        &awg::adapter(session),
+        &addresses,
+        &routes,
+        &[generate::DEVICE_DNS.into()],
+    )
+}
+
+trait Device {
+    fn busy(&self, session: u64) -> io::Result<bool>;
+    fn start(&mut self, session: u64, kind: Kind, config: Secret<String>) -> io::Result<()>;
+    fn configure(
+        &mut self,
+        name: &str,
+        addresses: &[Prefix],
+        routes: &[Prefix],
+        dns: &[std::net::IpAddr],
+    ) -> io::Result<()>;
+    fn stop(&mut self, expected: &Adapter) -> io::Result<()>;
+}
+
+fn replace_device(os: &mut impl Device, expected: &Adapter, desired: &Adapter) -> io::Result<bool> {
+    if !desired.up {
+        os.stop(expected)?;
+        return Ok(true);
+    }
+    if os.busy(desired.session)? {
+        return Ok(false);
+    }
+    let config = desired.config.take().ok_or(io::ErrorKind::InvalidData)?;
+    os.start(desired.session, desired.kind, config)?;
+    if desired.kind == Kind::Xray {
+        configure_xray(os, desired.session)?;
+    }
+    Ok(true)
+}
+
 impl Platform for Windows {
     fn alive(&self) -> bool {
         if self.awg.os.running() {
@@ -185,6 +268,19 @@ impl Platform for Windows {
     ) -> Result<Vec<Change>, Refusal> {
         match engine {
             TunEngine::SingBox => (),
+            TunEngine::Xray => {
+                let package = Package::current(Id::Xray).map_err(|_| Refusal::Component)?;
+                if version != package.version() {
+                    return Err(Refusal::VersionMismatch);
+                }
+                let session = getrandom::u64().map_err(|_| Refusal::Failed)?;
+                let uplink = self
+                    .awg
+                    .os
+                    .uplink(generate::DEVICE_DNS.into())
+                    .map_err(|_| Refusal::Failed)?;
+                return Ok(vec![Change::Adapter(xray_plan(config, session, &uplink)?)]);
+            }
             TunEngine::AmneziaWg => {
                 let steps = self.awg.plan(engine, version, config)?;
                 return Ok(steps.into_iter().map(Change::Awg).collect());
@@ -199,7 +295,6 @@ impl Platform for Windows {
                     config: RefCell::new(Some(checked)),
                 })]);
             }
-            _ => return Err(Refusal::Unsupported),
         }
         let component = Package::current(Id::SingBox).map_err(|_| Refusal::Component)?;
         if version != component.version() {
@@ -240,7 +335,7 @@ impl Backend for Windows {
             Kind::OpenVpnAdapter => exists(windows_openvpn::ADAPTER)?,
             Kind::OpenVpn if busy => return Err(io::ErrorKind::AlreadyExists.into()),
             Kind::OpenVpn => false,
-            Kind::SingBox => {
+            Kind::SingBox | Kind::Xray => {
                 if busy || present(target.session)? {
                     return Err(io::ErrorKind::AlreadyExists.into());
                 }
@@ -308,18 +403,29 @@ impl Windows {
             });
             return Ok(true);
         }
-        if desired.up {
-            if self.running.is_some() || present(desired.session)? {
-                return Ok(false);
-            }
-            let config = desired.config.take().ok_or(io::ErrorKind::InvalidData)?;
-            self.start(desired.session, config)?;
-            return Ok(true);
-        }
+        replace_device(self, expected, desired)
+    }
+}
+
+impl Device for Windows {
+    fn busy(&self, session: u64) -> io::Result<bool> {
+        Ok(self.running.is_some() || self.awg.os.running() || present(session)?)
+    }
+    fn configure(
+        &mut self,
+        name: &str,
+        addresses: &[Prefix],
+        routes: &[Prefix],
+        dns: &[std::net::IpAddr],
+    ) -> io::Result<()> {
+        WindowsAwg::configure_adapter(name, addresses, routes, dns)
+    }
+    fn stop(&mut self, expected: &Adapter) -> io::Result<()> {
+        ensure_process_allows(GuardedAction::PrivilegedOperation)?;
         // Only a live handle proves ownership. After a service crash the kernel
         // closes the last job handle. Retain the journal while the adapter exists.
         if let Some(job) = self.running.as_mut() {
-            if job.session != expected.session {
+            if job.session != expected.session || job.kind != expected.kind {
                 return Err(io::ErrorKind::InvalidData.into());
             }
             if job.child.try_wait()?.is_none() {
@@ -346,7 +452,7 @@ impl Windows {
         }
         if expected.kind == Kind::OpenVpn {
             // The dedicated adapter outlives sessions; the process tree is gone.
-            return Ok(true);
+            return Ok(());
         }
         let deadline = Instant::now() + Duration::from_secs(1);
         while present(expected.session)? {
@@ -355,11 +461,16 @@ impl Windows {
             }
             std::thread::sleep(Duration::from_millis(25));
         }
-        Ok(true)
+        Ok(())
     }
-    fn start(&mut self, session: u64, config: Secret<String>) -> io::Result<()> {
+    fn start(&mut self, session: u64, kind: Kind, config: Secret<String>) -> io::Result<()> {
         ensure_process_allows(GuardedAction::StartEngine)?;
-        let component = Package::current(Id::SingBox).map_err(io::Error::other)?;
+        let (id, args) = match kind {
+            Kind::SingBox => (Id::SingBox, ["run", "-c", "stdin"]),
+            Kind::Xray => (Id::Xray, ["run", "-config", "stdin:"]),
+            _ => return Err(io::ErrorKind::InvalidInput.into()),
+        };
+        let component = Package::current(id).map_err(io::Error::other)?;
         // A fresh directory prevents reuse of an unverified extracted binary.
         let files = tempfile::tempdir_in(self.dir.join("helper-state"))?;
         let binary = component
@@ -367,7 +478,7 @@ impl Windows {
             .map_err(io::Error::other)?;
         let cwd = binary.path().parent().ok_or(io::ErrorKind::InvalidInput)?;
         let mut cmd = CommandWrap::with_new(binary.path(), |c| {
-            c.args(["run", "-c", "stdin"])
+            c.args(args)
                 .current_dir(cwd)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
@@ -381,7 +492,7 @@ impl Windows {
         let mut input = child.stdin().take().ok_or(io::ErrorKind::BrokenPipe)?;
         self.running = Some(Running {
             session,
-            kind: Kind::SingBox,
+            kind,
             child,
             control: None,
             _files: files,
@@ -411,6 +522,154 @@ impl Windows {
 mod tests {
     use super::*;
     use bydlo_runtime::components::Engine;
+    #[derive(Default)]
+    struct Fake {
+        session: Option<u64>,
+        routes: Vec<Prefix>,
+        dns: Vec<std::net::IpAddr>,
+        fail_dns: bool,
+        fail_stop: bool,
+    }
+
+    impl Device for Fake {
+        fn busy(&self, _: u64) -> io::Result<bool> {
+            Ok(self.session.is_some())
+        }
+        fn start(&mut self, session: u64, kind: Kind, config: Secret<String>) -> io::Result<()> {
+            assert_eq!(kind, Kind::Xray);
+            assert!(config.expose().contains(&awg::adapter(session)));
+            self.session = Some(session);
+            Ok(())
+        }
+        fn configure(
+            &mut self,
+            name: &str,
+            addresses: &[Prefix],
+            routes: &[Prefix],
+            dns: &[std::net::IpAddr],
+        ) -> io::Result<()> {
+            assert_eq!(name, awg::adapter(self.session.unwrap()));
+            assert_eq!(addresses.len(), 2);
+            self.routes = routes.to_vec();
+            if self.fail_dns {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            self.dns = dns.to_vec();
+            Ok(())
+        }
+        fn stop(&mut self, expected: &Adapter) -> io::Result<()> {
+            assert_eq!(self.session, Some(expected.session));
+            if self.fail_stop {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            self.session = None;
+            self.routes.clear();
+            self.dns.clear();
+            Ok(())
+        }
+    }
+
+    impl Backend for Fake {
+        type Snapshot = Adapter;
+        fn resource(_: &Adapter) -> Resource {
+            Resource::Tun
+        }
+        fn capture(&self, target: &Adapter) -> io::Result<Adapter> {
+            Ok(Adapter {
+                session: target.session,
+                up: false,
+                kind: target.kind,
+                config: RefCell::default(),
+            })
+        }
+        fn replace(&mut self, before: &Adapter, after: &Adapter) -> io::Result<bool> {
+            replace_device(self, before, after)
+        }
+    }
+
+    fn xray() -> Adapter {
+        let p = bydlo_core::import::parse_link("https://user:fake-secret@example.org:443").unwrap();
+        let config = generate::generate(
+            Engine::Xray,
+            &p,
+            generate::Mode::Tun,
+            generate::Routing::All,
+        )
+        .unwrap();
+        xray_plan(&Config(config.expose().clone()), 42, "Ethernet 2").unwrap()
+    }
+
+    #[test]
+    fn xray_preserves_an_existing_adapter_and_removes_only_its_own_settings() {
+        use bydlo_runtime::recovery::Lease;
+        let dir = tempfile::tempdir().unwrap();
+        let mut lease = Lease::open(
+            dir.path(),
+            Fake {
+                session: Some(7),
+                ..Fake::default()
+            },
+        )
+        .unwrap();
+        assert!(lease.apply(vec![xray()]).is_err());
+        assert_eq!(lease.backend().session, Some(7));
+        drop(lease);
+        let mut lease = Lease::open(dir.path(), Fake::default()).unwrap();
+        lease.apply(vec![xray()]).unwrap();
+        assert_eq!(lease.restore().unwrap().restored, [Resource::Tun]);
+        let os = lease.backend();
+        assert!(os.session.is_none() && os.routes.is_empty() && os.dns.is_empty());
+    }
+
+    #[test]
+    fn xray_rollback_covers_partial_dns_failure_and_retry_after_restart() {
+        use bydlo_runtime::recovery::Lease;
+        let dir = tempfile::tempdir().unwrap();
+        let mut lease = Lease::open(
+            dir.path(),
+            Fake {
+                fail_dns: true,
+                ..Fake::default()
+            },
+        )
+        .unwrap();
+        assert!(lease.apply(vec![xray()]).is_err());
+        assert!(lease.backend().session.is_none() && lease.backend().routes.is_empty());
+        drop(lease);
+
+        let mut lease = Lease::open(
+            dir.path(),
+            Fake {
+                fail_stop: true,
+                ..Fake::default()
+            },
+        )
+        .unwrap();
+        lease.apply(vec![xray()]).unwrap();
+        let os = lease.backend();
+        assert_eq!(os.routes.len(), 4);
+        assert!(os.routes.iter().all(|r| r.bits == 1));
+        assert_eq!(os.dns, [std::net::IpAddr::from(generate::DEVICE_DNS)]);
+        let journal = std::fs::read_to_string(dir.path().join("rollback.json")).unwrap();
+        assert!(
+            journal.contains("xray")
+                && !journal.contains("fake-secret")
+                && !journal.contains("Ethernet")
+        );
+        assert_eq!(lease.restore().unwrap().retry, [Resource::Tun]);
+        drop(lease);
+        let mut restarted = Lease::open(
+            dir.path(),
+            Fake {
+                session: Some(42),
+                ..Fake::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(restarted.restore().unwrap().restored, [Resource::Tun]);
+        assert!(restarted.backend().session.is_none());
+    }
+
     #[test]
     fn journal_never_contains_credentials_and_cannot_replay_a_start() {
         let p = bydlo_core::import::parse_link("https://user:fake-secret@example.org:443").unwrap();
@@ -432,8 +691,8 @@ mod tests {
             },
         };
         assert!(matches!(
-            windows.plan(TunEngine::Xray, version, &request),
-            Err(Refusal::Unsupported)
+            windows.plan(TunEngine::Xray, "wrong", &request),
+            Err(Refusal::VersionMismatch)
         ));
         assert!(matches!(
             windows.plan(TunEngine::SingBox, "wrong", &request),

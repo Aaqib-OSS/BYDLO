@@ -179,12 +179,10 @@ impl Options {
     pub fn new(protocol: &Protocol, prefs: &Settings, system_proxy_available: bool) -> Self {
         let tun = protocol.requires_device_mode() || (prefs.device_mode && DEVICE_MODE);
         let system_proxy = !tun && system_proxy_available && prefs.system_proxy;
-        // The Windows helper routes TUN for sing-box only; Xray has no automatic routing there.
-        let windows_tun = tun && !protocol.requires_device_mode() && cfg!(windows);
         Self {
             tun,
             system_proxy,
-            engine: (system_proxy || windows_tun).then_some(Kind::SingBox),
+            engine: system_proxy.then_some(Kind::SingBox),
         }
     }
 }
@@ -256,13 +254,12 @@ mod tests {
             Options::new(&Protocol::Vless, &prefs(false, false), true).engine,
             None
         );
-        // Device mode never touches the system proxy; Windows routes TUN for sing-box only.
+        // Device mode never touches the system proxy.
         let device = Options::new(&Protocol::Vless, &prefs(true, true), true);
         assert_eq!(device.tun, DEVICE_MODE);
         assert_eq!(device.system_proxy, !DEVICE_MODE);
         if DEVICE_MODE {
-            let expected = cfg!(windows).then_some(Kind::SingBox);
-            assert_eq!(device.engine, expected);
+            assert_eq!(device.engine, None);
         }
         // AmneziaWG and OpenVPN are always device-mode, whatever the preference says.
         for protocol in [Protocol::AmneziaWg, Protocol::OpenVpn] {
