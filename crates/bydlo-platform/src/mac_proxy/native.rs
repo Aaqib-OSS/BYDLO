@@ -315,3 +315,64 @@ mod tests {
         assert_eq!(number(&restored, "SOCKSEnable").unwrap(), Some(1));
     }
 }
+
+// The session owns this key. configd removes it on disconnect (also on a crash)
+// unless another session has replaced it. Never overwrite service preferences.
+#[allow(unsafe_code)]
+#[link(name = "SystemConfiguration", kind = "framework")]
+unsafe extern "C" {
+    fn SCDynamicStoreCreate(
+        allocator: CFTypeRef,
+        name: CFStringRef,
+        callback: CFTypeRef,
+        context: CFTypeRef,
+    ) -> CFTypeRef;
+    fn SCDynamicStoreAddTemporaryValue(store: CFTypeRef, key: CFStringRef, value: CFTypeRef) -> u8;
+}
+
+impl System {
+    /// Keep the returned session on the calling thread until disconnect.
+    #[allow(unsafe_code)]
+    pub fn tunnel_dns(id: u64, servers: &[std::net::IpAddr]) -> io::Result<impl Drop + use<>> {
+        use core_foundation::array::CFArray;
+        if servers.is_empty() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let addresses: Vec<_> = servers
+            .iter()
+            .map(|ip| CFString::new(&ip.to_string()))
+            .collect();
+        let values = Dict::from_CFType_pairs(&[
+            (
+                CFString::new("ServerAddresses"),
+                CFArray::from_CFTypes(&addresses).as_CFType(),
+            ),
+            (
+                CFString::new("SupplementalMatchDomains"),
+                CFArray::from_CFTypes(&[CFString::new("")]).as_CFType(),
+            ),
+            (
+                CFString::new("SearchOrder"),
+                CFNumber::from(1i32).as_CFType(),
+            ),
+        ]);
+        let name = CFString::new("org.bydlo.helper");
+        let key = CFString::new(&format!("State:/Network/Service/BYDLO-{id:016x}/DNS"));
+        // SAFETY: no callbacks, default allocator, live name. Create transfers ownership.
+        let raw =
+            unsafe { SCDynamicStoreCreate(null(), name.as_concrete_TypeRef(), null(), null()) };
+        if raw.is_null() {
+            return Err(io::ErrorKind::NotConnected.into());
+        }
+        // SAFETY: non-null retained store, released once by CFType.
+        let store = unsafe { CFType::wrap_under_create_rule(raw) };
+        // SAFETY: store, key and property list remain live for the entire call.
+        if unsafe {
+            SCDynamicStoreAddTemporaryValue(raw, key.as_concrete_TypeRef(), values.as_CFTypeRef())
+        } == 0
+        {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        Ok(store)
+    }
+}

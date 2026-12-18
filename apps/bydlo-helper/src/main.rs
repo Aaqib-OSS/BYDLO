@@ -27,6 +27,8 @@ use bydlo_helper::dispatch;
 mod install;
 #[cfg(any(target_os = "macos", test))]
 mod mac_proxy;
+#[cfg(any(target_os = "macos", test))]
+mod mac_tun;
 mod owner;
 mod server;
 #[cfg(windows)]
