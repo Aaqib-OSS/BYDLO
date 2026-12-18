@@ -263,6 +263,41 @@ pub fn linux_tun(
     Ok(Secret::new(doc.to_string()))
 }
 
+/// Windows aliases come from IP Helper, never from the IPC request.
+pub fn windows_xray(input: &str, session: u64, uplink: &str) -> Result<Secret<String>> {
+    if uplink.is_empty()
+        || uplink.chars().any(char::is_control)
+        || uplink.to_ascii_uppercase().starts_with("BYDLO-")
+    {
+        return Err(Error::Option);
+    }
+    let mut doc = rebuild(Engine::Xray, input)?;
+    bind_xray(&mut doc, &format!("BYDLO-{session:016x}"), uplink)?;
+    Ok(Secret::new(doc.to_string()))
+}
+
+fn bind_xray(doc: &mut Value, link: &str, uplink: &str) -> Result<()> {
+    let dns = DEVICE_DNS.to_string();
+    doc["inbounds"][0]["settings"]["name"] = json!(link);
+    doc["dns"] = json!({"servers":[dns],"tag":"bootstrap"});
+    doc["routing"]["rules"]
+        .as_array_mut()
+        .ok_or(Error::Schema)?
+        .insert(
+            0,
+            json!({"type":"field","inboundTag":["bootstrap"],"outboundTag":"direct"}),
+        );
+    for outbound in doc["outbounds"].as_array_mut().ok_or(Error::Schema)? {
+        let proxy = outbound["tag"] == "proxy";
+        let opts = &mut outbound["streamSettings"]["sockopt"];
+        opts["interface"] = json!(uplink);
+        if proxy {
+            opts["domainStrategy"] = json!("ForceIP");
+        }
+    }
+    Ok(())
+}
+
 /// Darwin engines allocate the requested utun unit and configure its addresses.
 /// Bind outbound sockets to the original interface before installing split defaults.
 pub fn mac_tun(engine: Engine, input: &str, link: &str, uplink: &str) -> Result<Secret<String>> {
@@ -287,23 +322,7 @@ pub fn mac_tun(engine: Engine, input: &str, link: &str, uplink: &str) -> Result<
                 json!([{"type":"udp","tag":"local","server":dns,"bind_interface":uplink}]);
         }
         Engine::Xray => {
-            doc["inbounds"][0]["settings"]["name"] = json!(link);
-            doc["dns"] = json!({"servers":[dns],"tag":"bootstrap"});
-            doc["routing"]["rules"]
-                .as_array_mut()
-                .ok_or(Error::Schema)?
-                .insert(
-                    0,
-                    json!({"type":"field","inboundTag":["bootstrap"],"outboundTag":"direct"}),
-                );
-            for outbound in doc["outbounds"].as_array_mut().ok_or(Error::Schema)? {
-                let proxy = outbound["tag"] == "proxy";
-                let opts = &mut outbound["streamSettings"]["sockopt"];
-                opts["interface"] = json!(uplink);
-                if proxy {
-                    opts["domainStrategy"] = json!("ForceIP");
-                }
-            }
+            bind_xray(&mut doc, link, uplink)?;
         }
     }
     Ok(Secret::new(doc.to_string()))
@@ -342,6 +361,32 @@ mod tests {
     fn sample(engine: Engine, link: &str, routing: Routing<'_>) -> Secret<String> {
         let p = crate::import::parse_link(link).unwrap();
         generate(engine, &p, Mode::Tun, routing).unwrap()
+    }
+
+    #[test]
+    fn windows_xray_binds_bootstrap_and_proxy_to_the_original_interface() {
+        for routing in [Routing::All, Routing::EXCEPT_RUSSIAN] {
+            let input = sample(Engine::Xray, "https://u:p@example.org:443", routing);
+            let checked = windows_xray(input.expose(), 42, "Ethernet 2").unwrap();
+            let doc: Value = serde_json::from_str(checked.expose()).unwrap();
+            assert_eq!(
+                doc["inbounds"][0]["settings"]["name"],
+                "BYDLO-000000000000002a"
+            );
+            assert_eq!(doc["routing"]["rules"][0]["outboundTag"], "direct");
+            for o in doc["outbounds"].as_array().unwrap() {
+                assert_eq!(o["streamSettings"]["sockopt"]["interface"], "Ethernet 2");
+            }
+            assert_eq!(
+                doc["outbounds"][0]["streamSettings"]["sockopt"]["domainStrategy"],
+                "ForceIP"
+            );
+            assert!(windows_xray(checked.expose(), 1, "Ethernet").is_err());
+            assert!(windows_xray(input.expose(), 1, "bydlo-42").is_err());
+            let mut bad: Value = serde_json::from_str(input.expose()).unwrap();
+            bad["inbounds"][0]["settings"]["autoSystemRoutingTable"] = json!(["0.0.0.0/0"]);
+            assert!(windows_xray(&bad.to_string(), 1, "Ethernet").is_err());
+        }
     }
 
     #[test]

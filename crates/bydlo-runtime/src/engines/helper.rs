@@ -84,8 +84,7 @@ async fn connect() -> Result<Option<Pipe>, Error> {
 /// Engines the helper on this platform can run in device mode.
 fn allowed(engine: TunEngine) -> bool {
     match engine {
-        TunEngine::SingBox => true,
-        TunEngine::Xray => cfg!(any(target_os = "linux", target_os = "macos")),
+        TunEngine::SingBox | TunEngine::Xray => true,
         TunEngine::OpenVpn | TunEngine::AmneziaWg => cfg!(windows),
     }
 }
