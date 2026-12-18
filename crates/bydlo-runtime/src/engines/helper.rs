@@ -85,9 +85,10 @@ async fn connect() -> Result<Option<Pipe>, Error> {
 fn allowed(engine: TunEngine) -> bool {
     match engine {
         TunEngine::SingBox | TunEngine::Xray => true,
-        TunEngine::OpenVpn => cfg!(windows),
+        TunEngine::OpenVpn => cfg!(any(windows, target_os = "linux")),
         TunEngine::AmneziaWg => cfg!(any(
             windows,
+            target_os = "linux",
             all(target_os = "macos", target_arch = "aarch64")
         )),
     }
