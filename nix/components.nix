@@ -6,6 +6,10 @@
   stdenv,
   fetchurl,
   linkFarm,
+  runCommand,
+  go,
+  python3,
+  cacert,
 }:
 let
   lock = lib.importJSON ../components/components.lock.json;
@@ -16,9 +20,34 @@ let
     }
     .${stdenv.hostPlatform.system}
       or (throw "BYDLO components: unsupported platform ${stdenv.hostPlatform.system}");
+  # ADR-0011: the AmneziaWG URL only supplies the filename. There is no
+  # release asset. Use the same pinned build as offline.yml in a fixed-output
+  # derivation so Nix also verifies the selected archive before bundling it.
+  awg = lock.amneziawg.assets.${platform};
+  awgName = lib.last (lib.splitString "/" awg.url);
+  awgArchive =
+    runCommand awgName
+      {
+        nativeBuildInputs = [
+          go
+          python3
+        ];
+        SSL_CERT_FILE = "${cacert}/etc/ssl/certs/ca-bundle.crt";
+        outputHashMode = "flat";
+        outputHashAlgo = "sha256";
+        outputHash = awg.sha256;
+      }
+      ''
+        export HOME="$TMPDIR"
+        mkdir -p components/amneziawg-go
+        cp ${../components/amneziawg-go/build.py} components/amneziawg-go/build.py
+        cp ${../components/amneziawg-go/pins.json} components/amneziawg-go/pins.json
+        cp ${../components/components.lock.json} components/components.lock.json
+        python3 components/amneziawg-go/build.py archives --check
+        cp "archives/${awgName}" "$out"
+      '';
   # OpenVPN comes from nixpkgs, see package.nix.
   engines = [
-    "amneziawg"
     "sing-box"
     "xray"
     "zapret2"
@@ -26,7 +55,13 @@ let
   assets = map (id: lock.${id}.assets.${platform}) engines;
 in
 linkFarm "bydlo-components-${platform}" (
-  map (
+  [
+    {
+      name = awgName;
+      path = awgArchive;
+    }
+  ]
+  ++ map (
     asset:
     let
       name = lib.last (lib.splitString "/" asset.url);
