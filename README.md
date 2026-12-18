@@ -117,6 +117,9 @@ BYDLO построен на работе этих проектов:
 
 ## Лицензия
 
+BYDLO — Bypass Your Digital Limitations Online<br>
+Copyright (C) 2026 endercodezz и участники проекта BYDLO
+
 BYDLO распространяется по [GNU General Public License v3.0 или более поздней](LICENSE).
 Сторонние компоненты сохраняют свои лицензии — см. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 

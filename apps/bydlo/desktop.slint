@@ -1083,6 +1083,7 @@ export component Desktop inherits Window {
                     }
                     Rectangle { height: 1px; background: root.line; }
                     SectionLabel { text: @tr("About BYDLO · {}", root.app-version); color: root.muted; }
+                    Text { text: @tr("© 2026 endercodezz and BYDLO contributors. Free software under GPL-3.0, without any warranty."); color: root.ink; wrap: word-wrap; }
                     if root.nix-update != "" : Text { text: root.nix-update; color: root.ink; wrap: word-wrap; }
                     Text { text: @tr("Thanks to {}", "SagerNet, XTLS, Amnezia, OpenVPN, bol-van, Flowseal, TgWsProxy, Slint"); color: root.ink; wrap: word-wrap; }
                     if !root.preview : Action { label: @tr("Quit"); ink: root.ink; outlined: true; activate => { root.quit(); } }
