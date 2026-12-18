@@ -1,8 +1,7 @@
-//! Optional components. Only the embedded catalog can select an archive or its digest.
-use crate::{
-    network::{Client, Purpose, RequestError, Transport, Trigger},
-    storage::Settings,
-};
+//! Bundled components (ADR-0013). Only the embedded catalog can select an archive or its digest.
+//! The release archive carries every component of its platform under `components/`; it is verified
+//! against the catalog and unpacked into the data directory before the first start. Nothing is
+//! ever downloaded.
 pub use bydlo_core::engine::Engine;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -37,8 +36,6 @@ pub enum Error {
     Archive,
     #[error("component storage unavailable")]
     Storage(#[from] io::Error),
-    #[error(transparent)]
-    Download(#[from] RequestError),
 }
 
 #[derive(Debug, Deserialize)]
@@ -141,6 +138,11 @@ impl Binary {
     }
 }
 
+/// Directory of the running program: the root of the unpacked release archive.
+pub fn bundle_dir() -> Option<PathBuf> {
+    std::env::current_exe().ok()?.parent().map(Path::to_owned)
+}
+
 fn host() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
@@ -158,15 +160,6 @@ impl Component {
     pub fn package(&self) -> &Package {
         &self.package
     }
-    pub fn download<T: Transport>(
-        &self,
-        data: &Path,
-        client: &mut Client<T>,
-        settings: &Settings,
-    ) -> Result<Binary, Error> {
-        self.package.download(data, client, settings)
-    }
-
     pub fn engine(&self) -> Engine {
         self.engine
     }
@@ -396,25 +389,30 @@ impl Package {
             Binary::Managed(path)
         })
     }
-    /// Explicit install only. Network and offline inputs share the same verification.
-    pub fn download<T: Transport>(
-        &self,
-        data: &Path,
-        client: &mut Client<T>,
-        settings: &Settings,
-    ) -> Result<Binary, Error> {
-        if self.built {
-            // Only the release archive carries it; its URL is not published.
-            return Err(Error::Unsupported);
+    /// The unpacked bundled release, unpacking it from the archive next to the program first.
+    /// A custom path is used as is and never verified (ADR-0013).
+    pub fn bundled(&self, data: &Path, custom: Option<&Path>) -> Result<Binary, Error> {
+        match self.resolve(data, custom) {
+            Err(Error::Missing) if custom.is_none() => {
+                let bundle = bundle_dir().ok_or(Error::Missing)?;
+                self.install_offline(data, &bundle)
+            }
+            result => result,
         }
-        let bytes = client.request(Trigger::User(Purpose::Component), settings, self.url())?;
-        self.install(data, bytes.expose())
     }
+    /// Whether the release archive next to the program carries this component.
+    pub fn is_bundled(&self) -> bool {
+        bundle_dir().is_some_and(|dir| dir.join("components").join(self.filename()).is_file())
+    }
+    /// Verify and unpack a release archive's copy. A missing archive is [`Error::Missing`].
     pub fn install_offline(&self, data: &Path, bundle: &Path) -> Result<Binary, Error> {
         self.install_file(data, &bundle.join("components").join(self.filename()))
     }
     pub fn install_file(&self, data: &Path, path: &Path) -> Result<Binary, Error> {
-        let file = File::open(path)?;
+        let file = match File::open(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(Error::Missing),
+            file => file?,
+        };
         let mut bytes = Vec::new();
         file.take(self.size() + 1).read_to_end(&mut bytes)?;
         self.install(data, &bytes)

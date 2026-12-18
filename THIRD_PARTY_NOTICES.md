@@ -37,11 +37,12 @@ Helper на Linux управляет маршрутами и правилами 
 | [Wintun 0.14.1](https://www.wintun.net/) в составе amneziawg-go для Windows, `wintun.dll` без изменений | [Prebuilt Binaries License](https://git.zx2c4.com/wintun/tree/prebuilt-binaries-license.txt), текст в архиве как `LICENSE-Wintun` |
 | [Стратегии Flowseal 2.0.0](https://github.com/Flowseal/zapret-discord-youtube/tree/2.0.0) | [MIT](https://github.com/Flowseal/zapret-discord-youtube/blob/2.0.0/LICENSE.txt) |
 
-Офлайн-комплект содержит исходники движков в `sources/` и тексты лицензий в `licenses/`.
+Архив релиза содержит все движки платформы ([ADR-0013](docs/adr/0013-bundled-engines.md)), их исходники в `sources/`
+и тексты лицензий в `licenses/`.
 OpenVPN распространяется по GPL-2.0: BYDLO не изменяет его файлы и берёт их из подписанного
 MSI OpenVPN Inc. без запуска установщика. Предложение исходного кода выполняется по
 [ADR-0003](docs/adr/0003-engine-delivery.md): исходный архив `openvpn-2.7.10.tar.gz` с SHA-256
-из [components.lock.json](components/components.lock.json) кладётся в `sources/` офлайн-комплекта,
+из [components.lock.json](components/components.lock.json) кладётся в `sources/` архива релиза Windows,
 ссылка на него указана в таблице выше. Для MSI исходники компонентов перечислены в
 [openvpn-build](https://github.com/OpenVPN/openvpn-build).
 В комплекте Xray для Windows также есть [Wintun](https://www.wintun.net/) и его лицензия.

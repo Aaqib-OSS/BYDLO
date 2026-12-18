@@ -38,9 +38,15 @@ with `gh workflow run` / a pushed branch and read its logs; it never runs those 
 
 ### Agent workflow (not the user launch instructions)
 
-Before any .NET / NuGet / Python / Cargo command, load `scripts/env.ps1` or `scripts/env.sh`.
-Keep `BYDLO_SAFE_DEV=1` throughout agent work. For every UI / flow run, explicitly pass `--mock`
-(or set `BYDLO_MOCK=1`); do not rely on a saved preference. Build and run isolated tests only.
+**Agents never build or test locally.** No `cargo build` / `check` / `clippy` / `test` / `run`,
+no `scripts/check.*`, no Gradle, no app launches on the developer's machine. Every build and test runs in
+GitHub Actions: push the task branch, open the PR and read the results of `rust.yml` (and the other
+workflows) with `gh`. Fix failures from the CI logs. Formatting without compiling (`cargo fmt`) and
+reading or editing files stay allowed locally.
+
+Before any .NET / NuGet / Python / Cargo command that is still allowed, load `scripts/env.ps1` or
+`scripts/env.sh`. Keep `BYDLO_SAFE_DEV=1` throughout agent work. Workflows that run the UI or flows use
+`--mock` (or `BYDLO_MOCK=1`); never rely on a saved preference.
 Never execute the user commands that clear the safety flags as part of agent verification.
 
 ### Manual user launch
@@ -94,6 +100,8 @@ Dependency direction (ADR-0001): `apps → bydlo-runtime → bydlo-platform, byd
   memory to the user profile, create files in system directories, or delete foreign files/caches without explicit permission.
 
 ## 3. Build & check
+
+Agents do not run these commands: they push and let CI run them (section 0). They are for people and for CI.
 
 ```bash
 source scripts/env.sh
@@ -178,4 +186,4 @@ The model is defined in `docs/adr/0007-git-and-review.md`.
 Only these are allowed: skills `.claude/skills/<name>/SKILL.md`, hooks `.claude/hooks/`,
 registration `.claude/settings.json`, inventory `.claude/README.md`.
 Never create `.agents`, `.codex`, `.cursor` or similar directories.
-Hooks must never start engines, touch the network configuration or do anything risky.
+Hooks must never start engines, touch the network configuration, build the project or do anything risky.
