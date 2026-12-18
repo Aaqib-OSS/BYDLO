@@ -28,7 +28,7 @@ netlink-packet-core = "0.9"
 netlink-packet-route = "0.34"
 netlink-sys = "0.9"
 # SIGTERM before SIGKILL, so the engine removes what it set up itself. Already in the tree.
-rustix = { version = "1", features = ["process"] }
+rustix = { version = "1", features = ["process", "net"] }
 zbus = "5"
 
 [target.'cfg(windows)'.dependencies]
