@@ -25,6 +25,8 @@ let
   # derivation so Nix also verifies the selected archive before bundling it.
   awg = lock.amneziawg.assets.${platform};
   awgName = lib.last (lib.splitString "/" awg.url);
+  pins = lib.importJSON ../components/amneziawg-go/pins.json;
+  fetchInput = pin: fetchurl { inherit (pin) url sha256; };
   awgArchive =
     runCommand awgName
       {
@@ -32,14 +34,18 @@ let
           go
           python3
         ];
-        SSL_CERT_FILE = "${cacert}/etc/ssl/certs/ca-bundle.crt";
         outputHashMode = "flat";
         outputHashAlgo = "sha256";
         outputHash = awg.sha256;
       }
       ''
         export HOME="$TMPDIR"
-        mkdir -p components/amneziawg-go
+        # Go needs plain PEM certificates for the toolchain and module downloads.
+        export SSL_CERT_FILE="${cacert}/etc/ssl/certs/ca-no-trust-rules-bundle.crt"
+        mkdir -p components/amneziawg-go archives
+        # Seed build.py's verified download cache with Nix fixed-output inputs.
+        cp ${fetchInput pins.source} archives/source.tar.gz
+        cp ${fetchInput pins.wintun} archives/wintun.zip
         cp ${../components/amneziawg-go/build.py} components/amneziawg-go/build.py
         cp ${../components/amneziawg-go/pins.json} components/amneziawg-go/pins.json
         cp ${../components/components.lock.json} components/components.lock.json
