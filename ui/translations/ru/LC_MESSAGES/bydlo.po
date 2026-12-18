@@ -573,6 +573,10 @@ msgid "Enter a colour as #RRGGBB, for example #1B6EF3."
 msgstr "Введите цвет в виде #RRGGBB, например #1B6EF3."
 
 msgctxt "Desktop"
+msgid "Xray does not connect to VLESS without TLS on a public server. Use sing-box or a profile with TLS or REALITY."
+msgstr "Xray не подключается к VLESS без TLS на публичный сервер. Используйте sing-box или профиль с TLS или REALITY."
+
+msgctxt "Desktop"
 msgid "Connected · whole device"
 msgstr "Подключено · всё устройство"
 

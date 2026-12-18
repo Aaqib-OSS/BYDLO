@@ -38,6 +38,7 @@ export enum Notice {
     zapret-failed,
     language-switch-failed,
     autostart-failed,
+    xray-plain-vless,
     version-mismatch,
 }
 
@@ -332,6 +333,7 @@ export component Desktop inherits Window {
         || notice == Notice.connection-failed || notice == Notice.proxy-recovery-required
         || notice == Notice.protocol-unsupported || notice == Notice.helper-required
         || notice == Notice.awg-missing || notice == Notice.openvpn-missing || notice == Notice.driver-required
+        || notice == Notice.xray-plain-vless
         || notice == Notice.version-mismatch;
     private property <bool> informational: notice == Notice.entries-skipped || notice == Notice.link-copied
         || notice == Notice.duplicate-profiles || notice == Notice.profiles-added || notice == Notice.driver-installed;
@@ -416,6 +418,7 @@ export component Desktop inherits Window {
         if notice == Notice.zapret-failed { return @tr("Zapret did not start. Install the helper and turn off device mode."); }
         if notice == Notice.autostart-failed { return @tr("Could not change the login entry."); }
         if notice == Notice.language-switch-failed { return @tr("Could not switch language."); }
+        if notice == Notice.xray-plain-vless { return @tr("Xray does not connect to VLESS without TLS on a public server. Use sing-box or a profile with TLS or REALITY."); }
         if notice == Notice.version-mismatch { return @tr("The helper or a component does not match this BYDLO version. Reinstall BYDLO and the helper."); }
         return "";
     }
