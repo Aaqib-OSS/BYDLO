@@ -38,6 +38,7 @@ export enum Notice {
     zapret-failed,
     language-switch-failed,
     autostart-failed,
+    xray-plain-vless,
 }
 
 export struct AccentPreset {
@@ -305,7 +306,8 @@ export component Desktop inherits Window {
     out property <bool> connection-error: notice == Notice.engine-missing || notice == Notice.safety-lock
         || notice == Notice.connection-failed || notice == Notice.proxy-recovery-required
         || notice == Notice.protocol-unsupported || notice == Notice.helper-required
-        || notice == Notice.awg-missing || notice == Notice.openvpn-missing || notice == Notice.driver-required;
+        || notice == Notice.awg-missing || notice == Notice.openvpn-missing || notice == Notice.driver-required
+        || notice == Notice.xray-plain-vless;
     private property <bool> informational: notice == Notice.entries-skipped || notice == Notice.link-copied
         || notice == Notice.duplicate-profiles || notice == Notice.profiles-added || notice == Notice.driver-installed;
     private property <bool> failed: phase == Phase.idle && connection-error;
@@ -394,6 +396,7 @@ export component Desktop inherits Window {
         if notice == Notice.zapret-failed { return @tr("Zapret did not start. Install the helper and turn off device mode."); }
         if notice == Notice.autostart-failed { return @tr("Could not change the login entry."); }
         if notice == Notice.language-switch-failed { return @tr("Could not switch language."); }
+        if notice == Notice.xray-plain-vless { return @tr("Xray does not connect to VLESS without TLS on a public server. Use sing-box or a profile with TLS or REALITY."); }
         return "";
     }
     VerticalLayout {
