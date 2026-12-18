@@ -167,8 +167,13 @@ fn additions<'a>(
 
 impl Profiles {
     pub fn load(store: &Store) -> Result<Self, ProfileError> {
-        Self::read_or_append(store, bydlo_platform::OsKeyring, None, None)
-            .map(|(profiles, _)| profiles)
+        Self::load_with(store, bydlo_platform::OsKeyring)
+    }
+    pub(crate) fn load_with(
+        store: &Store,
+        keys: impl bydlo_platform::KeyStore,
+    ) -> Result<Self, ProfileError> {
+        Self::read_or_append(store, keys, None, None).map(|(profiles, _)| profiles)
     }
 
     pub fn import(
@@ -177,11 +182,20 @@ impl Profiles {
         data: Subscription,
         active: Option<usize>,
     ) -> Result<(Self, usize), ProfileError> {
+        self.import_with(store, bydlo_platform::OsKeyring, data, active)
+    }
+    pub(crate) fn import_with(
+        &self,
+        store: &Store,
+        keys: impl bydlo_platform::KeyStore,
+        data: Subscription,
+        active: Option<usize>,
+    ) -> Result<(Self, usize), ProfileError> {
         let pinned = match active {
             Some(i) => Some((i, self.0.get(i).ok_or(ProfileError::Changed)?.as_ref())),
             None => None,
         };
-        Self::read_or_append(store, bydlo_platform::OsKeyring, Some(data), pinned)
+        Self::read_or_append(store, keys, Some(data), pinned)
     }
 
     fn read_or_append(
@@ -215,6 +229,11 @@ impl Profiles {
             items.extend(new);
         }
         Ok((Self(items.into_iter().map(Arc::new).collect()), index))
+    }
+
+    /// Unlocked profiles, for the `.bydlo` export only.
+    pub(crate) fn items(&self) -> impl Iterator<Item = &ImportedProfile> {
+        self.0.iter().map(Arc::as_ref)
     }
 
     /// Keep credentials and free-form transport settings out of UI labels.

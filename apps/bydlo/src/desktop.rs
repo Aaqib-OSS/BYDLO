@@ -3,6 +3,7 @@ mod import;
 #[cfg(test)]
 mod tests;
 mod tools;
+mod transfer;
 mod vpn;
 
 use crate::tray::{self, Action, MenuState};
@@ -292,6 +293,7 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
 
     let vpn = Rc::new(RefCell::new(Vpn::default()));
     import::bind(&ui, vpn.clone(), store.clone())?;
+    transfer::bind(&ui, vpn.clone(), store.clone());
     let client = Client::online(policy).ok();
     let log = client.as_ref().map(Client::request_log).unwrap_or_default();
     vpn.borrow_mut().log = log.clone();

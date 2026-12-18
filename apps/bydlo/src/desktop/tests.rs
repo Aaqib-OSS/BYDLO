@@ -369,6 +369,21 @@ fn mock_desktop_session() {
     assert_eq!((add.size().width, add.size().height), (48., 48.));
     ui.set_page(2);
     snapshot(&ui, 29, 380., 720.);
+    // .bydlo transfer sheets (#700): export form and import preview.
+    ui.set_transfer_step(1);
+    snapshot(&ui, 40, 380., 720.);
+    ui.set_transfer_preview(
+        std::rc::Rc::new(slint::VecModel::from(vec![
+            slint::SharedString::from("Helsinki · SOCKS"),
+            slint::SharedString::from("Tokyo · VLESS"),
+        ]))
+        .into(),
+    );
+    ui.set_transfer_has_appearance(true);
+    ui.set_transfer_step(3);
+    snapshot(&ui, 41, 600., 640.);
+    ui.invoke_cancel_transfer();
+    ui.set_transfer_step(0);
     ui.set_page(0);
     ui.global::<super::generated::Metrics>().set_touch(false);
     // Any accent colour (#680): live edits wait for six digits, Enter

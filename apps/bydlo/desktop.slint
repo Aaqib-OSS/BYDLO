@@ -38,6 +38,10 @@ export enum Notice {
     zapret-failed,
     language-switch-failed,
     autostart-failed,
+    transfer-exported,
+    transfer-invalid,
+    transfer-newer,
+    transfer-write-failed,
     xray-plain-vless,
     version-mismatch,
 }
@@ -338,7 +342,8 @@ export component Desktop inherits Window {
         || notice == Notice.xray-plain-vless
         || notice == Notice.version-mismatch;
     private property <bool> informational: notice == Notice.entries-skipped || notice == Notice.link-copied
-        || notice == Notice.duplicate-profiles || notice == Notice.profiles-added || notice == Notice.driver-installed;
+        || notice == Notice.duplicate-profiles || notice == Notice.profiles-added || notice == Notice.driver-installed
+        || notice == Notice.transfer-exported;
     private property <bool> failed: phase == Phase.idle && connection-error;
     private property <color> danger: dark ? #ff9189 : #aa322a;
     private property <color> pending: dark ? #e5bc77 : #925908;
@@ -358,6 +363,17 @@ export component Desktop inherits Window {
     in-out property <bool> login-open;
     in property <bool> driver-busy;
     private property <bool> consent-open;
+    // .bydlo transfer sheet: 0 closed, 1 export, 2 import password, 3 import preview.
+    in-out property <int> transfer-step;
+    in property <bool> transfer-busy;
+    in property <bool> transfer-wrong;
+    in property <[string]> transfer-preview;
+    in property <bool> transfer-has-appearance;
+    callback export-transfer(string, bool);
+    callback import-transfer();
+    callback open-transfer(string);
+    callback apply-transfer(bool);
+    callback cancel-transfer();
     callback toggle();
     callback restore-network();
     in property <RecoveryState> recovery-state;
@@ -433,6 +449,10 @@ export component Desktop inherits Window {
         if notice == Notice.zapret-failed { return @tr("Zapret did not start. Install the helper and turn off device mode."); }
         if notice == Notice.autostart-failed { return @tr("Could not change the login entry."); }
         if notice == Notice.language-switch-failed { return @tr("Could not switch language."); }
+        if notice == Notice.transfer-exported { return @tr("Profiles exported."); }
+        if notice == Notice.transfer-invalid { return @tr("This is not a BYDLO transfer file, or it is damaged."); }
+        if notice == Notice.transfer-newer { return @tr("This file was made by a newer BYDLO. Update BYDLO first."); }
+        if notice == Notice.transfer-write-failed { return @tr("Cannot write the file. Choose another folder."); }
         if notice == Notice.xray-plain-vless { return @tr("Xray does not connect to VLESS without TLS on a public server. Use sing-box or a profile with TLS or REALITY."); }
         if notice == Notice.version-mismatch { return @tr("The helper or a component does not match this BYDLO version. Reinstall BYDLO and the helper."); }
         return "";
@@ -984,6 +1004,26 @@ export component Desktop inherits Window {
                     }
                     if root.show-journal : Text { text: root.journal == "" ? @tr("No requests") : root.journal; color: root.ink; wrap: word-wrap; }
                     Rectangle { height: 1px; background: root.line; }
+                    SectionLabel { text: @tr("Transfer"); color: root.muted; }
+                    Text {
+                        text: (root.mock || root.safe) ? @tr("Transfer is disabled in this mode.")
+                            : @tr("Move every profile to another device in one encrypted .bydlo file.");
+                        color: root.muted; wrap: word-wrap; font-size: 13px;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px; alignment: start;
+                        Action {
+                            label: @tr("Export to file…"); ink: root.highlight; outlined: self.enabled;
+                            enabled: !root.mock && !root.safe && !root.transfer-busy && !root.loading;
+                            activate => { root.transfer-step = 1; }
+                        }
+                        Action {
+                            label: @tr("Import from file…"); ink: root.highlight; outlined: self.enabled;
+                            enabled: !root.mock && !root.safe && !root.transfer-busy && !root.loading;
+                            activate => { root.import-transfer(); }
+                        }
+                    }
+                    Rectangle { height: 1px; background: root.line; }
                     SectionLabel { text: @tr("About BYDLO · {}", root.app-version); color: root.muted; }
                     Text { text: @tr("Thanks to {}", "SagerNet, XTLS, Amnezia, OpenVPN, bol-van, Flowseal, TgWsProxy, Slint"); color: root.ink; wrap: word-wrap; }
                     if !root.preview : Action { label: @tr("Quit"); ink: root.ink; outlined: true; activate => { root.quit(); } }
@@ -1071,6 +1111,108 @@ export component Desktop inherits Window {
                                 root.install-driver();
                             }
                             user.text = ""; password.text = "";
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Sheet for .bydlo export and import (ADR-0014).
+    if root.transfer-step != 0 : Rectangle {
+        x: 0px; y: 0px; width: root.width; height: root.height;
+        background: #000000.with-alpha(0.45);
+        TouchArea { }
+        transfer-box := Rectangle {
+            width: min(root.width - 32px, 440px);
+            height: transfer-sheet.preferred-height;
+            background: root.dark ? root.canvas.brighter(0.45) : #ffffff;
+            border-color: root.line; border-width: 1px; border-radius: 8px;
+            property <bool> exporting: root.transfer-step == 1;
+            property <bool> strong: first.text.character-count >= 8;
+            property <bool> matching: !self.exporting || first.text == second.text;
+            transfer-sheet := VerticalLayout {
+                padding: 18px; spacing: 12px;
+                Text {
+                    text: root.transfer-step == 1 ? @tr("Export profiles") : @tr("Import profiles");
+                    color: root.ink; font-size: 16px; font-weight: 600;
+                }
+                if root.transfer-step == 1 : Text {
+                    text: @tr("The file contains every profile with its keys and passwords. Anyone who has the file and its password can use them. Keep the password separate from the file.");
+                    color: root.muted; wrap: word-wrap; font-size: 13px;
+                }
+                if root.transfer-step == 2 : Text {
+                    text: @tr("Enter the password that was set during export.");
+                    color: root.muted; wrap: word-wrap; font-size: 13px;
+                }
+                first := LineEdit {
+                    visible: root.transfer-step != 3; height: root.transfer-step != 3 ? self.preferred-height : 0px;
+                    enabled: !root.transfer-busy;
+                    placeholder-text: @tr("Password"); input-type: InputType.password;
+                }
+                second := LineEdit {
+                    visible: root.transfer-step == 1; height: root.transfer-step == 1 ? self.preferred-height : 0px;
+                    enabled: !root.transfer-busy;
+                    placeholder-text: @tr("Repeat password"); input-type: InputType.password;
+                }
+                if root.transfer-step == 1 && first.text != "" && !transfer-box.strong : Text {
+                    text: @tr("Use at least 8 characters.");
+                    color: root.danger; wrap: word-wrap; font-size: 13px;
+                }
+                if root.transfer-step == 1 && second.text != "" && !transfer-box.matching : Text {
+                    text: @tr("The passwords do not match.");
+                    color: root.danger; wrap: word-wrap; font-size: 13px;
+                }
+                if root.transfer-step == 2 && root.transfer-wrong : Text {
+                    text: @tr("Wrong password, or the file is damaged.");
+                    color: root.danger; wrap: word-wrap; font-size: 13px;
+                }
+                if root.transfer-step == 3 : Text {
+                    text: root.transfer-preview.length == 0 ? @tr("The file has no profiles.")
+                        : @tr("Profiles in the file: {}. Existing profiles are kept; identical ones are skipped.", root.transfer-preview.length);
+                    color: root.muted; wrap: word-wrap; font-size: 13px;
+                }
+                if root.transfer-step == 3 : ScrollView {
+                    height: min(180px, root.transfer-preview.length * 22px + 4px);
+                    VerticalLayout {
+                        for item in root.transfer-preview : Text {
+                            text: item; color: root.ink; font-size: 13px; height: 22px; overflow: elide;
+                        }
+                    }
+                }
+                appearance := SwitchRow {
+                    visible: root.transfer-step == 1 || (root.transfer-step == 3 && root.transfer-has-appearance);
+                    height: self.visible ? self.preferred-height : 0px;
+                    label: root.transfer-step == 1 ? @tr("Include theme and accent") : @tr("Apply theme and accent from the file");
+                    ink: root.ink; accent: root.accent-color;
+                }
+                if root.transfer-busy : Text {
+                    text: @tr("Working…"); color: root.highlight; font-size: 13px;
+                }
+                HorizontalLayout {
+                    spacing: 8px; alignment: end;
+                    Action {
+                        width: 110px; label: @tr("Dialog" => "Cancel"); ink: root.ink;
+                        enabled: !root.transfer-busy;
+                        activate => {
+                            root.cancel-transfer();
+                            root.transfer-step = 0;
+                            first.text = ""; second.text = ""; appearance.checked = false;
+                        }
+                    }
+                    Action {
+                        width: 130px; ink: root.highlight; outlined: self.enabled;
+                        label: root.transfer-step == 1 ? @tr("Export…") : root.transfer-step == 2 ? @tr("Open") : @tr("Import");
+                        enabled: !root.transfer-busy && (root.transfer-step == 1 ? transfer-box.strong && transfer-box.matching
+                            : root.transfer-step == 2 ? first.text != "" : root.transfer-preview.length > 0);
+                        activate => {
+                            if root.transfer-step == 1 {
+                                root.export-transfer(first.text, appearance.checked);
+                            } else if root.transfer-step == 2 {
+                                root.open-transfer(first.text);
+                            } else {
+                                root.apply-transfer(appearance.checked);
+                            }
+                            first.text = ""; second.text = ""; appearance.checked = false;
                         }
                     }
                 }

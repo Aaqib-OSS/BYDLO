@@ -569,6 +569,98 @@ msgid "Enter a colour as #RRGGBB, for example #1B6EF3."
 msgstr "Введите цвет в виде #RRGGBB, например #1B6EF3."
 
 msgctxt "Desktop"
+msgid "Profiles exported."
+msgstr "Профили экспортированы."
+
+msgctxt "Desktop"
+msgid "This is not a BYDLO transfer file, or it is damaged."
+msgstr "Это не файл переноса BYDLO, или он повреждён."
+
+msgctxt "Desktop"
+msgid "This file was made by a newer BYDLO. Update BYDLO first."
+msgstr "Файл создан более новой версией BYDLO. Сначала обновите BYDLO."
+
+msgctxt "Desktop"
+msgid "Cannot write the file. Choose another folder."
+msgstr "Не удалось записать файл. Выберите другую папку."
+
+msgctxt "Desktop"
+msgid "Transfer"
+msgstr "Перенос"
+
+msgctxt "Desktop"
+msgid "Transfer is disabled in this mode."
+msgstr "Перенос отключён в этом режиме."
+
+msgctxt "Desktop"
+msgid "Move every profile to another device in one encrypted .bydlo file."
+msgstr "Перенесите все профили на другое устройство одним зашифрованным файлом .bydlo."
+
+msgctxt "Desktop"
+msgid "Export to file…"
+msgstr "Экспорт в файл…"
+
+msgctxt "Desktop"
+msgid "Import from file…"
+msgstr "Импорт из файла…"
+
+msgctxt "Desktop"
+msgid "Export profiles"
+msgstr "Экспорт профилей"
+
+msgctxt "Desktop"
+msgid "The file contains every profile with its keys and passwords. Anyone who has the file and its password can use them. Keep the password separate from the file."
+msgstr "Файл содержит все профили с ключами и паролями. Любой, у кого есть файл и его пароль, сможет ими пользоваться. Храните пароль отдельно от файла."
+
+msgctxt "Desktop"
+msgid "Enter the password that was set during export."
+msgstr "Введите пароль, заданный при экспорте."
+
+msgctxt "Desktop"
+msgid "Repeat password"
+msgstr "Повторите пароль"
+
+msgctxt "Desktop"
+msgid "Use at least 8 characters."
+msgstr "Не меньше 8 символов."
+
+msgctxt "Desktop"
+msgid "The passwords do not match."
+msgstr "Пароли не совпадают."
+
+msgctxt "Desktop"
+msgid "Wrong password, or the file is damaged."
+msgstr "Неверный пароль, или файл повреждён."
+
+msgctxt "Desktop"
+msgid "The file has no profiles."
+msgstr "В файле нет профилей."
+
+msgctxt "Desktop"
+msgid "Profiles in the file: {}. Existing profiles are kept; identical ones are skipped."
+msgstr "Профилей в файле: {}. Имеющиеся профили сохранятся, совпадающие будут пропущены."
+
+msgctxt "Desktop"
+msgid "Include theme and accent"
+msgstr "Добавить тему и акцент"
+
+msgctxt "Desktop"
+msgid "Apply theme and accent from the file"
+msgstr "Применить тему и акцент из файла"
+
+msgctxt "Desktop"
+msgid "Working…"
+msgstr "Выполняется…"
+
+msgctxt "Desktop"
+msgid "Export…"
+msgstr "Экспорт…"
+
+msgctxt "Desktop"
+msgid "Import"
+msgstr "Импортировать"
+
+msgctxt "Desktop"
 msgid "system proxy"
 msgstr "системный прокси"
 
