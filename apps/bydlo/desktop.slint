@@ -369,6 +369,10 @@ export component Desktop inherits Window {
     in property <bool> transfer-wrong;
     in property <[string]> transfer-preview;
     in property <bool> transfer-has-appearance;
+    // Desktop: real profiles only (not Mock or Safe Dev). Android: the share sheet as well.
+    in property <bool> transfer-available;
+    in property <bool> share-available;
+    callback share-transfer(string, bool);
     callback export-transfer(string, bool);
     callback import-transfer();
     callback open-transfer(string);
@@ -1006,7 +1010,7 @@ export component Desktop inherits Window {
                     Rectangle { height: 1px; background: root.line; }
                     SectionLabel { text: @tr("Transfer"); color: root.muted; }
                     Text {
-                        text: (root.mock || root.safe) ? @tr("Transfer is disabled in this mode.")
+                        text: !root.transfer-available ? @tr("Transfer is disabled in this mode.")
                             : @tr("Move every profile to another device in one encrypted .bydlo file.");
                         color: root.muted; wrap: word-wrap; font-size: 13px;
                     }
@@ -1014,12 +1018,12 @@ export component Desktop inherits Window {
                         spacing: 8px; alignment: start;
                         Action {
                             label: @tr("Export to file…"); ink: root.highlight; outlined: self.enabled;
-                            enabled: !root.mock && !root.safe && !root.transfer-busy && !root.loading;
+                            enabled: root.transfer-available && !root.transfer-busy && !root.loading;
                             activate => { root.transfer-step = 1; }
                         }
                         Action {
                             label: @tr("Import from file…"); ink: root.highlight; outlined: self.enabled;
-                            enabled: !root.mock && !root.safe && !root.transfer-busy && !root.loading;
+                            enabled: root.transfer-available && !root.transfer-busy && !root.loading;
                             activate => { root.import-transfer(); }
                         }
                     }
@@ -1191,7 +1195,7 @@ export component Desktop inherits Window {
                 HorizontalLayout {
                     spacing: 8px; alignment: end;
                     Action {
-                        width: 110px; label: @tr("Dialog" => "Cancel"); ink: root.ink;
+                        width: root.share-available ? 90px : 110px; label: @tr("Dialog" => "Cancel"); ink: root.ink;
                         enabled: !root.transfer-busy;
                         activate => {
                             root.cancel-transfer();
@@ -1199,8 +1203,16 @@ export component Desktop inherits Window {
                             first.text = ""; second.text = ""; appearance.checked = false;
                         }
                     }
+                    if root.transfer-step == 1 && root.share-available : Action {
+                        width: 100px; ink: root.highlight; label: @tr("Share…");
+                        enabled: !root.transfer-busy && transfer-box.strong && transfer-box.matching;
+                        activate => {
+                            root.share-transfer(first.text, appearance.checked);
+                            first.text = ""; second.text = ""; appearance.checked = false;
+                        }
+                    }
                     Action {
-                        width: 130px; ink: root.highlight; outlined: self.enabled;
+                        width: root.share-available ? 116px : 130px; ink: root.highlight; outlined: self.enabled;
                         label: root.transfer-step == 1 ? @tr("Export…") : root.transfer-step == 2 ? @tr("Open") : @tr("Import");
                         enabled: !root.transfer-busy && (root.transfer-step == 1 ? transfer-box.strong && transfer-box.matching
                             : root.transfer-step == 2 ? first.text != "" : root.transfer-preview.length > 0);

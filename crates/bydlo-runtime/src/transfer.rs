@@ -3,7 +3,7 @@
 //! imported profiles through the regular import path. No network, no logging of paths,
 //! passwords or contents.
 use crate::{
-    desktop::{ProfileError, Profiles},
+    profiles::{ProfileError, Profiles},
     storage::{Accent, Settings, Store, Theme, atomic},
 };
 use bydlo_core::{
@@ -49,6 +49,26 @@ pub(crate) fn export_with(
     password: &Secret<String>,
     with_appearance: bool,
 ) -> Result<usize, Error> {
+    let (bytes, count) = seal_with(store, keys, password, with_appearance)?;
+    atomic(path, &bytes).map_err(|_| Error::File)?;
+    Ok(count)
+}
+
+/// Seal every saved profile into the bytes of a `.bydlo` file and count the profiles. For
+/// platforms that write through a document provider instead of a path (Android).
+pub fn seal(
+    store: &Store,
+    password: &Secret<String>,
+    with_appearance: bool,
+) -> Result<(Vec<u8>, usize), Error> {
+    seal_with(store, OsKeyring, password, with_appearance)
+}
+fn seal_with(
+    store: &Store,
+    keys: impl KeyStore,
+    password: &Secret<String>,
+    with_appearance: bool,
+) -> Result<(Vec<u8>, usize), Error> {
     if password.expose().chars().count() < MIN_PASSWORD {
         return Err(FormatError::WeakPassword.into());
     }
@@ -70,8 +90,7 @@ pub(crate) fn export_with(
     getrandom::fill(&mut salt).map_err(|_| Error::Random)?;
     getrandom::fill(&mut nonce).map_err(|_| Error::Random)?;
     let bytes = transfer::seal(&contents, password, Cost::default(), salt, nonce)?;
-    atomic(path, &bytes).map_err(|_| Error::File)?;
-    Ok(contents.profiles.len())
+    Ok((bytes, contents.profiles.len()))
 }
 
 /// Read and authenticate a file. Nothing is written until [`apply`].
@@ -80,8 +99,12 @@ pub fn open(path: &Path, password: &Secret<String>) -> Result<Contents, Error> {
     File::open(path)
         .and_then(|file| file.take(IMPORT_BYTES as u64 + 1).read_to_end(&mut bytes))
         .map_err(|_| Error::File)?;
-    let bytes = zeroize::Zeroizing::new(bytes);
-    Ok(transfer::open(&bytes, password)?)
+    open_bytes(&zeroize::Zeroizing::new(bytes), password)
+}
+
+/// Authenticate and validate the bytes of a `.bydlo` file read from a document provider.
+pub fn open_bytes(bytes: &[u8], password: &Secret<String>) -> Result<Contents, Error> {
+    Ok(transfer::open(bytes, password)?)
 }
 
 /// Outcome of [`apply`].
@@ -190,6 +213,10 @@ fn clone_profile(p: &bydlo_core::profile::ImportedProfile) -> bydlo_core::profil
         options: Secret::new(p.options.expose().clone()),
     }
 }
+
+/// Android document provider: open, save and share `.bydlo` files (ADR-0014).
+#[cfg(target_os = "android")]
+pub use bydlo_platform::android::documents;
 
 #[cfg(test)]
 mod tests;

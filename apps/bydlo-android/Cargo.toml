@@ -12,6 +12,9 @@ crate-type = ["cdylib"]
 [dependencies]
 bydlo-runtime.workspace = true
 slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "renderer-software"] }
+# Already in the workspace through bydlo-runtime: worker results and clearing file bytes.
+tokio = { version = "1", features = ["sync"] }
+zeroize = "1"
 
 [target.'cfg(target_os = "android")'.dependencies]
 slint = { version = "1.19.1", default-features = false, features = ["backend-android-activity-06"] }
@@ -20,6 +23,7 @@ slint = { version = "1.19.1", default-features = false, features = ["backend-and
 slint-build = "1.19.1"
 
 [dev-dependencies]
+tempfile = "3"
 i-slint-backend-testing = { version = "1.19.1", features = ["renderer-software"] }
 
 [lints]

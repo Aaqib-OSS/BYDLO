@@ -71,6 +71,15 @@ pub fn init() -> Result<(), KeyringUnavailable> {
     Ok(())
 }
 
+/// Call a `byte[] name(byte[])` method of the activity.
+pub(super) fn call(method: &JNIStr, input: &[u8]) -> Result<Vec<u8>, KeyringUnavailable> {
+    CONTEXT
+        .get()
+        .ok_or(KeyringUnavailable)?
+        .activity
+        .call(method, input)
+}
+
 pub(crate) fn files_directory() -> Option<PathBuf> {
     CONTEXT.get().map(|context| context.files.clone())
 }

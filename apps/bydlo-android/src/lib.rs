@@ -20,6 +20,36 @@ mod generated {
 }
 use generated::{Desktop, Phase, ProfileRow};
 
+mod transfer;
+
+/// Saved profiles and `.bydlo` transfer (ADR-0014). The preview connects only the mock
+/// engine, but it keeps imported profiles in the app's private storage with the secret store
+/// key in Android Keystore. Returns the timer that must live as long as the window.
+#[cfg(target_os = "android")]
+fn storage(
+    ui: &Desktop,
+    store: bydlo_runtime::storage::Store,
+    documents: std::rc::Rc<dyn transfer::Documents>,
+) -> Option<slint::Timer> {
+    use bydlo_runtime::profiles::Profiles;
+    let profiles = match Profiles::load(&store) {
+        Ok(profiles) => profiles,
+        Err(_) => {
+            ui.set_notice(generated::Notice::ProfileStorageFailed);
+            return None;
+        }
+    };
+    if profiles.labels().next().is_some() {
+        transfer::show_profiles(ui, &profiles);
+    }
+    Some(transfer::bind(
+        ui,
+        std::sync::Arc::new(store),
+        std::rc::Rc::new(RefCell::new(profiles)),
+        documents,
+    ))
+}
+
 fn preview(policy: SafetyPolicy) -> Result<Desktop, slint::PlatformError> {
     if policy.engine_mode() != EngineMode::Mock {
         return Err(slint::PlatformError::Other("Mock Mode required".into()));
@@ -76,10 +106,14 @@ fn android_main(app: slint::android::AndroidApp) {
     if slint::android::init(app).is_err() {
         return;
     }
-    // Storage and the secret store report their own errors when opened; the Mock preview
-    // does not open them yet.
-    let _ = bydlo_runtime::init_android();
+    // Storage and the secret store report their own errors when opened.
+    let ready = bydlo_runtime::init_android().is_ok();
     if let Ok(ui) = preview(SafetyPolicy::from_process()) {
+        let store = ready
+            .then(bydlo_runtime::storage::Store::local)
+            .and_then(Result::ok);
+        let _timer =
+            store.and_then(|store| storage(&ui, store, std::rc::Rc::new(transfer::Activity)));
         let _ = ui.run();
     }
 }
@@ -90,15 +124,23 @@ mod tests {
     use super::*;
     use slint::platform::{PointerEventButton, WindowEvent};
 
+    /// One testing backend for every test of this crate.
+    pub(crate) fn platform() {
+        use i_slint_backend_testing::{TestingBackend, TestingBackendOptions};
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            slint::platform::set_platform(Box::new(TestingBackend::new(TestingBackendOptions {
+                mock_time: true,
+                threading: false,
+                renderer_name: Some("software".into()),
+            })))
+            .unwrap();
+        });
+    }
+
     #[test]
     fn preview_requires_mock_and_navigates_while_connected() {
-        use i_slint_backend_testing::{TestingBackend, TestingBackendOptions};
-        slint::platform::set_platform(Box::new(TestingBackend::new(TestingBackendOptions {
-            mock_time: true,
-            threading: false,
-            renderer_name: Some("software".into()),
-        })))
-        .unwrap();
+        platform();
         assert!(preview(SafetyPolicy::from_sources(|_| None, [] as [&str; 0])).is_err());
         let ui = preview(SafetyPolicy::from_sources(|_| None, ["--mock"])).unwrap();
         ui.window().set_size(slint::LogicalSize::new(390., 780.));
@@ -124,5 +166,7 @@ mod tests {
         }
         ui.invoke_toggle();
         assert_eq!(ui.get_phase(), Phase::Idle);
+        transfer::tests::opened_files_start_the_password_step_and_save_results_end_the_export();
+        transfer::tests::bound_sheet_opens_the_picker_and_polls_events();
     }
 }
