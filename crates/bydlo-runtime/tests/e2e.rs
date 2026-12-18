@@ -241,6 +241,27 @@ fn free_port() -> std::io::Result<u16> {
         .port())
 }
 
+fn server_port_for(protocol: &str) -> std::io::Result<u16> {
+    if !matches!(protocol, "shadowsocks" | "hysteria2" | "tuic") {
+        return free_port();
+    }
+    // Windows can reserve different port ranges for UDP and TCP. Let the OS
+    // choose a UDP port and, for Shadowsocks, check TCP on that same port.
+    let mut retries = 16;
+    loop {
+        let udp = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let addr = udp.local_addr()?;
+        if protocol != "shadowsocks" {
+            return Ok(addr.port());
+        }
+        match std::net::TcpListener::bind(addr) {
+            Ok(_) => return Ok(addr.port()),
+            Err(err) if retries == 0 => return Err(err),
+            Err(_) => retries -= 1,
+        }
+    }
+}
+
 /// Offline check of every case: the link imports and BYDLO generates a config.
 fn generate_all() -> Result<(), String> {
     for case in cases() {
@@ -593,7 +614,7 @@ async fn run_case(
     case: &Case,
     target: u16,
 ) -> Result<(), String> {
-    let server_port = free_port().map_err(|e| e.to_string())?;
+    let server_port = server_port_for(case.name).map_err(|e| e.to_string())?;
     let server = start_server(singbox, data, case, "127.0.0.1", server_port)?;
     wait_listening(server_port, matches!(case.name, "hysteria2" | "tuic")).await;
 
