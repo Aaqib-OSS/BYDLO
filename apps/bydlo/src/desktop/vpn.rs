@@ -1,10 +1,11 @@
 use super::{
-    Desktop, Notice, Phase,
+    Desktop, Notice, Phase, RecoveryState,
     import::{Import, PendingLogin, update_profiles},
 };
 use bydlo_runtime::{
     desktop::{self, Profiles, Session, SessionStats},
     engines::{Error, State},
+    recovery::{self, Report, Resource},
     safety::SafetyPolicy,
     storage::Store,
 };
@@ -14,6 +15,7 @@ use tokio::runtime::Runtime;
 
 pub(super) fn bind(ui: &Desktop, policy: SafetyPolicy, state: Rc<RefCell<Vpn>>, store: Arc<Store>) {
     openvpn_actions(ui, policy, state.clone(), store.clone());
+    restore_action(ui, policy);
     let weak = ui.as_weak();
     ui.on_toggle(move || {
         if let Some(ui) = weak.upgrade() {
@@ -166,6 +168,70 @@ fn openvpn_actions(ui: &Desktop, policy: SafetyPolicy, vpn: Rc<RefCell<Vpn>>, st
     });
 }
 
+/// Settings → Restore network (#592): replay this user's unfinished BYDLO journals only.
+/// The runtime refuses while a session holds the lease, so an active session is never touched.
+fn restore_action(ui: &Desktop, policy: SafetyPolicy) {
+    let weak = ui.as_weak();
+    ui.on_restore_network(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        if ui.get_recovery_state() == RecoveryState::Running || ui.get_phase() != Phase::Idle {
+            return;
+        }
+        show_recovery(&ui, RecoveryState::Running, &Report::default());
+        let weak = weak.clone();
+        tokio::task::spawn_blocking(move || {
+            let result = recovery::restore_network(policy);
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                let (state, report) = recovery_outcome(result);
+                show_recovery(&ui, state, &report);
+                let finished = matches!(state, RecoveryState::Done | RecoveryState::Nothing);
+                if finished
+                    && report.retry.is_empty()
+                    && ui.get_notice() == Notice::ProxyRecoveryRequired
+                {
+                    ui.set_notice(Notice::None);
+                }
+            });
+        });
+    });
+}
+
+fn recovery_outcome(result: Result<Report, recovery::Error>) -> (RecoveryState, Report) {
+    match result {
+        Ok(report)
+            if report.restored.is_empty()
+                && report.skipped.is_empty()
+                && report.retry.is_empty() =>
+        {
+            (RecoveryState::Nothing, report)
+        }
+        Ok(report) => (RecoveryState::Done, report),
+        Err(recovery::Error::Active) => (RecoveryState::Active, Report::default()),
+        Err(recovery::Error::Invalid) => (RecoveryState::Invalid, Report::default()),
+        Err(recovery::Error::Unavailable) => (RecoveryState::Disabled, Report::default()),
+        Err(_) => (RecoveryState::Failed, Report::default()),
+    }
+}
+
+fn show_recovery(ui: &Desktop, state: RecoveryState, report: &Report) {
+    let codes = |items: &[Resource]| -> slint::ModelRc<i32> {
+        let codes: Vec<i32> = items
+            .iter()
+            .map(|resource| match resource {
+                Resource::Proxy => 0,
+                Resource::Dns => 1,
+                Resource::Route => 2,
+                Resource::Tun => 3,
+            })
+            .collect();
+        Rc::new(slint::VecModel::from(codes)).into()
+    };
+    ui.set_recovery_restored(codes(&report.restored));
+    ui.set_recovery_skipped(codes(&report.skipped));
+    ui.set_recovery_retry(codes(&report.retry));
+    ui.set_recovery_state(state);
+}
+
 fn format_bytes(value: Option<u64>) -> String {
     let Some(bytes) = value else {
         return "—".into();
@@ -189,6 +255,30 @@ fn format_bytes(value: Option<u64>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recovery_outcome_separates_restored_skipped_and_retry() {
+        assert_eq!(
+            recovery_outcome(Ok(Report::default())).0,
+            RecoveryState::Nothing
+        );
+        let (state, report) = recovery_outcome(Ok(Report {
+            restored: vec![Resource::Proxy],
+            skipped: vec![Resource::Dns],
+            retry: vec![Resource::Tun],
+        }));
+        assert_eq!(state, RecoveryState::Done);
+        assert_eq!(report.retry, [Resource::Tun]);
+        for (error, state) in [
+            (recovery::Error::Active, RecoveryState::Active),
+            (recovery::Error::Invalid, RecoveryState::Invalid),
+            (recovery::Error::Unavailable, RecoveryState::Disabled),
+            (recovery::Error::Storage, RecoveryState::Failed),
+            (recovery::Error::Pending, RecoveryState::Failed),
+        ] {
+            assert_eq!(recovery_outcome(Err(error)).0, state);
+        }
+    }
+
     #[test]
     fn unavailable_traffic_is_distinct_from_zero() {
         assert_eq!(format_bytes(None), "—");

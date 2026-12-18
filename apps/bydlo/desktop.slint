@@ -46,6 +46,9 @@ export struct AccentPreset {
     dark: color,
 }
 
+/// Result of Settings → Restore network (#592). Resources: 0 proxy, 1 DNS, 2 route, 3 TUN.
+export enum RecoveryState { none, running, done, nothing, active, failed, invalid, disabled }
+
 export struct ProfileRow {
     name: string,
     protocol: string,
@@ -332,6 +335,19 @@ export component Desktop inherits Window {
     in property <bool> driver-busy;
     private property <bool> consent-open;
     callback toggle();
+    callback restore-network();
+    in property <RecoveryState> recovery-state;
+    in property <[int]> recovery-restored;
+    in property <[int]> recovery-skipped;
+    in property <[int]> recovery-retry;
+    pure function resource-names(items: [int]) -> string {
+        // Slint has no join; at most four resources exist.
+        let name = [@tr("system proxy"), @tr("DNS"), @tr("routes"), @tr("TUN interface")];
+        return (items.length > 0 ? name[items[0]] : "")
+            + (items.length > 1 ? ", " + name[items[1]] : "")
+            + (items.length > 2 ? ", " + name[items[2]] : "")
+            + (items.length > 3 ? ", " + name[items[3]] : "");
+    }
     callback login-submit(string, string);
     callback login-cancel();
     callback install-driver();
@@ -373,7 +389,7 @@ export component Desktop inherits Window {
         if notice == Notice.preferences-save-failed { return @tr("Could not save preferences."); }
         if notice == Notice.telegram-unavailable { return @tr("Telegram proxy unavailable."); }
         if notice == Notice.link-copied { return @tr("Link copied."); }
-        if notice == Notice.proxy-recovery-required { return @tr("Proxy recovery required. Run bydlo settings restore-network."); }
+        if notice == Notice.proxy-recovery-required { return @tr("Network recovery required. Open Settings → Restore network."); }
         if notice == Notice.profile-limit { return @tr("Profile limit reached."); }
         if notice == Notice.vault-locked { return @tr("Cannot unlock profiles. Check the system keyring."); }
         if notice == Notice.profile-recovery-required { return @tr("Profile recovery required. The original files are unchanged."); }
@@ -905,6 +921,29 @@ export component Desktop inherits Window {
                             enabled: !root.driver-busy && root.openvpn-version != "" && root.phase == Phase.idle && !root.mock && !root.safe;
                             activate => { root.consent-open = true; }
                         }
+                    }
+                    Rectangle { height: 1px; background: root.line; }
+                    SectionLabel { text: @tr("Network recovery"); color: root.muted; }
+                    Text {
+                        text: @tr("Undo proxy, DNS, route and TUN changes left by an interrupted BYDLO session. Changes made later by you or other VPN clients are kept.");
+                        color: root.muted; wrap: word-wrap; font-size: 13px;
+                    }
+                    Action {
+                        label: root.recovery-state == RecoveryState.running ? @tr("Restoring…") : @tr("Restore network");
+                        ink: root.highlight; outlined: self.enabled;
+                        enabled: root.recovery-state != RecoveryState.running && root.phase == Phase.idle && !root.preview;
+                        activate => { root.restore-network(); }
+                    }
+                    if root.recovery-state != RecoveryState.none && root.recovery-state != RecoveryState.running : VerticalLayout {
+                        spacing: 2px;
+                        if root.recovery-state == RecoveryState.nothing : Text { text: @tr("Nothing to restore."); color: root.ink; wrap: word-wrap; }
+                        if root.recovery-state == RecoveryState.active : Text { text: @tr("A BYDLO session is active. Nothing was changed."); color: root.ink; wrap: word-wrap; }
+                        if root.recovery-state == RecoveryState.failed : Text { text: @tr("Recovery failed. Nothing was lost: try again."); color: root.danger; wrap: word-wrap; }
+                        if root.recovery-state == RecoveryState.invalid : Text { text: @tr("The recovery journal is damaged or from another version. It was kept unchanged."); color: root.danger; wrap: word-wrap; }
+                        if root.recovery-state == RecoveryState.disabled : Text { text: @tr("Recovery is disabled in this mode."); color: root.muted; wrap: word-wrap; }
+                        if root.recovery-restored.length > 0 : Text { text: @tr("Restored: {}", root.resource-names(root.recovery-restored)); color: root.ink; wrap: word-wrap; }
+                        if root.recovery-skipped.length > 0 : Text { text: @tr("Kept, changed after BYDLO: {}", root.resource-names(root.recovery-skipped)); color: root.ink; wrap: word-wrap; }
+                        if root.recovery-retry.length > 0 : Text { text: @tr("Not restored yet, try again: {}", root.resource-names(root.recovery-retry)); color: root.danger; wrap: word-wrap; }
                     }
                     Rectangle { height: 1px; background: root.line; }
                     SectionLabel { text: @tr("Privacy"); color: root.muted; }
