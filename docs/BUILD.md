@@ -110,8 +110,10 @@ cargo test --workspace --locked
 ## NixOS
 
 Flake в корне собирает пакет: `nix build` (или `nix build .#bydlo`), проверка — `nix flake check`.
-Модуль, DNS и обновление описаны в [NIXOS.md](NIXOS.md). В CI это делает
-[`nix.yml`](../.github/workflows/nix.yml): только сборка, helper и движки не запускаются.
+В `nix develop` доступны закреплённый Rust и библиотеки Slint, включены `BYDLO_SAFE_DEV` и `BYDLO_MOCK`.
+Для доступа к пакету как `pkgs.bydlo` добавьте `bydlo.overlays.default` в список `nixpkgs.overlays`.
+Модуль, DNS и обновление описаны в [NIXOS.md](NIXOS.md). В CI [`nix.yml`](../.github/workflows/nix.yml)
+собирает пакет и проверяет расположение и SHA-256 архивов на обеих архитектурах без запуска helper и движков.
 
 ## CI
 

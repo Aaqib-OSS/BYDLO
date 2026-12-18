@@ -448,6 +448,10 @@ msgid "About BYDLO · {}"
 msgstr "О программе BYDLO · {}"
 
 msgctxt "Desktop"
+msgid "Nix · To update, run nix flake update bydlo in your system configuration, then nixos-rebuild switch. For nix run, add --refresh."
+msgstr "Nix · Для обновления выполните nix flake update bydlo в каталоге конфигурации системы, затем nixos-rebuild switch. Для nix run добавьте --refresh."
+
+msgctxt "Desktop"
 msgid "Thanks to {}"
 msgstr "Благодарим {}"
 

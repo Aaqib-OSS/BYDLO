@@ -56,11 +56,9 @@ UID владельца берётся из `users.users.<имя>.uid`. Если 
 
 ## Что внутри пакета
 
-- `bin/bydlo` — приложение, `libexec/bydlo/bydlo-helper` — helper.
-- `libexec/bydlo/components/` — офлайн-комплект движков для helper (sing-box, Xray, zapret2): те же архивы,
-  URL и SHA-256, что в `components/components.lock.json`. AmneziaWG и OpenVPN в комплект не входят, потому что для них
-  на Linux ещё нет backend helper. Helper сам проверяет их и распаковывает в `/var/lib/bydlo-helper`, из
-  сети он ничего не скачивает. Без комплекта: `bydlo.packages.${system}.default.override { withComponents = false; }`.
+- `bin/bydlo` — ссылка на приложение в `libexec/bydlo/`. В этом же каталоге лежит `bydlo-helper`.
+- `libexec/bydlo/components/` — общий комплект архивов для приложения и helper, включая sing-box, Xray
+  и zapret2. Версии и SHA-256 закреплены в `components/components.lock.json`.
 - Ярлык `bydlo.desktop` и иконки в `share/icons/hicolor`.
 
 Helper проверяет, что его бинарник и все каталоги выше принадлежат root и закрыты для записи. `/nix/store`
@@ -83,15 +81,14 @@ Helper меняет DNS одним из двух способов ([COMPATIBILIT
 
 ## Компоненты и данные
 
-Приложение хранит настройки, профили и компоненты, установленные из сети или из архива, в каталоге данных
-пользователя (`$XDG_DATA_HOME/bydlo`, обычно `~/.local/share/bydlo`; переопределяется `BYDLO_DATA_DIR`),
-а не в `/nix/store`. Офлайн-комплект пакета в `libexec/bydlo/components` использует helper: он проверяет
-архивы по SHA-256 из lock-файла и распаковывает их в `/var/lib/bydlo-helper`. Сборка мусора Nix
-не затрагивает ни один из этих каталогов.
+При первом использовании движка приложение проверяет SHA-256 архива и распаковывает его в каталог данных
+пользователя (`$XDG_DATA_HOME/bydlo`, обычно `~/.local/share/bydlo`, переопределяется `BYDLO_DATA_DIR`).
+Helper проверяет архивы отдельно и распаковывает их в `/var/lib/bydlo-helper`. Запись в `/nix/store` не нужна.
 
 ## Обновление
 
-Приложение не обновляет себя. Обновляйте BYDLO как любой вход flake:
+В сборке Nix раздел «Настройки → О программе» показывает инструкцию без запроса в сеть.
+Приложение не обновляет себя. Если вход flake называется `bydlo`, выполните
 `nix flake update bydlo` в конфигурации системы и `nixos-rebuild switch`. Для `nix run` укажите ревизию или
 добавьте `--refresh`.
 

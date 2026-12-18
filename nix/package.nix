@@ -12,9 +12,6 @@
   fontconfig,
   libxkbcommon,
   wayland,
-  # Bundle the engine archives next to the helper. Without them device mode (TUN) is
-  # unavailable; proxy mode still installs components on an explicit user action.
-  withComponents ? true,
 }:
 let
   manifest = lib.importTOML ../Cargo.toml;
@@ -62,6 +59,7 @@ rustPlatform.buildRustPackage {
   ];
   # The test suite runs in rust.yml with the safety lock; the package only builds.
   doCheck = false;
+  env.BYDLO_NIX_PACKAGE = "1";
 
   nativeBuildInputs = [
     pkg-config
@@ -96,15 +94,13 @@ rustPlatform.buildRustPackage {
     })
   ];
 
-  # The helper lives in libexec with its offline bundle next to it (`components/`), as in
-  # the release archives. Every directory up to it is root-controlled in the Nix store.
+  # current_exe resolves the bin symlink. Both programs find the same read-only
+  # archives next to their executable and unpack them into separate data directories.
   postInstall = ''
-    install -Dm755 "$out/bin/bydlo-helper" "$out/libexec/bydlo/bydlo-helper"
-    rm "$out/bin/bydlo-helper"
-    ${lib.optionalString withComponents ''
-      mkdir -p "$out/libexec/bydlo/components"
-      cp -L ${components}/* "$out/libexec/bydlo/components/"
-    ''}
+    mkdir -p "$out/libexec/bydlo/components"
+    mv "$out/bin/bydlo" "$out/bin/bydlo-helper" "$out/libexec/bydlo/"
+    ln -s ../libexec/bydlo/bydlo "$out/bin/bydlo"
+    cp -L ${components}/* "$out/libexec/bydlo/components/"
     install -Dm644 ui/assets/bydlo.svg "$out/share/icons/hicolor/scalable/apps/bydlo.svg"
     install -Dm644 ui/assets/bydlo-256.png "$out/share/icons/hicolor/256x256/apps/bydlo.png"
     install -Dm644 THIRD_PARTY_NOTICES.md "$out/share/doc/bydlo/THIRD_PARTY_NOTICES.md"
@@ -112,10 +108,10 @@ rustPlatform.buildRustPackage {
 
   # A run path instead of a wrapper script: autostart records the real binary.
   postFixup = ''
-    patchelf --add-rpath "${lib.makeLibraryPath runtimeLibraries}" "$out/bin/bydlo"
+    patchelf --add-rpath "${lib.makeLibraryPath runtimeLibraries}" "$out/libexec/bydlo/bydlo"
   '';
 
-  passthru = { inherit components; };
+  passthru = { inherit components runtimeLibraries; };
 
   meta = {
     description = "One app. Every protocol: VPN and proxy client with a privileged helper";

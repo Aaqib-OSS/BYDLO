@@ -100,6 +100,13 @@ fn mock_desktop_session() {
     assert_eq!(ui.get_status(), "Disconnected");
     assert_eq!(ui.prefs(), imported);
     assert_eq!(ui.get_app_version(), bydlo_runtime::VERSION);
+    ui.set_nix_package(true);
+    assert!(ui.get_nix_update().contains("To update"));
+    ui.apply_language(Language::Ru).unwrap();
+    assert!(ui.get_nix_update().contains("Для обновления"));
+    ui.apply_language(Language::En).unwrap();
+    ui.set_nix_package(false);
+    assert!(ui.get_nix_update().is_empty());
     // #702: the mode switch, device-only protocols and platforms without TUN.
     let rows = |protocol: &str| -> slint::ModelRc<ProfileRow> {
         Rc::new(slint::VecModel::from(vec![ProfileRow {

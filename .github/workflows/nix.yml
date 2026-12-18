@@ -53,5 +53,11 @@ jobs:
           test -x "$out/bin/bydlo"
           test -x "$out/libexec/bydlo/bydlo-helper"
           test ! -e "$out/bin/bydlo-helper"
-          ls "$out/libexec/bydlo/components"
+          bundle=$(dirname "$(readlink -f "$out/bin/bydlo")")
+          test "$bundle" = "$out/libexec/bydlo"
+          for engine in sing-box xray zapret2; do
+            jq -er --arg id "$engine" --arg platform "linux-$(uname -m)" \
+              '.[$id].assets[$platform] | "\(.sha256)  \(.url | split("/") | last)"' \
+              components/components.lock.json | (cd "$bundle/components" && sha256sum -c -)
+          done
           test -f "$out/share/applications/bydlo.desktop"

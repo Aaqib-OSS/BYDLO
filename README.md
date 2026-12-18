@@ -38,7 +38,9 @@ OpenVPN), [Zapret](https://github.com/Flowseal/zapret-discord-youtube) и
 - 0.4.x получает только критические исправления до выхода 0.9.0.
 - Установщики, `.deb`, AppImage, пакеты Arch и flake для NixOS берите из [релизов](https://github.com/endercodezz/BYDLO/releases)
   или из ветки `legacy/0.4` (Nix: `nix run "github:endercodezz/BYDLO?ref=legacy/0.4"`).
-- Flake для 0.9 из `main` и модуль NixOS описаны в [docs/NIXOS.md](docs/NIXOS.md).
+- На NixOS запустите 0.9 командой `nix run github:endercodezz/BYDLO`. Для установки подключите
+  `bydlo.nixosModules.default` и задайте `programs.bydlo.enable = true;`.
+  [Настройка модуля и владельца helper](docs/NIXOS.md).
 - Файлы `notice.json` и `themes/` остаются в `main`, потому что установленные 0.4 читают их оттуда.
 
 ## Установка
