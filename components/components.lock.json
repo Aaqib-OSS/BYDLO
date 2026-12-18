@@ -100,6 +100,11 @@
   },
   "openvpn": {
     "version": "2.7.10",
+    "openssl": {
+      "version": "3.5.10",
+      "source": "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz",
+      "source_sha256": "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03"
+    },
     "source": "https://github.com/OpenVPN/openvpn/releases/download/v2.7.10/openvpn-2.7.10.tar.gz",
     "source_sha256": "0584613ade97a5ab67bf3e7b99feaaf6a70d50f8a2600a66cc32ed2458d64d63",
     "license": "GPL-2.0-only",

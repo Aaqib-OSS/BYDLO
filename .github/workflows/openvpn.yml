@@ -1,0 +1,27 @@
+name: OpenVPN macOS
+on:
+  pull_request:
+    paths:
+      - components/openvpn/**
+      - components/components.lock.json
+      - .github/workflows/openvpn.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  BYDLO_SAFE_DEV: "1"
+  BYDLO_MOCK: "1"
+jobs:
+  reproducible:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare builds from two clean directories
+        run: |
+          source scripts/env.sh
+          bash components/openvpn/build.sh
+          mv .tmp/inputs/openvpn-macos-aarch64.tar.gz .tmp/first.tar.gz
+          bash components/openvpn/build.sh
+          cmp .tmp/first.tar.gz .tmp/inputs/openvpn-macos-aarch64.tar.gz
