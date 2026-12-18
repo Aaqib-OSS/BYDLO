@@ -81,10 +81,6 @@ msgid "Link copied."
 msgstr "Ссылка скопирована."
 
 msgctxt "Desktop"
-msgid "Proxy recovery required. Run bydlo settings restore-network."
-msgstr "Выполните bydlo settings restore-network для восстановления прокси."
-
-msgctxt "Desktop"
 msgid "Profile limit reached."
 msgstr "Достигнут лимит профилей."
 
@@ -571,6 +567,74 @@ msgstr "Свой цвет"
 msgctxt "Desktop"
 msgid "Enter a colour as #RRGGBB, for example #1B6EF3."
 msgstr "Введите цвет в виде #RRGGBB, например #1B6EF3."
+
+msgctxt "Desktop"
+msgid "system proxy"
+msgstr "системный прокси"
+
+msgctxt "Desktop"
+msgid "DNS"
+msgstr "DNS"
+
+msgctxt "Desktop"
+msgid "routes"
+msgstr "маршруты"
+
+msgctxt "Desktop"
+msgid "TUN interface"
+msgstr "TUN-интерфейс"
+
+msgctxt "Desktop"
+msgid "Network recovery required. Open Settings → Restore network."
+msgstr "Нужно восстановить сеть. Откройте «Настройки → Восстановить сеть»."
+
+msgctxt "Desktop"
+msgid "Network recovery"
+msgstr "Восстановление сети"
+
+msgctxt "Desktop"
+msgid "Undo proxy, DNS, route and TUN changes left by an interrupted BYDLO session. Changes made later by you or other VPN clients are kept."
+msgstr "Отменяет изменения прокси, DNS, маршрутов и TUN, оставшиеся от прерванного сеанса BYDLO. Более поздние изменения — ваши или других VPN-клиентов — сохраняются."
+
+msgctxt "Desktop"
+msgid "Restoring…"
+msgstr "Восстановление…"
+
+msgctxt "Desktop"
+msgid "Restore network"
+msgstr "Восстановить сеть"
+
+msgctxt "Desktop"
+msgid "Nothing to restore."
+msgstr "Восстанавливать нечего."
+
+msgctxt "Desktop"
+msgid "A BYDLO session is active. Nothing was changed."
+msgstr "Сеанс BYDLO активен. Ничего не изменено."
+
+msgctxt "Desktop"
+msgid "Recovery failed. Nothing was lost: try again."
+msgstr "Восстановление не удалось. Ничего не потеряно: повторите попытку."
+
+msgctxt "Desktop"
+msgid "The recovery journal is damaged or from another version. It was kept unchanged."
+msgstr "Журнал восстановления повреждён или от другой версии. Он сохранён без изменений."
+
+msgctxt "Desktop"
+msgid "Recovery is disabled in this mode."
+msgstr "В этом режиме восстановление отключено."
+
+msgctxt "Desktop"
+msgid "Restored: {}"
+msgstr "Восстановлено: {}"
+
+msgctxt "Desktop"
+msgid "Kept, changed after BYDLO: {}"
+msgstr "Сохранено, изменено после BYDLO: {}"
+
+msgctxt "Desktop"
+msgid "Not restored yet, try again: {}"
+msgstr "Ещё не восстановлено, повторите: {}"
 
 msgctxt "Desktop"
 msgid "Xray does not connect to VLESS without TLS on a public server. Use sing-box or a profile with TLS or REALITY."
