@@ -35,7 +35,9 @@ mod generated {
     slint::include_modules!();
 }
 use bydlo_runtime::color::{self, Rgb};
-use generated::{AccentPreset, ComponentRow, Desktop, Language, Metrics, Notice, Phase};
+use generated::{
+    AccentPreset, ComponentRow, Desktop, Language, Metrics, Notice, Phase, RecoveryState,
+};
 
 impl Desktop {
     fn prefs(&self) -> Settings {
