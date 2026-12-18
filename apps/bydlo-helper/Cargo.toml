@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 anyhow = "1"
 bydlo-core.workspace = true
+bydlo-platform.workspace = true
 serde = { version = "1", features = ["derive"] }
 bydlo-ipc.workspace = true
 bydlo-runtime.workspace = true

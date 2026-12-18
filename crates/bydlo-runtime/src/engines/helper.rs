@@ -18,7 +18,7 @@ pub(super) enum Child {
 
 #[cfg(windows)]
 type Pipe = tokio::net::windows::named_pipe::NamedPipeClient;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 type Pipe = tokio::net::UnixStream;
 
 /// None when the helper is not installed.
@@ -58,7 +58,7 @@ async fn connect() -> Result<Option<Pipe>, Error> {
 
 /// None when the helper is not installed. Only a root server is trusted: the socket
 /// lives in root-owned `/run`, and the peer credentials must name UID 0.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 async fn connect() -> Result<Option<Pipe>, Error> {
     use bydlo_ipc::UNIX_SOCKET as SOCKET;
     ensure_process_allows(GuardedAction::PrivilegedOperation)?;
@@ -84,7 +84,7 @@ async fn connect() -> Result<Option<Pipe>, Error> {
 /// Engines the helper on this platform can run in device mode.
 fn allowed(engine: TunEngine) -> bool {
     match engine {
-        TunEngine::SingBox => true,
+        TunEngine::SingBox => !cfg!(target_os = "macos"),
         // Xray has no automatic routing; only the Linux helper routes for it.
         TunEngine::Xray => cfg!(target_os = "linux"),
         TunEngine::OpenVpn | TunEngine::AmneziaWg => cfg!(windows),
@@ -284,6 +284,52 @@ impl Process for Child {
                 task.await.map_err(|_| Error::Process)?
             }
         }
+    }
+}
+
+/// Keep the authenticated connection alive until the guardian releases it.
+#[cfg(target_os = "macos")]
+type ProxyMonitor = (oneshot::Sender<()>, JoinHandle<Result<(), Error>>);
+#[cfg(target_os = "macos")]
+#[derive(Default)]
+pub(super) struct MacProxy(Option<ProxyMonitor>);
+
+#[cfg(target_os = "macos")]
+impl guardian::Network for MacProxy {
+    async fn enable(&mut self, port: NonZeroU16) -> Result<(), Error> {
+        let pipe = timeout(Duration::from_secs(5), async {
+            let mut pipe = handshake().await?.ok_or(Error::HelperRequired)?;
+            match exchange(&mut pipe, Request::StartProxy { port }).await? {
+                Response::Done => Ok(pipe),
+                Response::Refused {
+                    reason: bydlo_ipc::Refusal::Busy,
+                } => Err(Error::Busy),
+                _ => Err(Error::Proxy),
+            }
+        })
+        .await
+        .map_err(|_| Error::Proxy)??;
+        let (stop, rx) = oneshot::channel();
+        self.0 = Some((
+            stop,
+            tokio::spawn(monitor(pipe, rx, Activity::Proxy, || Request::StopProxy {})),
+        ));
+        Ok(())
+    }
+
+    async fn lost(&mut self) {
+        if let Some((_, task)) = &mut self.0 {
+            let _ = task.await;
+            self.0 = None;
+        }
+    }
+
+    async fn rollback(&mut self) -> Result<(), Error> {
+        if let Some((stop, task)) = self.0.take() {
+            let _ = stop.send(());
+            task.await.map_err(|_| Error::Proxy)??;
+        }
+        Ok(())
     }
 }
 

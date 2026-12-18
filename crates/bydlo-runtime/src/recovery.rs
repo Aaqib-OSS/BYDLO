@@ -348,30 +348,35 @@ pub fn system_proxy_available() -> bool {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        cfg!(windows)
+        cfg!(any(windows, target_os = "macos"))
     }
 }
 
 /// Settings → Restore network. Never stop an active engine or reset the OS.
 pub fn restore_network(policy: SafetyPolicy) -> Result<Report, Error> {
     let report = ProxyLease::open(policy)?.restore()?;
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     {
         use crate::engines::{Error as EngineError, helper};
         let mut report = report;
+        let resource = if cfg!(target_os = "macos") {
+            Resource::Proxy
+        } else {
+            Resource::Tun
+        };
         match std::thread::Builder::new()
             .spawn(helper::restore)
             .ok()
             .and_then(|task| task.join().ok())
         {
-            Some(Ok(true)) => report.restored.push(Resource::Tun),
+            Some(Ok(true)) => report.restored.push(resource),
             Some(Ok(false)) => (),
             Some(Err(EngineError::Busy)) => return Err(Error::Active),
-            _ => report.retry.push(Resource::Tun),
+            _ => report.retry.push(resource),
         }
         Ok(report)
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     Ok(report)
 }
 

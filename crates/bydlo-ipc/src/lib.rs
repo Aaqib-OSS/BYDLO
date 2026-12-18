@@ -67,6 +67,11 @@ pub enum Request {
         config: Config,
     },
     StopTun {},
+    /// The helper selects the network service and fixes the address to loopback.
+    StartProxy {
+        port: std::num::NonZeroU16,
+    },
+    StopProxy {},
     /// One-time driver setup for an engine, after explicit consent in the app. Only
     /// OpenVPN DCO on Windows exists; every other engine and platform refuses it.
     InstallDriver {
@@ -113,6 +118,7 @@ pub enum Refusal {
 pub enum Activity {
     Idle,
     Tun,
+    Proxy,
     Zapret,
     Recovering,
 }
