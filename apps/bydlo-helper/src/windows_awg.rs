@@ -177,6 +177,67 @@ impl WindowsAwg {
         // SAFETY: the live child owns this handle, and a zero timeout never blocks.
         unsafe { WaitForSingleObject(child.as_raw_handle(), 0) != WAIT_TIMEOUT }
     }
+    /// Address, route and DNS state lives only as long as the owned Wintun adapter.
+    pub(super) fn configure_adapter(
+        name: &str,
+        addresses: &[Prefix],
+        routes: &[Prefix],
+        dns: &[IpAddr],
+    ) -> io::Result<()> {
+        ensure_process_allows(GuardedAction::PrivilegedOperation)?;
+        let luid = luid(name)?.ok_or(io::ErrorKind::NotFound)?;
+        let ipv4 = addresses.iter().any(|a| a.ip.is_ipv4());
+        let ipv6 = addresses.iter().any(|a| a.ip.is_ipv6());
+        for address in addresses {
+            let mut row = MIB_UNICASTIPADDRESS_ROW::default();
+            // SAFETY: row is a valid, writable MIB_UNICASTIPADDRESS_ROW.
+            unsafe { InitializeUnicastIpAddressEntry(&mut row) };
+            row.InterfaceLuid = NET_LUID_LH { Value: luid };
+            row.Address = sockaddr(address.ip);
+            row.OnLinkPrefixLength = address.bits;
+            row.DadState = IpDadStatePreferred;
+            match unsafe { CreateUnicastIpAddressEntry(&row) } {
+                NO_ERROR | ERROR_OBJECT_ALREADY_EXISTS => (),
+                code => return Err(io::Error::from_raw_os_error(code as i32)),
+            }
+        }
+        for (family, used) in [(AF_INET, ipv4), (AF_INET6, ipv6)] {
+            if used {
+                Self::metric(luid, family)?;
+            }
+        }
+        // Routes of a family without an address on this adapter cannot carry traffic.
+        for route in routes
+            .iter()
+            .filter(|r| if r.ip.is_ipv4() { ipv4 } else { ipv6 })
+        {
+            let row = route_row(*route, unspecified(route.ip), luid);
+            match unsafe { CreateIpForwardEntry2(&row) } {
+                NO_ERROR | ERROR_OBJECT_ALREADY_EXISTS => (),
+                code => return Err(io::Error::from_raw_os_error(code as i32)),
+            }
+        }
+        Self::dns(luid, dns, false)?;
+        Self::dns(luid, dns, true)
+    }
+
+    /// Read the original egress before the session installs any routes.
+    pub(super) fn uplink(&self, destination: IpAddr) -> io::Result<String> {
+        let route = self
+            .best_route(destination)?
+            .ok_or(io::ErrorKind::NotFound)?;
+        let id = NET_LUID_LH {
+            Value: route.interface,
+        };
+        let mut alias = [0u16; 257];
+        // SAFETY: the LUID and the IF_MAX_STRING_SIZE + 1 buffer live through the call.
+        check(unsafe { ConvertInterfaceLuidToAlias(&id, alias.as_mut_ptr(), alias.len()) })?;
+        let end = alias
+            .iter()
+            .position(|c| *c == 0)
+            .ok_or(io::ErrorKind::InvalidData)?;
+        String::from_utf16(&alias[..end]).map_err(|_| io::ErrorKind::InvalidData.into())
+    }
     fn metric(luid: u64, family: u16) -> io::Result<()> {
         let mut row = MIB_IPINTERFACE_ROW::default();
         // SAFETY: row is a valid, writable MIB_IPINTERFACE_ROW for each call.
@@ -328,41 +389,7 @@ impl Os for WindowsAwg {
         if self.running.as_ref().is_none_or(|job| job.name != name) {
             return Err(io::ErrorKind::NotFound.into());
         }
-        let luid = luid(name)?.ok_or(io::ErrorKind::NotFound)?;
-        let ipv4 = device.addresses.iter().any(|a| a.ip.is_ipv4());
-        let ipv6 = device.addresses.iter().any(|a| a.ip.is_ipv6());
-        for address in &device.addresses {
-            let mut row = MIB_UNICASTIPADDRESS_ROW::default();
-            // SAFETY: row is a valid, writable MIB_UNICASTIPADDRESS_ROW.
-            unsafe { InitializeUnicastIpAddressEntry(&mut row) };
-            row.InterfaceLuid = NET_LUID_LH { Value: luid };
-            row.Address = sockaddr(address.ip);
-            row.OnLinkPrefixLength = address.bits;
-            row.DadState = IpDadStatePreferred;
-            match unsafe { CreateUnicastIpAddressEntry(&row) } {
-                NO_ERROR | ERROR_OBJECT_ALREADY_EXISTS => (),
-                code => return Err(io::Error::from_raw_os_error(code as i32)),
-            }
-        }
-        for (family, used) in [(AF_INET, ipv4), (AF_INET6, ipv6)] {
-            if used {
-                Self::metric(luid, family)?;
-            }
-        }
-        // Routes of a family without an address on this adapter cannot carry traffic.
-        for route in device
-            .routes
-            .iter()
-            .filter(|r| if r.ip.is_ipv4() { ipv4 } else { ipv6 })
-        {
-            let row = route_row(*route, unspecified(route.ip), luid);
-            match unsafe { CreateIpForwardEntry2(&row) } {
-                NO_ERROR | ERROR_OBJECT_ALREADY_EXISTS => (),
-                code => return Err(io::Error::from_raw_os_error(code as i32)),
-            }
-        }
-        Self::dns(luid, &device.dns, false)?;
-        Self::dns(luid, &device.dns, true)
+        Self::configure_adapter(name, &device.addresses, &device.routes, &device.dns)
     }
     fn stop(&mut self, name: &str) -> io::Result<()> {
         ensure_process_allows(GuardedAction::PrivilegedOperation)?;

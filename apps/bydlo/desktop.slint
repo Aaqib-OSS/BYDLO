@@ -949,7 +949,7 @@ export component Desktop inherits Window {
                     }
                     Text {
                         text: root.device-mode-available
-                            ? @tr("Whole device routes all traffic through sing-box or Xray with the BYDLO helper service. AmneziaWG and OpenVPN always use it.")
+                            ? @tr("In Whole device mode, BYDLO automatically selects sing-box or Xray for your profile. This mode requires the helper. AmneziaWG and OpenVPN always use it.")
                             : @tr("Whole-device mode for sing-box and Xray is not available on this platform yet. Profiles connect as a proxy.");
                         color: root.muted; wrap: word-wrap; font-size: 12px;
                     }

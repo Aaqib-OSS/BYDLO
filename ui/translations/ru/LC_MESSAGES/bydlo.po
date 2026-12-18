@@ -781,8 +781,8 @@ msgid "Default mode: whole device (helper)"
 msgstr "Режим по умолчанию: всё устройство (helper)"
 
 msgctxt "Desktop"
-msgid "Whole device routes all traffic through sing-box or Xray with the BYDLO helper service. AmneziaWG and OpenVPN always use it."
-msgstr "«Всё устройство» направляет весь трафик через sing-box или Xray с помощью службы helper BYDLO. AmneziaWG и OpenVPN всегда работают так."
+msgid "In Whole device mode, BYDLO automatically selects sing-box or Xray for your profile. This mode requires the helper. AmneziaWG and OpenVPN always use it."
+msgstr "В режиме «Всё устройство» BYDLO автоматически выбирает sing-box или Xray для профиля. Нужна служба helper. AmneziaWG и OpenVPN всегда работают в этом режиме."
 
 msgctxt "Desktop"
 msgid "Whole-device mode for sing-box and Xray is not available on this platform yet. Profiles connect as a proxy."
