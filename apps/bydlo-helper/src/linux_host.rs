@@ -2,15 +2,15 @@
 //! systemd-resolved over D-Bus, `/etc/resolv.conf`, and the one engine child.
 //! Every write checks the process safety policy again, so a development shell with
 //! `BYDLO_SAFE_DEV=1` cannot change anything even through a misconfigured caller.
-use bydlo_core::{engine::Engine, profile::Secret};
+use bydlo_core::profile::Secret;
 use bydlo_helper::{
-    linux_net::{Cidr, DnsMode, Family, LinkDns, MAX_RESOLV_CONF, Route, Rule, System},
-    linux_tun::{Environment, Launcher, Linux},
+    linux_net::{Cidr, DnsMode, Family, LinkDns, MAX_RESOLV_CONF, Net, Route, Rule, System},
+    linux_tun::{Environment, Launcher, Linux, POLICY, vpn},
     network::Network,
 };
 use bydlo_ipc::TunEngine;
 use bydlo_runtime::{
-    components::Package,
+    components::{Id, Package},
     safety::{GuardedAction, SafetyPolicy, ensure_process_allows},
 };
 use netlink_packet_core::{
@@ -29,9 +29,10 @@ use std::{
     cell::Cell,
     io::{self, Write},
     net::IpAddr,
+    os::unix::net::{UnixListener, UnixStream},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::Mutex,
+    sync::{Mutex, mpsc},
     time::{Duration, Instant},
 };
 
@@ -75,6 +76,7 @@ struct Running {
     link: String,
     child: Mutex<Child>,
     _files: tempfile::TempDir,
+    control: Option<std::thread::JoinHandle<()>>,
 }
 
 pub(super) struct Host {
@@ -86,7 +88,10 @@ pub(super) struct Host {
 
 impl Launcher for Host {
     fn version(engine: TunEngine) -> Option<String> {
-        Package::current(kind(engine)?.into())
+        if engine == TunEngine::OpenVpn {
+            return openvpn_binary().ok().map(|_| "system".to_owned());
+        }
+        Package::current(kind(engine)?)
             .ok()
             .map(|c| c.version().to_owned())
     }
@@ -105,43 +110,50 @@ impl Launcher for Host {
         };
         Environment { ipv6, dns }
     }
-    fn spawn(&mut self, engine: TunEngine, link: &str, config: Secret<String>) -> io::Result<()> {
+    fn spawn(
+        &mut self,
+        engine: TunEngine,
+        link: &str,
+        config: Secret<String>,
+    ) -> io::Result<Vec<Net>> {
         ensure_process_allows(GuardedAction::StartEngine)?;
         if self.running.is_some() {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
-        let kind = kind(engine).ok_or(io::ErrorKind::Unsupported)?;
-        let component = Package::current(kind.into()).map_err(io::Error::other)?;
-        // A fresh directory prevents reuse of an unverified extracted binary.
         let files = tempfile::tempdir_in(&self.state)?;
+        if engine == TunEngine::OpenVpn {
+            return self.openvpn(link, config, files);
+        }
+        let component = Package::current(kind(engine).ok_or(io::ErrorKind::Unsupported)?)
+            .map_err(io::Error::other)?;
         let binary = component
             .install_offline(files.path(), &self.dir)
             .map_err(io::Error::other)?;
         let cwd = binary.path().parent().ok_or(io::ErrorKind::InvalidInput)?;
+        let mut cmd = Command::new(binary.path());
+        cmd.current_dir(cwd);
         let args: &[&str] = match engine {
             TunEngine::SingBox => &["run", "-c", "stdin"],
             TunEngine::Xray => &["run", "-config", "stdin:"],
-            TunEngine::AmneziaWg | TunEngine::OpenVpn => {
-                return Err(io::ErrorKind::Unsupported.into());
-            }
+            TunEngine::AmneziaWg => &["-f", link],
+            TunEngine::OpenVpn => return Err(io::ErrorKind::InvalidInput.into()),
         };
-        let mut child = Command::new(binary.path())
-            .args(args)
-            .current_dir(cwd)
-            .env_clear()
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?;
-        let mut input = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
-        self.running = Some(Running {
-            link: link.to_owned(),
-            child: Mutex::new(child),
-            _files: files,
-        });
-        // Bound pipe writes even if the child dies or never reads its input.
-        std::thread::Builder::new().spawn(move || input.write_all(config.expose().as_bytes()))?;
-        Ok(())
+        cmd.args(args);
+        if engine == TunEngine::AmneziaWg {
+            let path = Path::new("/var/run/amneziawg").join(format!("{link}.sock"));
+            if path.try_exists()? {
+                return Err(io::ErrorKind::AlreadyExists.into());
+            }
+            let pid = self.launch(cmd, link, files, None)?;
+            let mut socket = self.channel(pid, || UnixStream::connect(&path))?;
+            socket.set_read_timeout(Some(Duration::from_secs(2)))?;
+            ensure_process_allows(GuardedAction::PrivilegedOperation)?;
+            socket.write_all(config.expose().as_bytes())?;
+            bydlo_helper::awg::read_set_reply(socket)?;
+        } else {
+            self.launch(cmd, link, files, Some(config))?;
+        }
+        Ok(Vec::new())
     }
     fn child(&self) -> Option<String> {
         self.running.as_ref().map(|r| r.link.clone())
@@ -151,9 +163,14 @@ impl Launcher for Host {
             return Ok(true);
         };
         let mut child = running.child.lock().map_err(|_| io::ErrorKind::Other)?;
-        Ok(child.try_wait()?.is_some())
+        Ok(child.try_wait()?.is_some()
+            || running
+                .control
+                .as_ref()
+                .is_some_and(std::thread::JoinHandle::is_finished))
     }
     fn kill(&mut self) -> io::Result<()> {
+        ensure_process_allows(GuardedAction::PrivilegedOperation)?;
         let Some(running) = &self.running else {
             return Ok(());
         };
@@ -189,11 +206,181 @@ fn exited(child: &mut Child, limit: Duration) -> io::Result<bool> {
     Ok(true)
 }
 
-fn kind(engine: TunEngine) -> Option<Engine> {
+fn kind(engine: TunEngine) -> Option<Id> {
     match engine {
-        TunEngine::SingBox => Some(Engine::SingBox),
-        TunEngine::Xray => Some(Engine::Xray),
-        TunEngine::AmneziaWg | TunEngine::OpenVpn => None,
+        TunEngine::SingBox => Some(Id::SingBox),
+        TunEngine::Xray => Some(Id::Xray),
+        TunEngine::AmneziaWg => Some(Id::AmneziaWg),
+        TunEngine::OpenVpn => None,
+    }
+}
+
+fn openvpn_binary() -> io::Result<&'static Path> {
+    use std::os::unix::fs::PermissionsExt;
+    let path = Path::new(option_env!("BYDLO_OPENVPN_PATH").unwrap_or("/usr/sbin/openvpn"));
+    if !path.is_absolute() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    crate::install::ensure_root_owned(path)?;
+    let meta = path.symlink_metadata()?;
+    if !meta.is_file() || meta.permissions().mode() & 0o111 == 0 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(path)
+}
+
+impl Host {
+    fn launch(
+        &mut self,
+        mut cmd: Command,
+        link: &str,
+        files: tempfile::TempDir,
+        config: Option<Secret<String>>,
+    ) -> io::Result<rustix::process::Pid> {
+        ensure_process_allows(GuardedAction::StartEngine)?;
+        let mut child = cmd
+            .env_clear()
+            .stdin(if config.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let pid = rustix::process::Pid::from_child(&child);
+        let input = child.stdin.take();
+        // Publish the child before any fallible handshake so rollback can always reap it.
+        self.running = Some(Running {
+            link: link.to_owned(),
+            child: Mutex::new(child),
+            _files: files,
+            control: None,
+        });
+        if let Some(config) = config {
+            let mut input = input.ok_or(io::ErrorKind::BrokenPipe)?;
+            std::thread::Builder::new()
+                .spawn(move || input.write_all(config.expose().as_bytes()))?;
+        }
+        Ok(pid)
+    }
+
+    fn channel(
+        &self,
+        pid: rustix::process::Pid,
+        connect: impl Fn() -> io::Result<UnixStream>,
+    ) -> io::Result<UnixStream> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if self.exited()? {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            match connect() {
+                Ok(socket) => {
+                    let cred = rustix::net::sockopt::socket_peercred(&socket)?;
+                    if cred.pid != pid || !cred.uid.is_root() {
+                        return Err(io::ErrorKind::PermissionDenied.into());
+                    }
+                    socket.set_nonblocking(false)?;
+                    socket.set_write_timeout(Some(Duration::from_secs(2)))?;
+                    return Ok(socket);
+                }
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock
+                            | io::ErrorKind::NotFound
+                            | io::ErrorKind::ConnectionRefused
+                    ) =>
+                {
+                    std::thread::sleep(Duration::from_millis(25))
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Err(io::ErrorKind::TimedOut.into())
+    }
+
+    fn openvpn(
+        &mut self,
+        link: &str,
+        config: Secret<String>,
+        files: tempfile::TempDir,
+    ) -> io::Result<Vec<Net>> {
+        let path = files.path().join("management.sock");
+        let listener = UnixListener::bind(&path)?;
+        listener.set_nonblocking(true)?;
+        let full = !config
+            .expose()
+            .lines()
+            .take_while(|line| !line.starts_with('<'))
+            .any(|line| line == "route-nopull");
+        let mut cmd = Command::new(openvpn_binary()?);
+        cmd.current_dir(files.path())
+            .args([
+                "--config",
+                "stdin",
+                "--dev",
+                link,
+                "--dev-type",
+                "tun",
+                "--disable-dco",
+                "--ifconfig-noexec",
+                "--route-noexec",
+                "--script-security",
+                "0",
+                "--mark",
+                &POLICY.mark.to_string(),
+                "--management",
+            ])
+            .arg(&path)
+            .args([
+                "unix",
+                "--management-client",
+                "--management-hold",
+                "--management-up-down",
+                "--auth-retry",
+                "none",
+            ]);
+        let pid = self.launch(cmd, link, files, Some(config))?;
+        let mut socket = self.channel(pid, || listener.accept().map(|(s, _)| s))?;
+        ensure_process_allows(GuardedAction::PrivilegedOperation)?;
+        socket.write_all(b"state on\nhold release\n")?;
+        let (tx, rx) = mpsc::sync_channel(1);
+        let name = link.to_owned();
+        let env = Self::environment();
+        let reader = std::thread::Builder::new().spawn(move || {
+            use std::io::{BufRead, BufReader, Read};
+            let mut input = BufReader::new(socket);
+            let result = vpn::management(&mut input, &name, env, full);
+            let ok = result.is_ok();
+            if tx.send(result).is_err() || !ok {
+                return;
+            }
+            // Never reuse a previous lease after reconnect or renegotiated addresses.
+            let mut line = Vec::new();
+            loop {
+                line.clear();
+                if input
+                    .by_ref()
+                    .take(8192)
+                    .read_until(b'\n', &mut line)
+                    .is_err()
+                    || !line.ends_with(b"\n")
+                    || line.starts_with(b">UPDOWN:")
+                    || line.starts_with(b">STATE:")
+                    || line.starts_with(b">FATAL:")
+                {
+                    return;
+                }
+            }
+        })?;
+        self.running
+            .as_mut()
+            .ok_or(io::ErrorKind::BrokenPipe)?
+            .control = Some(reader);
+        rx.recv_timeout(Duration::from_secs(10))
+            .map_err(|_| io::ErrorKind::TimedOut)?
     }
 }
 
@@ -242,6 +429,7 @@ impl System for Host {
             up.header.index = index;
             up.header.flags = LinkFlags::Up;
             up.header.change_mask = LinkFlags::Up;
+            ensure_process_allows(GuardedAction::PrivilegedOperation)?;
             self.netlink.change(RouteNetlinkMessage::SetLink(up), 0)
         } else {
             self.netlink
@@ -261,8 +449,12 @@ impl System for Host {
                     && destination(m) == Some(route.destination.addr)
             }))
     }
-    fn table_used(&self, family: Family, table: u32) -> io::Result<bool> {
-        Ok(!self.routes(family, table)?.is_empty())
+    fn foreign_routes(&self, family: Family, table: u32, link: &str) -> io::Result<bool> {
+        let index = self.netlink.index(link)?.ok_or(io::ErrorKind::NotFound)?;
+        Ok(self
+            .routes(family, table)?
+            .iter()
+            .any(|m| !m.attributes.contains(&RouteAttribute::Oif(index))))
     }
     fn set_route(&mut self, route: &Route) -> io::Result<()> {
         ensure_process_allows(GuardedAction::PrivilegedOperation)?;

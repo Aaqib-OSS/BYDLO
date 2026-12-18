@@ -57,10 +57,18 @@ impl Connection<'_> {
         if config.needs_credentials() {
             return Err(Error::Config(generate::Error::Credentials));
         }
-        let package = Package::current(Id::OpenVpn).map_err(|_| Error::Unsupported)?;
+        let version = if cfg!(target_os = "linux") {
+            // The helper selects the root-controlled distribution package (ADR-0003).
+            "system".to_owned()
+        } else {
+            Package::current(Id::OpenVpn)
+                .map_err(|_| Error::Unsupported)?
+                .version()
+                .to_owned()
+        };
         Ok(TunRequest {
             engine: bydlo_ipc::TunEngine::OpenVpn,
-            version: package.version().to_owned(),
+            version,
             config: config.render(),
         })
     }
@@ -72,6 +80,7 @@ impl Connection<'_> {
             .map_err(|_| generate::Error::Protocol)?;
         if !cfg!(any(
             windows,
+            target_os = "linux",
             all(target_os = "macos", target_arch = "aarch64")
         )) {
             return Err(Error::Unsupported);

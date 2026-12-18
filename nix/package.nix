@@ -52,6 +52,7 @@ rustPlatform.buildRustPackage {
     ];
   };
 
+  env.BYDLO_OPENVPN_PATH = "${pkgs.openvpn}/bin/openvpn";
   cargoLock.lockFile = ../Cargo.lock;
   cargoBuildFlags = [
     "--package"

@@ -56,6 +56,11 @@ pub trait Backend {
     type Snapshot: Serialize + DeserializeOwned + Eq;
     fn resource(value: &Self::Snapshot) -> Resource;
     fn capture(&self, target: &Self::Snapshot) -> io::Result<Self::Snapshot>;
+    /// One additional batch for settings learned during startup (e.g. OpenVPN).
+    /// Read-only with respect to the OS. Each change uses the same durable journal.
+    fn negotiated(&mut self) -> Vec<Self::Snapshot> {
+        Vec::new()
+    }
     /// Return false on ownership mismatch. Compare again immediately before writing.
     fn replace(&mut self, expected: &Self::Snapshot, desired: &Self::Snapshot) -> io::Result<bool>;
 }
@@ -136,6 +141,11 @@ impl<B: Backend> Lease<B> {
         if self.checkpoint_pending || !self.journal.changes.is_empty() {
             return Err(Error::Pending);
         }
+        self.apply_batch(targets)?;
+        let negotiated = self.backend.negotiated();
+        self.apply_batch(negotiated)
+    }
+    fn apply_batch(&mut self, targets: Vec<B::Snapshot>) -> Result<(), Error> {
         for applied in targets {
             if let Err(error) = self.apply_one(applied) {
                 self.restore()?;
