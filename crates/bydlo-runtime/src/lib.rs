@@ -19,6 +19,8 @@ pub use bydlo_core::{VERSION, color, limits::IMPORT_BYTES};
 pub use bydlo_platform::android::init as init_android;
 pub mod desktop;
 #[cfg(not(target_os = "android"))]
+pub mod helper_setup;
+#[cfg(not(target_os = "android"))]
 pub mod migration;
 #[cfg(not(target_os = "android"))]
 pub mod network;

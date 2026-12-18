@@ -53,7 +53,7 @@ OpenVPN), [Zapret](https://github.com/Flowseal/zapret-discord-youtube) и
 | Debian 13, Ubuntu 24.04 и новее | `bydlo-<версия>-linux-x86_64.deb` |
 | Fedora, openSUSE | `bydlo-<версия>-linux-x86_64.rpm` |
 | Arch Linux | `bydlo-<версия>-linux-x86_64.pkg.tar.zst` |
-| Другие Linux | `bydlo-<версия>-linux-x86_64.AppImage`, только режим «Прокси» |
+| Другие Linux | `bydlo-<версия>-linux-x86_64.AppImage`, служба helper ставится из настроек |
 | NixOS | [flake](docs/NIXOS.md) |
 | macOS, Apple Silicon | `bydlo-<версия>-macos-aarch64.pkg`, вместе со службой helper |
 

@@ -124,6 +124,24 @@ async fn handshake() -> Result<Option<Pipe>, Error> {
     Ok(Some(pipe))
 }
 
+/// Wait until the newly registered service of this version answers. Runs on a blocking thread.
+#[cfg(target_os = "linux")]
+pub(crate) fn wait_ready() -> Result<(), Error> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| Error::Process)?;
+    rt.block_on(async {
+        timeout(Duration::from_secs(10), async {
+            while !matches!(handshake().await, Ok(Some(_))) {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .map_err(|_| Error::StartTimeout)
+    })
+}
+
 // Called by the synchronous settings action on a dedicated thread, including
 // when the caller already runs inside an async runtime.
 pub(crate) fn restore() -> Result<bool, Error> {

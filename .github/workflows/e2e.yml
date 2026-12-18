@@ -12,6 +12,7 @@ on:
       - "crates/bydlo-core/src/import.rs"
       - "crates/bydlo-runtime/src/engines/**"
       - "crates/bydlo-runtime/src/components.rs"
+      - "crates/bydlo-runtime/src/helper_setup.*"
       - "crates/bydlo-runtime/src/safety.rs"
       - "crates/bydlo-runtime/tests/e2e.rs"
       - "components/**"
@@ -231,3 +232,107 @@ jobs:
             cat "$RUNNER_TEMP/bydlo-target/server-8443.log" || true
           fi
           exit $status
+
+  # Settings → BYDLO Helper service of an AppImage (#690), with the real pkexec and systemd of
+  # the disposable runner. The service only listens on its socket: no engine starts and the
+  # runner's network is not changed.
+  appimage-helper:
+    name: e2e AppImage helper (systemd)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build the helper and the e2e binary
+        run: |
+          cargo build --locked -p bydlo-helper
+          bin=$(cargo test --locked -p bydlo-runtime --test e2e --no-run --message-format=json \
+            | jq -r 'select(.executable != null) | .executable')
+          echo "E2E_BIN=$bin" >> "$GITHUB_ENV"
+      - name: Install, update, refuse and remove
+        run: |
+          set -euxo pipefail
+          command -v pkexec || { sudo apt-get update; sudo apt-get install -y pkexec polkitd; }
+          # Nobody can answer a password prompt here.
+          echo 'polkit.addRule(function(action, subject) {
+            if (action.id == "org.freedesktop.policykit.exec" && subject.user == "'"$USER"'") {
+              return polkit.Result.YES;
+            }
+          });' | sudo tee /etc/polkit-1/rules.d/00-bydlo-e2e.rules > /dev/null
+          sudo systemctl restart polkit
+
+          appdir="$RUNNER_TEMP/AppDir"
+          app="$appdir/usr/lib/bydlo"
+          mkdir -p "$app/components"
+          cp "$E2E_BIN" "$app/bydlo"
+          cp target/debug/bydlo-helper "$app/"
+          cp components/components.lock.json "$app/components/"
+          setup() {
+            env -i PATH="$PATH" HOME="$HOME" GITHUB_ACTIONS=true BYDLO_E2E=1 \
+              APPDIR="$appdir" APPIMAGE="$RUNNER_TEMP/bydlo.AppImage" \
+              "$app/bydlo" --helper-setup "$1"
+          }
+          refused() { test "$(setup "$1")" = "$2"; }
+          unit=/etc/systemd/system/bydlo-helper.service
+          dir=/opt/bydlo-helper
+
+          # A directory that others can change is never used.
+          sudo chown root:root /opt
+          sudo chmod 0777 /opt
+          refused install Unavailable
+          test ! -e "$dir"
+          test ! -e "$unit"
+          sudo chmod 0755 /opt
+          # Default ACLs make new directories writable whatever the umask is.
+          command -v setfacl || sudo apt-get install -y acl
+          getfacl -p / /opt
+          sudo setfacl -d -m u::rwx,g::rwx,o::rwx /opt
+
+          setup install
+          systemctl is-active bydlo-helper.service
+          grep -F "ExecStart=\"$dir/bydlo-helper\" serve --owner $(id -u)" "$unit"
+          test "$(stat -c '%u:%g:%a' "$dir" "$dir/bydlo-helper" "$dir/components/components.lock.json" | xargs)" \
+            = "0:0:755 0:0:755 0:0:644"
+          cmp components/components.lock.json "$dir/components/components.lock.json"
+
+          # An update replaces every file and restarts the service.
+          before=$(systemctl show -p MainPID --value bydlo-helper.service)
+          sudo touch "$dir/stale"
+          setup install
+          test ! -e "$dir/stale"
+          test "$(systemctl show -p MainPID --value bydlo-helper.service)" != "$before"
+
+          # A damaged archive leaves the working service alone.
+          code=0
+          echo broken | sudo PKEXEC_UID="$(id -u)" /bin/sh -c \
+            "$(cat crates/bydlo-runtime/src/helper_setup.sh)" setup install 00 || code=$?
+          test "$code" = 12
+          systemctl is-active bydlo-helper.service
+
+          # Network changes that are not undone yet keep the helper.
+          journal=/var/lib/bydlo-helper/rollback.json
+          sudo systemctl stop bydlo-helper.service
+          echo '{"version":1,"changes":[{}]}' | sudo tee "$journal" > /dev/null
+          refused remove Failed
+          test -x "$dir/bydlo-helper"
+          sudo rm -f "$journal"
+          setup install
+
+          # The service of another installation is neither replaced nor removed.
+          sudo sed -i "s#$dir/#/usr/lib/bydlo/#" "$unit"
+          refused install Foreign
+          refused remove Foreign
+          sudo sed -i "s#/usr/lib/bydlo/#$dir/#" "$unit"
+
+          setup remove
+          test ! -e "$dir"
+          test ! -e "$unit"
+          test ! -e /run/bydlo-helper.sock
+          test -z "$(find /opt -maxdepth 1 -name '.bydlo-helper.*')"
+      - name: Service log
+        if: failure()
+        run: sudo journalctl --no-pager -u bydlo-helper.service -u polkit | tail -60

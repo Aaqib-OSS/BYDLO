@@ -169,5 +169,18 @@ sudo bydlo-helper install --owner "$(id -u)"
 ```
 
 Служба нужна для режима «Всё устройство», AmneziaWG, OpenVPN и Zapret и требует systemd. Удалить только службу можно
-командой `sudo bydlo-helper uninstall`; при удалении пакета она снимается сама. В AppImage helper нет, там работает
-режим «Прокси». На NixOS службу описывает [модуль](NIXOS.md).
+командой `sudo bydlo-helper uninstall`; при удалении пакета она снимается сама. Для AppImage
+смотрите [раздел ниже](#служба-helper-из-appimage), для NixOS — [модуль](NIXOS.md).
+
+### Служба helper из AppImage
+
+Откройте «Настройки → Служба BYDLO Helper», нажмите кнопку установки и введите пароль администратора. BYDLO
+скопирует helper и движки в `/opt/bydlo-helper`. После обновления AppImage обновите службу там же.
+
+Перед удалением файла `.AppImage` удалите службу в настройках, иначе она останется в системе. Если приложения уже
+нет, удалите её командами
+
+```sh
+sudo /opt/bydlo-helper/bydlo-helper uninstall
+sudo rm -rf /opt/bydlo-helper
+```
