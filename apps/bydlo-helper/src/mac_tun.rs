@@ -242,7 +242,7 @@ pub(super) mod tests {
     }
     #[test]
     fn rollback_including_partial_start_and_dead_child() {
-        for engine in [TunEngine::SingBox, TunEngine::Xray] {
+        for engine in [TunEngine::SingBox, TunEngine::Xray, TunEngine::AmneziaWg] {
             for fail in 0..=4 {
                 let dir = tempfile::tempdir().unwrap();
                 let driver = FakeDriver {

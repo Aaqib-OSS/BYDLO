@@ -70,7 +70,10 @@ impl Connection<'_> {
         };
         let mut wg = bydlo_core::tunnel_import::wireguard(text.expose())
             .map_err(|_| generate::Error::Protocol)?;
-        if !cfg!(windows) {
+        if !cfg!(any(
+            windows,
+            all(target_os = "macos", target_arch = "aarch64")
+        )) {
             return Err(Error::Unsupported);
         }
         let mut addresses = std::collections::HashMap::new();

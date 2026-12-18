@@ -30,6 +30,7 @@ TARGETS = {
     "windows-aarch64": ("windows", "arm64", "arm64"),
     "linux-x86_64": ("linux", "amd64", None),
     "linux-aarch64": ("linux", "arm64", None),
+    "macos-aarch64": ("darwin", "arm64", None),
 }
 
 
@@ -101,8 +102,13 @@ def main() -> None:
     for platform, (goos, goarch, wintun_arch) in TARGETS.items():
         exe = "amneziawg-go.exe" if goos == "windows" else "amneziawg-go"
         binary = work / platform / exe
+        ldflags = "-s -w -buildid="
+        if goos == "darwin":
+            # Use upstream's linker hook. A stale socket from a crashed session
+            # must never collide with or delete another client's UAPI endpoint.
+            ldflags += " -X github.com/amnezia-vpn/amneziawg-go/v3/ipc.socketDirectory=/private/var/run/bydlo-awg"
         subprocess.run(
-            ["go", "build", "-ldflags=-s -w -buildid=", "-o", str(binary), "."],
+            ["go", "build", f"-ldflags={ldflags}", "-o", str(binary), "."],
             cwd=source,
             env={**env, "GOOS": goos, "GOARCH": goarch},
             check=True,

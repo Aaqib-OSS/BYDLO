@@ -235,6 +235,7 @@ fn tool_catalog_matches_supported_platforms() {
                 "windows-aarch64",
                 "linux-x86_64",
                 "linux-aarch64",
+                "macos-aarch64",
             ][..],
         ),
     ] {
@@ -383,6 +384,7 @@ fn amneziawg_layout_keeps_daemon_wintun_and_licenses_only() {
     for (platform, exe, wintun) in [
         ("windows-x86_64", "amneziawg-go.exe", true),
         ("linux-aarch64", "amneziawg-go", false),
+        ("macos-aarch64", "amneziawg-go", false),
     ] {
         let mut p = Package::for_target(Id::AmneziaWg, platform.into()).unwrap();
         assert_eq!(p.license(), "MIT");

@@ -45,7 +45,7 @@ cp vpn/src/openvpn/openvpn openvpn
 strip -x openvpn
 codesign --force --sign - --timestamp=none openvpn
 codesign --verify --strict openvpn
-lipo -verify_arch arm64 openvpn
+lipo openvpn -verify_arch arm64
 otool -L openvpn | tee deps
 awk 'NR > 1 && $1 !~ /^\/(usr\/lib|System\/Library)\// {exit 1} END {if(NR < 2) exit 1}' deps
 cat vpn/COPYING vpn/COPYRIGHT.GPL >LICENSE.txt

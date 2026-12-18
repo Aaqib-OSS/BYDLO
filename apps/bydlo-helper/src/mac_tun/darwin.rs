@@ -1,3 +1,4 @@
+mod awg;
 use super::*;
 use bydlo_core::{engine::Engine, generate};
 use bydlo_runtime::{
@@ -164,6 +165,10 @@ impl Drop for Session {
 pub(crate) struct Darwin(std::cell::RefCell<Option<Session>>);
 
 fn package(engine: TunEngine) -> Result<Package, Refusal> {
+    if engine == TunEngine::AmneziaWg {
+        return Package::current(bydlo_runtime::components::Id::AmneziaWg)
+            .map_err(|_| Refusal::Component);
+    }
     let kind = match engine {
         TunEngine::SingBox => Engine::SingBox,
         TunEngine::Xray => Engine::Xray,
@@ -195,6 +200,18 @@ impl Driver for Darwin {
         }
         bundle(&package).map_err(|_| Refusal::Component)?;
         let uplink = uplink().map_err(|_| Refusal::Failed)?.0;
+        if engine == TunEngine::AmneziaWg {
+            let input = Secret::new(config.0.clone());
+            awg::plan(&input).map_err(|_| Refusal::InvalidConfig)?;
+            return Ok(Device {
+                id: getrandom::u64().map_err(|_| Refusal::Failed)?,
+                engine,
+                link: String::new(),
+                uplink,
+                up: true,
+                input: RefCell::new(Some(input)),
+            });
+        }
         let used = links().map_err(|_| Refusal::Failed)?;
         let link = (0..256)
             .map(|i| format!("utun{i}"))
@@ -247,6 +264,10 @@ impl Driver for Darwin {
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        if device.engine == TunEngine::AmneziaWg {
+            let net = awg::start(s, &mut cmd, config)?;
+            return s.configure(net);
+        }
         let args = match device.engine {
             TunEngine::SingBox => ["run", "-c", "stdin"],
             TunEngine::Xray => ["run", "-config", "stdin:"],
@@ -275,6 +296,9 @@ impl Driver for Darwin {
             s.stop()?;
         }
         self.0.take();
+        if directory(id).join("awg").try_exists()? {
+            awg::cleanup()?;
+        }
         cleanup(id)
     }
     fn healthy(&self) -> bool {

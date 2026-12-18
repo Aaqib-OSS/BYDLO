@@ -793,6 +793,7 @@ dependencies = [
  "bydlo-ipc",
  "bydlo-runtime",
  "getrandom 0.4.4",
+ "libc",
  "netlink-packet-core",
  "netlink-packet-route",
  "netlink-sys",

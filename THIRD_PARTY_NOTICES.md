@@ -33,7 +33,7 @@ Helper на Linux управляет маршрутами и правилами 
 | [zapret2 1.0.7](https://github.com/bol-van/zapret2/tree/v1.0.7) | [MIT](https://github.com/bol-van/zapret2/blob/v1.0.7/docs/LICENSE.txt) |
 | [WinDivert](https://github.com/basil00/WinDivert) в составе zapret2 для Windows | [LGPL-3.0 или GPL-2.0](https://github.com/basil00/WinDivert/blob/master/LICENSE) на выбор |
 | [OpenVPN 2.7.10](https://github.com/OpenVPN/openvpn/tree/v2.7.10), официальный MSI `OpenVPN-2.7.10-I001` для Windows: `openvpn.exe`, `tapctl.exe`, OpenSSL 3, pkcs11-helper, драйвер [ovpn-dco-win](https://github.com/OpenVPN/ovpn-dco-win) | [GPL-2.0](https://github.com/OpenVPN/openvpn/blob/v2.7.10/COPYING) с исключением для OpenSSL; OpenSSL — Apache-2.0; лицензии из MSI (`LICENSE.txt`) |
-| [amneziawg-go 3.1.20261116](https://github.com/amnezia-vpn/amneziawg-go/tree/v3.1.20261116), собран BYDLO воспроизводимо ([ADR-0011](docs/adr/0011-amneziawg.md)) | [MIT](https://github.com/amnezia-vpn/amneziawg-go/blob/v3.1.20261116/LICENSE) |
+| [amneziawg-go 3.1.20261116](https://github.com/amnezia-vpn/amneziawg-go/tree/v3.1.20261116), собран BYDLO воспроизводимо для Windows, Linux и macOS Apple Silicon ([ADR-0011](docs/adr/0011-amneziawg.md)) | [MIT](https://github.com/amnezia-vpn/amneziawg-go/blob/v3.1.20261116/LICENSE) |
 | [Wintun 0.14.1](https://www.wintun.net/) в составе amneziawg-go для Windows, `wintun.dll` без изменений | [Prebuilt Binaries License](https://git.zx2c4.com/wintun/tree/prebuilt-binaries-license.txt), текст в архиве как `LICENSE-Wintun` |
 | [Стратегии Flowseal 2.0.0](https://github.com/Flowseal/zapret-discord-youtube/tree/2.0.0) | [MIT](https://github.com/Flowseal/zapret-discord-youtube/blob/2.0.0/LICENSE.txt) |
 

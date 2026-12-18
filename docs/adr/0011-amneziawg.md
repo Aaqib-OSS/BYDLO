@@ -28,7 +28,7 @@ Go-хост из 0.4 (`legacy/0.4:tools/amneziawg`) только в крайне
    `pins.json`, собирает Go `go1.25.14` с `CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false`,
    `-ldflags=-s -w -buildid=` и упаковывает детерминированный `tar.gz` (нулевое время, сортировка,
    `gzip` без метки времени). Платформы: Windows x86_64 и aarch64 (с `wintun.dll` и его лицензией),
-   Linux x86_64 и aarch64. Хеши записаны в `components/components.lock.json`.
+   Linux x86_64 и aarch64, macOS aarch64 (`darwin/arm64`, без Wintun). Хеши записаны в `components/components.lock.json`.
 2. Workflow `amneziawg-go.yml` на каждом PR, который трогает сборку или lock-файл, пересобирает архивы
    на Linux и сравнивает с lock-файлом. **Отдельной публикации нет (#687):** workflow релиза
    (`offline.yml`) собирает архивы тем же скриптом с `--check` и кладёт в архив BYDLO, а страница
@@ -49,6 +49,18 @@ Go-хост из 0.4 (`legacy/0.4:tools/amneziawg`) только в крайне
    Чужие адаптеры, маршруты и DNS других интерфейсов не меняются.
 5. **Linux.** Сборка для Linux есть, но backend helper для Linux ждёт общей платформы Linux TUN
    (параллельная задача #560). До её слияния helper на Linux отвечает `Unsupported`.
+
+### Обновление компонента для macOS
+
+При смене версии закрепите коммит upstream, SHA-256 исходного архива и версию Go в `pins.json`.
+Зависимости приходят из проверенного архива (`go.mod` и `go.sum`), сборка идёт с `-mod=readonly`.
+Сверьте в исходниках имя Go-модуля и переменную `ipc.socketDirectory`. Только для Darwin линкер задаёт
+`/private/var/run/bydlo-awg`, чтобы сокет не совпадал с сокетом другого экземпляра AmneziaWG.
+Проверьте обработку [WG_TUN_NAME_FILE](https://github.com/amnezia-vpn/amneziawg-go/blob/08fe3d33bbb116be09a6183d02609311b8b0c9e8/tun/tun_darwin.go)
+и [формат пути UAPI](https://github.com/amnezia-vpn/amneziawg-go/blob/08fe3d33bbb116be09a6183d02609311b8b0c9e8/ipc/uapi_unix.go).
+Перенесите из лога сборки Actions в lock-файл размеры, имена и SHA-256 всех архивов, обновите версию
+и данные исходников. Повторный запуск должен пройти с `--check`. Затем проверьте `Desktop archives`,
+включая комплект исходников и лицензий, и обновите `THIRD_PARTY_NOTICES.md`.
 
 ## Последствия
 
