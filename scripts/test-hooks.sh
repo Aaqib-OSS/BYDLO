@@ -56,7 +56,7 @@ fi
   cp "$root/.claude/hooks/post-tool-use-check.sh" .claude/hooks/
   fixture='const PATH: &str = "C:\\x.inf";'
   echo "$fixture" > crates/example/src/unchanged.rs
-  touch crates/example/src/lib.rs
+  touch AGENTS.md crates/example/src/lib.rs
   git add .
   git -c core.hooksPath=/dev/null -c commit.gpgSign=false -c user.name=Test -c user.email=test@example.invalid commit -qm baseline
 

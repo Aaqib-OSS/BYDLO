@@ -5,15 +5,15 @@ input="$(cat)"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 problems=()
 
-for forbidden in AGENTS.md .agents .codex .Codex .cursor; do
-  [ -e "$root/$forbidden" ] && problems+=("forbidden agent-specific path exists: $forbidden (CLAUDE.md is the only instruction file)")
+for forbidden in .agents .codex .Codex .cursor; do
+  [ -e "$root/$forbidden" ] && problems+=("forbidden agent-specific path exists: $forbidden (see AGENTS.md section 7)")
 done
 
 if printf '%s' "$input" | grep -q 'git commit'; then
   if git -C "$root" rev-parse --verify HEAD >/dev/null 2>&1; then
     msg="$(git -C "$root" log -1 --format=%B 2>/dev/null)"
     if printf '%s' "$msg" | grep -qiE 'co-authored-by:.*(claude|anthropic|openai|copilot|gpt|codex|noreply@anthropic)|generated with \[?claude'; then
-      problems+=("last commit message contains AI attribution - forbidden by CLAUDE.md section 6")
+      problems+=("last commit message contains AI attribution - forbidden by AGENTS.md section 6")
     fi
   fi
 fi

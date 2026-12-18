@@ -5,7 +5,7 @@ description: Verify a BYDLO change through GitHub Actions. Agents never build or
 
 # safe-check
 
-Agents never build or test locally (`CLAUDE.md`, section 0): no `cargo build/check/clippy/test/run`,
+Agents never build or test locally (`AGENTS.md`, section 0): no `cargo build/check/clippy/test/run`,
 no `scripts/check.*`, no Gradle, no app launches.
 
 1. Locally only `cargo fmt --all` (no compilation) after `source scripts/env.sh` (PowerShell: `. ./scripts/env.ps1`).
