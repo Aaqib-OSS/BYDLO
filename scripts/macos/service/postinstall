@@ -1,0 +1,12 @@
+#!/bin/sh
+# Register the helper for the user at the screen. A failure leaves BYDLO in proxy mode.
+owner=$(/usr/bin/stat -f %u /dev/console)
+case "$owner" in
+    '' | 0 | *[!0-9]*)
+        echo "BYDLO: no user is logged in; install the helper service later (docs/DESKTOP.md)" >&2
+        exit 0
+        ;;
+esac
+"/Library/Application Support/BYDLO/bydlo-helper" install --owner "$owner" ||
+    echo "BYDLO: could not install the helper service; see docs/DESKTOP.md" >&2
+exit 0

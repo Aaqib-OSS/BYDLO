@@ -138,9 +138,23 @@ impl Binary {
     }
 }
 
-/// Directory of the running program: the root of the unpacked release archive.
+/// Where the macOS installer puts the component archives: next to the helper, writable only by
+/// root. An application bundle keeps nothing but code next to its executable.
+const MACOS_BUNDLE: &str = "/Library/Application Support/BYDLO";
+
+/// Directory with `components/`: the one of the running program, as in the unpacked release
+/// archive, unless the program runs from a macOS application bundle.
 pub fn bundle_dir() -> Option<PathBuf> {
-    std::env::current_exe().ok()?.parent().map(Path::to_owned)
+    let exe = std::env::current_exe().ok()?;
+    Some(bundle_for(exe.parent()?, cfg!(target_os = "macos")))
+}
+
+fn bundle_for(program_dir: &Path, macos: bool) -> PathBuf {
+    if macos && program_dir.ends_with("Contents/MacOS") {
+        MACOS_BUNDLE.into()
+    } else {
+        program_dir.to_owned()
+    }
 }
 
 fn host() -> String {

@@ -45,9 +45,20 @@ OpenVPN), [Zapret](https://github.com/Flowseal/zapret-discord-youtube) и
 
 ## Установка
 
-Сборок 0.9 ещё нет. Для Windows релиз будет содержать установщик `bydlo-<версия>-windows-x86_64-setup.exe`
-(вместе со службой helper) и архив для распаковки вручную; для Linux и macOS — архивы. Сборки не подписаны
-сертификатами разработчика, поэтому Windows и macOS предупредят о неизвестном издателе. Как проверить файл (аттестация сборки и `SHA256SUMS`) и открыть
+Сборок 0.9 ещё нет. Релиз будет содержать для каждой платформы архив для распаковки вручную и установщики:
+
+| Система | Файл |
+|---|---|
+| Windows x64 | `bydlo-<версия>-windows-x86_64-setup.exe`, вместе со службой helper |
+| Debian 13, Ubuntu 24.04 и новее | `bydlo-<версия>-linux-x86_64.deb` |
+| Fedora, openSUSE | `bydlo-<версия>-linux-x86_64.rpm` |
+| Arch Linux | `bydlo-<версия>-linux-x86_64.pkg.tar.zst` |
+| Другие Linux | `bydlo-<версия>-linux-x86_64.AppImage`, только режим «Прокси» |
+| NixOS | [flake](docs/NIXOS.md) |
+| macOS, Apple Silicon | `bydlo-<версия>-macos-aarch64.pkg`, вместе со службой helper |
+
+В Linux службу helper для режима «Всё устройство» [включают одной командой](docs/DESKTOP.md#установка-helper-на-linux).
+Сборки не подписаны сертификатами разработчика, поэтому Windows и macOS предупредят о неизвестном издателе. Как проверить файл (аттестация сборки и `SHA256SUMS`) и открыть
 приложение — в [docs/VERIFY.md](docs/VERIFY.md).
 
 ## Сборка из исходников

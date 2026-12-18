@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>BYDLO</title>
+    <license file="LICENSE.txt"/>
+    <options customize="always" require-scripts="false" hostArchitectures="@HOST@"/>
+    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+    <volume-check>
+        <allowed-os-versions>
+            <os-version min="11.0"/>
+        </allowed-os-versions>
+    </volume-check>
+    <choices-outline>
+        <line choice="app"/>
+        <line choice="service"/>
+    </choices-outline>
+    <choice id="app" title="APP_TITLE" description="APP_DESCRIPTION" enabled="false" selected="true">
+        <pkg-ref id="org.bydlo.app"/>
+    </choice>
+    <choice id="service" title="SERVICE_TITLE" description="SERVICE_DESCRIPTION" start_selected="true">
+        <pkg-ref id="org.bydlo.helper-service"/>
+    </choice>
+    <pkg-ref id="org.bydlo.app">
+        <must-close>
+            <app id="org.bydlo.desktop"/>
+        </must-close>
+    </pkg-ref>
+    <pkg-ref id="org.bydlo.app">app.pkg</pkg-ref>
+    <pkg-ref id="org.bydlo.helper-service">service.pkg</pkg-ref>
+</installer-gui-script>

@@ -270,6 +270,7 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
     // Mock and Safe Dev do not read profiles from disk, so there is nothing to export.
     ui.set_transfer_available(!ui.get_mock() && !ui.get_safe());
     ui.set_windows(cfg!(windows));
+    ui.set_appimage(desktop::appimage().is_some());
     ui.global::<Metrics>()
         .set_touch(cfg!(target_os = "android"));
     ui.set_system_proxy_available(bydlo_runtime::recovery::system_proxy_available());
