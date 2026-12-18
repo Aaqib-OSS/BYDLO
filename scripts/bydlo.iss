@@ -2,7 +2,7 @@
 ; unpacked release archive; never run by agents. The archive and this installer carry the same
 ; files (ADR-0013): the app, the helper, every component archive with its lock file, licenses and sources.
 ;
-; iscc /DAppVersion=0.9.0-beta.1 /DSource=<unpacked archive> /DOutput=<dir> /DArch=x64 scripts\bydlo.iss
+; iscc -DAppVersion=0.9.0-beta.1 -DSource=<unpacked archive> -DOutput=<dir> -DArch=x64 scripts\bydlo.iss
 
 #ifndef AppVersion
   #error AppVersion is required

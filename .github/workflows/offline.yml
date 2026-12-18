@@ -95,8 +95,8 @@ jobs:
           tar -xzf "${archive[0]}" -C "$stage"
           iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
           [[ -x "$iscc" ]] || iscc=$(command -v iscc)
-          "$iscc" -Q "/DAppVersion=$version" "/DSource=$(cygpath -w "$PWD/$stage")" \
-            "/DOutput=$(cygpath -w "$PWD/artifacts")" "/DArch=$arch" scripts/bydlo.iss
+          "$iscc" -Q "-DAppVersion=$version" "-DSource=$(cygpath -w "$PWD/$stage")" \
+            "-DOutput=$(cygpath -w "$PWD/artifacts")" "-DArch=$arch" scripts/bydlo.iss
           ls artifacts/bydlo-*-windows-*-setup.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
