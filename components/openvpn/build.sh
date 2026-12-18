@@ -23,16 +23,21 @@ fetch openssl. ssl
 fetch '' vpn
 (
     cd ssl
-    ./Configure darwin64-arm64-cc no-shared no-module no-dso no-tests no-autoload-config         --prefix=/var/empty -O2 -ffile-prefix-map=..=.
+    ./Configure darwin64-arm64-cc no-shared no-module no-dso no-tests no-autoload-config \
+        --prefix=/var/empty -O2 -ffile-prefix-map=..=.
     make -j3 build_libs
 ) >ssl.log || { tail -60 ssl.log; exit 1; }
 (
     cd vpn
+    # OpenVPN would embed BYDLO's revision when detecting the enclosing checkout.
+    export GIT_CEILING_DIRECTORIES="$build"
     export OPENSSL_CFLAGS=-I"$build/ssl/include"
     export OPENSSL_LIBS="$build/ssl/libssl.a $build/ssl/libcrypto.a"
     export CFLAGS="-O2 -ffile-prefix-map=$build=."
     export LDFLAGS="-Wl,-no_uuid"
-    ./configure --disable-plugins --disable-plugin-auth-pam --disable-plugin-down-root         --disable-lzo --disable-lz4 --disable-dco --disable-dns-updown-by-default         --disable-debug --disable-port-share --disable-ntlm
+    ./configure --disable-plugins --disable-plugin-auth-pam --disable-plugin-down-root \
+        --disable-lzo --disable-lz4 --disable-dco --disable-dns-updown-by-default \
+        --disable-debug --disable-port-share --disable-ntlm
     make -j3 -C src/compat
     make -j3 -C src/openvpn
 ) >vpn.log || { tail -60 vpn.log; exit 1; }
