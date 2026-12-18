@@ -276,6 +276,9 @@ export component Desktop inherits Window {
     in property <Language> language;
     callback select-language(Language);
     in property <string> app-version;
+    in property <bool> nix-package;
+    out property <string> nix-update: root.nix-package
+        ? @tr("Nix · To update, run nix flake update bydlo in your system configuration, then nixos-rebuild switch. For nix run, add --refresh.") : "";
     in property <string> openvpn-version;
     in property <string> local-proxy;
     out property <string> tray-open: @tr("Open");
@@ -1039,6 +1042,7 @@ export component Desktop inherits Window {
                     }
                     Rectangle { height: 1px; background: root.line; }
                     SectionLabel { text: @tr("About BYDLO · {}", root.app-version); color: root.muted; }
+                    if root.nix-update != "" : Text { text: root.nix-update; color: root.ink; wrap: word-wrap; }
                     Text { text: @tr("Thanks to {}", "SagerNet, XTLS, Amnezia, OpenVPN, bol-van, Flowseal, TgWsProxy, Slint"); color: root.ink; wrap: word-wrap; }
                     if !root.preview : Action { label: @tr("Quit"); ink: root.ink; outlined: true; activate => { root.quit(); } }
                 }

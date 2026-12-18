@@ -50,6 +50,26 @@
         }
       );
 
+      overlays.default = final: _prev: {
+        bydlo = self.packages.${final.stdenv.hostPlatform.system}.bydlo;
+      };
+
+      devShells = forSystems (
+        system: pkgs:
+        let
+          package = self.packages.${system}.bydlo;
+        in
+        {
+          default = pkgs.mkShell {
+            inputsFrom = [ package ];
+            packages = [ (pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml) ];
+            LD_LIBRARY_PATH = lib.makeLibraryPath package.runtimeLibraries;
+            BYDLO_SAFE_DEV = "1";
+            BYDLO_MOCK = "1";
+          };
+        }
+      );
+
       nixosModules = rec {
         bydlo = import ./nix/module.nix self;
         default = bydlo;
@@ -58,7 +78,7 @@
       # Build-only checks: nothing here starts the helper or an engine.
       checks = forSystems (
         system: pkgs: {
-          package = self.packages.${system}.bydlo;
+          package = (pkgs.extend self.overlays.default).bydlo;
           helper-unit =
             (lib.nixosSystem {
               inherit system;

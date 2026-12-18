@@ -65,6 +65,7 @@ impl Desktop {
     }
     fn configure(&self, p: &Settings) -> Result<(), slint::SelectBundledTranslationError> {
         self.set_app_version(bydlo_runtime::VERSION.into());
+        self.set_nix_package(option_env!("BYDLO_NIX_PACKAGE") == Some("1"));
         components::show(self);
         self.set_local_proxy(desktop::LOCAL_PROXY.to_string().into());
         if let Ok(package) = Package::current(Id::OpenVpn) {
