@@ -21,6 +21,30 @@ fn login_entry(policy: SafetyPolicy) -> std::io::Result<impl bydlo_platform::aut
     bydlo_platform::autostart::current_user().ok_or(std::io::ErrorKind::Unsupported.into())
 }
 
+/// The AppImage file this program runs from. Its mount directory changes with every start, and
+/// the image carries no helper: a root service must not run from a user's mount (ADR-0004).
+pub fn appimage() -> Option<std::path::PathBuf> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let mount = std::path::PathBuf::from(std::env::var_os("APPDIR")?);
+    appimage_file(
+        std::env::var_os("APPIMAGE")?.into(),
+        &mount.canonicalize().ok()?,
+        &std::env::current_exe().ok()?,
+    )
+}
+
+/// Programs started from another AppImage inherit its variables, so the running executable
+/// has to be inside the mount.
+fn appimage_file(
+    image: std::path::PathBuf,
+    mount: &std::path::Path,
+    exe: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    (image.has_root() && exe.starts_with(mount)).then_some(image)
+}
+
 pub fn autostart_enabled(policy: SafetyPolicy) -> std::io::Result<bool> {
     use bydlo_platform::autostart::Autostart;
     login_entry(policy)?.is_enabled()
@@ -31,7 +55,10 @@ pub fn set_autostart(policy: SafetyPolicy, enabled: bool) -> std::io::Result<()>
     let entry = login_entry(policy)?;
     if enabled {
         entry.enable(&LaunchCommand {
-            program: std::env::current_exe()?,
+            program: match appimage() {
+                Some(image) => image,
+                None => std::env::current_exe()?,
+            },
             args: Vec::new(),
         })
     } else {
@@ -232,6 +259,20 @@ mod tests {
     use crate::vault::VaultError;
     use bydlo_platform::{KeyStore, KeyringUnavailable};
     use std::cell::RefCell;
+
+    #[test]
+    fn appimage_is_used_only_by_the_program_inside_it() {
+        let mount = std::path::Path::new("/tmp/.mount_bydlo1");
+        let inside = mount.join("usr/lib/bydlo/bydlo");
+        let outside = std::path::Path::new("/usr/lib/bydlo/bydlo");
+        let image = std::path::PathBuf::from("/home/a/bydlo.AppImage");
+        assert_eq!(
+            appimage_file(image.clone(), mount, &inside),
+            Some(image.clone())
+        );
+        assert_eq!(appimage_file(image, mount, outside), None);
+        assert_eq!(appimage_file("bydlo.AppImage".into(), mount, &inside), None);
+    }
 
     #[test]
     fn selected_mode_reaches_the_connection_options() {

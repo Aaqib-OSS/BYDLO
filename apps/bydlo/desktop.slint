@@ -305,6 +305,8 @@ export component Desktop inherits Window {
         && (profiles[selected].protocol == "OpenVPN" || profiles[selected].protocol == "AmneziaWG");
     out property <bool> device-active: device-only || (device-mode && device-mode-available);
     in property <bool> windows;
+    /// An AppImage carries no helper.
+    in property <bool> appimage;
     /// Windows user proxy, or a Linux desktop with a known proxy store (GNOME family, KDE).
     in property <bool> system-proxy-available;
     in property <bool> system-proxy-needs-helper;
@@ -458,6 +460,7 @@ export component Desktop inherits Window {
         if notice == Notice.helper-required && system-proxy-needs-helper && system-proxy && !device-only {
             return @tr("The macOS system proxy needs the BYDLO helper. Install it or turn off the system proxy in Settings.");
         }
+        if notice == Notice.helper-required && appimage { return @tr("The AppImage works in Proxy mode only. Whole-device mode, AmneziaWG and OpenVPN need the BYDLO package for your distribution and its helper service (see docs/DESKTOP.md)."); }
         if notice == Notice.helper-required { return @tr("Whole-device mode, AmneziaWG and OpenVPN need the BYDLO helper service. Install it as administrator: bydlo-helper install (see docs/DESKTOP.md)."); }
         if notice == Notice.zapret-failed { return @tr("Zapret did not start. Install the helper and turn off device mode."); }
         if notice == Notice.autostart-failed { return @tr("Could not change the login entry."); }

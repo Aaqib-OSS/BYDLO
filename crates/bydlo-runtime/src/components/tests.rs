@@ -463,3 +463,12 @@ fn only_amneziawg_is_built_by_the_release_workflow() {
         }
     }
 }
+
+#[test]
+fn only_a_macos_application_uses_the_installed_bundle() {
+    let app = Path::new("/Applications/BYDLO.app/Contents/MacOS");
+    assert_eq!(bundle_for(app, true), Path::new(MACOS_BUNDLE));
+    assert_eq!(bundle_for(app, false), app);
+    let unpacked = Path::new("/Users/a/bydlo");
+    assert_eq!(bundle_for(unpacked, true), unpacked);
+}

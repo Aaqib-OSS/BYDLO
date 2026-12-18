@@ -98,16 +98,71 @@ jobs:
           "$iscc" -Q "-DAppVersion=$version" "-DSource=$(cygpath -w "$PWD/$stage")" \
             "-DOutput=$(cygpath -w "$PWD/artifacts")" "-DArch=$arch" scripts/bydlo.iss
           ls artifacts/bydlo-*-windows-*-setup.exe
+      # The packages below carry the files of the same archive as well (#576).
+      - name: Build the Linux packages from the archive
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends dpkg-dev rpm squashfs-tools
+          bash scripts/linux/package.sh artifacts/bydlo-*-linux-*.tar.gz artifacts
+      - name: Build the macOS installer from the archive
+        if: runner.os == 'macOS'
+        run: bash scripts/macos/package.sh artifacts/bydlo-*-macos-*.tar.gz artifacts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-${{ runner.os }}-${{ runner.arch }}
           path: |
             artifacts/*.tar.gz
             artifacts/*-setup.exe
+            artifacts/*.deb
+            artifacts/*.rpm
+            artifacts/*.pkg.tar.zst
+            artifacts/*.AppImage
+            artifacts/*.pkg
+          if-no-files-found: error
+      # The filled-in PKGBUILD for the AUR. Not a release file.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.os == 'Linux'
+        with:
+          name: aur
+          path: artifacts/aur/
           if-no-files-found: error
 
-  checksums:
+  # Dependencies resolve, the programs load and removal leaves nothing behind. Disposable
+  # containers without systemd; the safety lock stays on and no engine starts.
+  linux-packages:
     needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - debian:13
+          - ubuntu:24.04
+          - fedora:latest
+          - opensuse/tumbleweed:latest
+          - archlinux:latest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-Linux-X64
+          path: packages
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: aur
+          path: packages/aur
+      - name: Install, inspect and remove the package
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          docker run --rm --volume "$PWD/packages:/packages:ro" \
+            --volume "$PWD/scripts/linux/check-package.sh:/check-package.sh:ro" \
+            "$IMAGE" sh /check-package.sh /packages
+
+  checksums:
+    needs: [package, linux-packages]
     permissions:
       actions: read
       contents: write
@@ -137,6 +192,13 @@ jobs:
           setup=(bydlo-*-windows-*-setup.exe)
           [[ ${#setup[@]} == 1 && -f "${setup[0]}" ]]
           files+=("${setup[@]}")
+          # Linux and macOS packages, one of each.
+          for kind in linux-*.deb linux-*.rpm linux-*.pkg.tar.zst linux-*.AppImage macos-*.pkg; do
+            # shellcheck disable=SC2206 # the pattern has to expand
+            package=(bydlo-*-$kind)
+            [[ ${#package[@]} == 1 && -f "${package[0]}" ]]
+            files+=("${package[@]}")
+          done
           sha256sum "${files[@]}" > SHA256SUMS
           sha256sum --check SHA256SUMS
       - name: Attest build provenance
@@ -145,6 +207,11 @@ jobs:
           subject-path: |
             dist/*.tar.gz
             dist/*-setup.exe
+            dist/*.deb
+            dist/*.rpm
+            dist/*.pkg.tar.zst
+            dist/*.AppImage
+            dist/*.pkg
             dist/SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -170,4 +237,5 @@ jobs:
           NOTES
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --draft "${flags[@]}" --notes-file "$RUNNER_TEMP/verify.md" --generate-notes \
-            dist/*.tar.gz dist/*-setup.exe dist/SHA256SUMS
+            dist/*.tar.gz dist/*-setup.exe dist/*.deb dist/*.rpm dist/*.pkg.tar.zst \
+            dist/*.AppImage dist/*.pkg dist/SHA256SUMS

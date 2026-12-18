@@ -1,0 +1,30 @@
+# BYDLO for Arch Linux, repackaged from the .deb of the same release (#576).
+# scripts/linux/package.sh fills in @VERSION@ and @SHA256@; the result also suits the AUR.
+pkgname=bydlo-bin
+_version=@VERSION@
+pkgver=${_version//-/}
+pkgrel=1
+pkgdesc='One app, every protocol: VPN and proxy client with bundled engines'
+arch=('@ARCH@')
+url='https://github.com/endercodezz/BYDLO'
+license=('GPL-3.0-or-later')
+depends=('glibc' 'gcc-libs' 'fontconfig' 'libxkbcommon' 'libxkbcommon-x11' 'wayland'
+         'libx11' 'libxcb' 'libxcursor' 'libxi' 'libxrandr')
+optdepends=('nftables: Zapret'
+            'openvpn: OpenVPN profiles')
+provides=('bydlo')
+conflicts=('bydlo')
+install=bydlo.install
+# The engine archives are verified against SHA-256 at run time: never modify the payload.
+options=('!strip' '!debug')
+_deb="bydlo-$_version-linux-@ARCH@.deb"
+source=("$url/releases/download/v$_version/$_deb")
+noextract=("$_deb")
+sha256sums=('@SHA256@')
+
+package() {
+  # The .deb is only read as an archive; its maintainer scripts never run.
+  bsdtar -xOf "$_deb" data.tar.xz | bsdtar -xf - -C "$pkgdir"
+  install -d "$pkgdir/usr/share/licenses/$pkgname"
+  mv "$pkgdir/usr/share/doc/bydlo/copyright" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

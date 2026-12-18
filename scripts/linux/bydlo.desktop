@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=BYDLO
+GenericName=VPN client
+GenericName[ru]=VPN-клиент
+Comment=Bypass Your Digital Limitations Online
+Comment[ru]=Одно приложение. Все протоколы.
+Exec=bydlo
+Icon=bydlo
+Terminal=false
+Categories=Network;
+Keywords=VPN;proxy;sing-box;Xray;
+StartupWMClass=bydlo

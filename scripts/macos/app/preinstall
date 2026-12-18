@@ -1,0 +1,11 @@
+#!/bin/sh
+# Remove an earlier helper service, whichever directory it runs from, so that its program can be
+# replaced. Uninstalling restores the system proxy first; if that fails, the installation stops.
+plist=/Library/LaunchDaemons/org.bydlo.helper.plist
+[ -f "$plist" ] || exit 0
+helper=$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:0' "$plist") || exit 0
+[ -x "$helper" ] || exit 0
+if ! "$helper" uninstall; then
+    echo "BYDLO: could not remove the earlier helper service; restart the Mac and try again" >&2
+    exit 1
+fi

@@ -1,0 +1,4 @@
+"APP_TITLE" = "BYDLO";
+"APP_DESCRIPTION" = "The application, the helper program and all engines for macOS.";
+"SERVICE_TITLE" = "BYDLO Helper service";
+"SERVICE_DESCRIPTION" = "Runs the helper in the background with administrator rights. The system proxy needs it. It accepts commands only from your user account. Without it BYDLO works in proxy mode.";
