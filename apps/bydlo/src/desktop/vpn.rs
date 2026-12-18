@@ -86,6 +86,7 @@ impl Vpn {
                 Ok(Err(Error::OpenVpnMissing)) => Notice::OpenvpnMissing,
                 Ok(Err(Error::HelperRequired)) => Notice::HelperRequired,
                 Ok(Err(Error::Config(ConfigError::PlainVless))) => Notice::XrayPlainVless,
+                Ok(Err(Error::Version)) => Notice::VersionMismatch,
                 _ => Notice::ConnectionFailed,
             };
             ui.set_notice(error);
