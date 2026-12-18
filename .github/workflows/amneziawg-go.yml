@@ -44,7 +44,7 @@ jobs:
           path: .tmp/inputs
       - name: Check Darwin architecture, signature and license without running the engine
         run: |
-          set -euo pipefail
+          set -euxo pipefail
           cd .tmp/inputs
           archives=(amneziawg-go-*-macos-aarch64.tar.gz)
           [[ ${#archives[@]} == 1 ]]
@@ -54,6 +54,7 @@ jobs:
           test -x amneziawg-go
           [[ "$(lipo -archs amneziawg-go)" == arm64 ]]
           codesign --verify --strict amneziawg-go
+          # Go's -X changes the string variable but can leave its original
+          # literal in rodata. Check for the override, not absence of the default.
           LC_ALL=C grep -aFq '/private/var/run/bydlo-awg' amneziawg-go
-          if LC_ALL=C grep -aFq '/var/run/amneziawg' amneziawg-go; then exit 1; fi
           otool -L amneziawg-go
