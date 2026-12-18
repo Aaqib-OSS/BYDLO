@@ -46,6 +46,7 @@
 | Ключ хранилища секретов | ✅ Credential Manager | ✅ Secret Service | ✅ Keychain | 🧩 Android Keystore |
 | Все движки платформы в архиве релиза, проверка SHA-256 перед первым запуском ([ADR-0013](adr/0013-bundled-engines.md)) | ✅ | ✅ | ✅ sing-box и Xray | ✅ движки внутри APK |
 | Загрузка движков из сети | ❌ не будет | ❌ не будет | ❌ не будет | ❌ не будет |
+| Установщик | ✅ Inno Setup, со службой helper | 🔜 .deb, AppImage, Arch | 🔜 | ✅ APK |
 | Привилегированный helper | ✅ служба Windows | ✅ только systemd ¹⁰ | ⏳ ² | ❌ не нужен: `VpnService` |
 | Миграция профилей из 0.4 | 🧩 | 🧩 | 🧩 | ❌ Android-версии 0.4 не было |
 
