@@ -21,5 +21,6 @@ pub mod limits;
 pub mod openvpn;
 pub mod profile;
 pub mod redaction;
+pub mod transfer;
 pub mod tunnel_import;
 pub mod zapret;

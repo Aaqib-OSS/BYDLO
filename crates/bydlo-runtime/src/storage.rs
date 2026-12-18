@@ -38,7 +38,7 @@ impl Accent {
     pub const JADE: Self = Self(color::PRESETS[1].0);
     pub const COPPER: Self = Self(color::PRESETS[2].0);
 
-    fn from_name(name: &str) -> Option<Self> {
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
         match name {
             "iris" => Some(Self::IRIS),
             "jade" => Some(Self::JADE),

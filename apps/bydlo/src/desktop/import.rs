@@ -231,7 +231,7 @@ impl ProfileUpdate {
     }
 }
 
-fn profile_error(error: ProfileError) -> Notice {
+pub(super) fn profile_error(error: ProfileError) -> Notice {
     match error {
         ProfileError::Limit => Notice::ProfileLimit,
         ProfileError::Duplicate => Notice::DuplicateProfiles,
