@@ -218,8 +218,8 @@ sha256sum --check --ignore-missing SHA256SUMS
 - **Arch.** [`PKGBUILD`](../scripts/linux/PKGBUILD) перекладывает файлы из `.deb` того же релиза.
   `makepkg` работает в контейнере без сети. Заполненный `PKGBUILD` для AUR сохраняется в артефакте `aur`
   и публикуется в AUR вручную.
-- **AppImage** работает только в режиме «Прокси» и не содержит helper: образ монтирует пользователь, а служба root
-  не должна запускаться из такого каталога ([ADR-0004](adr/0004-privileges.md#дополнение-appimage-690)).
+- **AppImage** содержит те же файлы, что и пакеты. Службу helper приложение ставит по кнопке: копирует её
+  в `/opt/bydlo-helper` через `pkexec` ([ADR-0004](adr/0004-privileges.md#дополнение-appimage-690)).
   Runtime закреплён по SHA-256. Автозапуск записывает путь к самому файлу `.AppImage`.
 
 Задача `linux-packages` ставит пакеты в одноразовые контейнеры Debian, Ubuntu, Fedora, openSUSE и Arch, проверяет

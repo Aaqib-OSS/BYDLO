@@ -177,10 +177,12 @@ build_arch() {
     mv "${built[0]}" "$output/$name.pkg.tar.zst"
 }
 
-# Proxy mode only: the image is mounted by the user, so a root service must not run from it.
+# The image is mounted by the user, so a root service must not run from it: on request the
+# application copies the helper to /opt/bydlo-helper (crates/bydlo-runtime/src/helper_setup.sh).
 build_appimage() {
     local dir="$work/AppDir" runtime="$work/runtime"
     payload "$dir"
+    install -m755 "$work/archive/bydlo-helper" "$dir/usr/lib/bydlo/bydlo-helper"
     install -m644 "$here/AppImage-runtime-LICENSE.txt" "$dir/usr/share/doc/bydlo/licenses/AppImage-runtime.txt"
     ln -s usr/lib/bydlo/bydlo "$dir/AppRun"
     cp "$here/bydlo.desktop" "$dir/bydlo.desktop"

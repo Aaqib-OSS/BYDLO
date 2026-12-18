@@ -796,10 +796,6 @@ msgid "Whole-device mode for sing-box and Xray is not available on this platform
 msgstr "Режим «Всё устройство» для sing-box и Xray на этой платформе пока недоступен. Профили подключаются как прокси."
 
 msgctxt "Desktop"
-msgid "The AppImage works in Proxy mode only. Whole-device mode, AmneziaWG and OpenVPN need the BYDLO package for your distribution and its helper service (see docs/DESKTOP.md)."
-msgstr "AppImage работает только в режиме «Прокси». Для режима «Всё устройство», AmneziaWG и OpenVPN нужны пакет BYDLO для вашего дистрибутива и его служба helper (см. docs/DESKTOP.md)."
-
-msgctxt "Desktop"
 msgid "Whole-device mode, AmneziaWG and OpenVPN need the BYDLO helper service. Install it as administrator: bydlo-helper install (see docs/DESKTOP.md)."
 msgstr "Для режима «Всё устройство», AmneziaWG и OpenVPN нужна служба helper BYDLO. Установите её от имени администратора: bydlo-helper install (см. docs/DESKTOP.md)."
 
@@ -822,3 +818,75 @@ msgstr "Нет в этой сборке"
 msgctxt "Desktop"
 msgid "Share…"
 msgstr "Поделиться…"
+
+msgctxt "Desktop"
+msgid "Whole-device mode, AmneziaWG, OpenVPN and Zapret need the BYDLO Helper service. Install it in Settings."
+msgstr "Для режима «Всё устройство», AmneziaWG, OpenVPN и Zapret нужна служба BYDLO Helper. Установите её в настройках."
+
+msgctxt "Desktop"
+msgid "The BYDLO Helper service is from another BYDLO version. Update it in Settings."
+msgstr "Служба BYDLO Helper от другой версии BYDLO. Обновите её в настройках."
+
+msgctxt "Desktop"
+msgid "BYDLO Helper service installed."
+msgstr "Служба BYDLO Helper установлена."
+
+msgctxt "Desktop"
+msgid "BYDLO Helper service removed."
+msgstr "Служба BYDLO Helper удалена."
+
+msgctxt "Desktop"
+msgid "The helper service belongs to another BYDLO installation. Update or remove it there."
+msgstr "Служба helper относится к другой установке BYDLO. Обновите или удалите её там."
+
+msgctxt "Desktop"
+msgid "The helper cannot be installed from the AppImage on this system. It needs systemd, pkexec and a writable /opt owned by root. Use the BYDLO package for your distribution."
+msgstr "На этой системе нельзя установить helper из AppImage. Нужны systemd, pkexec и доступный для записи каталог /opt, который принадлежит root. Используйте пакет BYDLO для вашего дистрибутива."
+
+msgctxt "Desktop"
+msgid "The BYDLO Helper service could not be changed. Try again."
+msgstr "Не удалось изменить службу BYDLO Helper. Попробуйте ещё раз."
+
+msgctxt "Desktop"
+msgid "BYDLO Helper service"
+msgstr "Служба BYDLO Helper"
+
+msgctxt "Desktop"
+msgid "Needed for whole-device mode, AmneziaWG, OpenVPN and Zapret. After an AppImage update, update the service too."
+msgstr "Нужна для режима «Всё устройство», AmneziaWG, OpenVPN и Zapret. После обновления AppImage обновите и службу."
+
+msgctxt "Desktop"
+msgid "Please wait…"
+msgstr "Подождите…"
+
+msgctxt "Desktop"
+msgid "Update service…"
+msgstr "Обновить службу…"
+
+msgctxt "Desktop"
+msgid "Install service…"
+msgstr "Установить службу…"
+
+msgctxt "Desktop"
+msgid "Remove service…"
+msgstr "Удалить службу…"
+
+msgctxt "Desktop"
+msgid "Remove the BYDLO Helper service?"
+msgstr "Удалить службу BYDLO Helper?"
+
+msgctxt "Desktop"
+msgid "Install the BYDLO Helper service?"
+msgstr "Установить службу BYDLO Helper?"
+
+msgctxt "Desktop"
+msgid "The service stops and /opt/bydlo-helper is deleted. Profiles and settings stay. The system will ask for an administrator password."
+msgstr "Служба остановится, каталог /opt/bydlo-helper будет удалён. Профили и настройки останутся. Система запросит пароль администратора."
+
+msgctxt "Desktop"
+msgid "BYDLO copies the helper and the engines from this AppImage to /opt/bydlo-helper and registers a background service with administrator rights. It accepts commands only from your user account. The system will ask for an administrator password."
+msgstr "BYDLO скопирует helper и движки из этого AppImage в /opt/bydlo-helper и зарегистрирует фоновую службу с правами администратора. Она принимает команды только от вашей учётной записи. Система запросит пароль администратора."
+
+msgctxt "Desktop"
+msgid "Remove"
+msgstr "Удалить"

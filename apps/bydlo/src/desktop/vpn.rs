@@ -15,6 +15,7 @@ use tokio::runtime::Runtime;
 
 pub(super) fn bind(ui: &Desktop, policy: SafetyPolicy, state: Rc<RefCell<Vpn>>, store: Arc<Store>) {
     openvpn_actions(ui, policy, state.clone(), store.clone());
+    helper_action(ui, policy);
     restore_action(ui, policy);
     let weak = ui.as_weak();
     ui.on_toggle(move || {
@@ -166,6 +167,42 @@ fn openvpn_actions(ui: &Desktop, policy: SafetyPolicy, vpn: Rc<RefCell<Vpn>>, st
             };
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 ui.set_driver_busy(false);
+                ui.set_notice(notice);
+            });
+        });
+    });
+}
+
+/// Settings → BYDLO Helper service: the consented setup of an AppImage (ADR-0004).
+fn helper_action(ui: &Desktop, policy: SafetyPolicy) {
+    use bydlo_runtime::helper_setup::{self, Error};
+    let weak = ui.as_weak();
+    ui.on_setup_helper(move |install| {
+        let Some(ui) = weak.upgrade() else { return };
+        if ui.get_helper_busy() || ui.get_phase() != Phase::Idle || ui.get_zap() {
+            return;
+        }
+        ui.set_helper_busy(true);
+        ui.set_notice(Notice::None);
+        let weak = weak.clone();
+        tokio::task::spawn_blocking(move || {
+            let result = if install {
+                helper_setup::install(policy)
+            } else {
+                helper_setup::remove(policy)
+            };
+            let notice = match result {
+                Ok(()) if install => Notice::HelperInstalled,
+                Ok(()) => Notice::HelperRemoved,
+                Err(Error::Declined) => Notice::None,
+                Err(Error::Safety(_)) => Notice::SafetyLock,
+                Err(Error::Foreign) => Notice::HelperForeign,
+                Err(Error::Unavailable) => Notice::HelperUnavailable,
+                Err(Error::Failed | Error::Io(_)) => Notice::HelperSetupFailed,
+            };
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.set_helper_busy(false);
+                ui.set_helper_installed(helper_setup::installed());
                 ui.set_notice(notice);
             });
         });

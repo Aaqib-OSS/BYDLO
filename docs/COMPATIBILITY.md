@@ -46,7 +46,7 @@
 | Ключ хранилища секретов | ✅ Credential Manager | ✅ Secret Service | ✅ Keychain | 🧩 Android Keystore |
 | Все движки платформы в архиве релиза, проверка SHA-256 перед первым запуском ([ADR-0013](adr/0013-bundled-engines.md)) | ✅ | ✅ | ✅ sing-box и Xray | ✅ движки внутри APK |
 | Загрузка движков из сети | ❌ не будет | ❌ не будет | ❌ не будет | ❌ не будет |
-| Установщик | ✅ Inno Setup, со службой helper | ✅ .deb, .rpm, Arch, Nix; AppImage — только режим «Прокси» ¹² | ✅ .pkg для Apple Silicon, со службой helper | ✅ APK |
+| Установщик | ✅ Inno Setup, со службой helper | ✅ .deb, .rpm, Arch, Nix, AppImage ¹² | ✅ .pkg для Apple Silicon, со службой helper | ✅ APK |
 | Привилегированный helper | ✅ служба Windows | ✅ только systemd ¹⁰ | ✅ launchd ² | ❌ не нужен: `VpnService` |
 | Миграция профилей из 0.4 | 🧩 | 🧩 | 🧩 | ❌ Android-версии 0.4 не было |
 | Перенос профилей в зашифрованном файле `.bydlo` | ✅ | ✅ | ✅ | ✅ в превью: выбор файла, «Поделиться», «Открыть с помощью» |
@@ -101,8 +101,9 @@
     `*.local`, `*.internal`, `*.home.arpa`, `*.test` и др., а также имена без точки). BYDLO проверяет это
     до запуска: при автоматическом выборе такой профиль подключается через sing-box, а если доступен только
     Xray, интерфейс объясняет причину вместо «процесс движка завершился с ошибкой».
-12. AppImage не содержит helper ([ADR-0004](adr/0004-privileges.md#дополнение-appimage-690)). Для режима
-    «Всё устройство», AmneziaWG, OpenVPN и Zapret поставьте `.deb`, `.rpm`, пакет Arch или Nix.
+12. В AppImage службу helper для режима «Всё устройство», AmneziaWG, OpenVPN и Zapret ставят
+    [из настроек](DESKTOP.md#служба-helper-из-appimage). Нужны systemd, `pkexec` и `/opt`, который принадлежит
+    root и закрыт для записи другим. Без службы AppImage работает в режиме «Прокси».
     Пакеты собираются для x86_64, Nix — ещё и для aarch64. Установка на реальных системах требует
     [ручной проверки](TESTING.md#пакеты-linux-576).
 
@@ -159,7 +160,8 @@ Zapret: `nfqws2` из архива `zapret2` (кладётся так же, ка
   (OpenRC, runit, s6: Alpine, Void, Gentoo с OpenRC, Artix, Devuan) helper не устанавливается и сообщает об этом
   на языке системы. Работает только режим «Прокси».
 - **Каталог helper.** Служба от root запускает helper только из каталога, который принадлежит root и закрыт
-  для записи остальным. Из домашнего каталога, AppImage или Flatpak helper не установится.
+  для записи остальным. Из домашнего каталога или Flatpak helper не установится;
+  из AppImage приложение само копирует его в `/opt/bydlo-helper`.
 - **Неизменяемые системы** (Fedora Silverblue и Bazzite, SteamOS, openSUSE Aeon): `/usr` только для чтения,
   но systemd есть, а `/opt` ведёт в записываемый `/var/opt`. Архив в `/opt/bydlo` должен работать, но пока не проверен
   ([ручная проверка](TESTING.md#linux-неизменяемые-системы-691) — на beta).

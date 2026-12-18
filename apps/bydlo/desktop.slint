@@ -45,6 +45,11 @@ export enum Notice {
     transfer-write-failed,
     xray-plain-vless,
     version-mismatch,
+    helper-installed,
+    helper-removed,
+    helper-foreign,
+    helper-unavailable,
+    helper-setup-failed,
 }
 
 export struct AccentPreset {
@@ -305,8 +310,13 @@ export component Desktop inherits Window {
         && (profiles[selected].protocol == "OpenVPN" || profiles[selected].protocol == "AmneziaWG");
     out property <bool> device-active: device-only || (device-mode && device-mode-available);
     in property <bool> windows;
-    /// An AppImage carries no helper.
+    /// The helper of an AppImage is installed from Settings (ADR-0004).
     in property <bool> appimage;
+    in property <bool> helper-installed;
+    in property <bool> helper-busy;
+    /// Consent sheet: 0 closed, 1 install or update, 2 remove.
+    private property <int> helper-step;
+    callback setup-helper(bool);
     /// Windows user proxy, or a Linux desktop with a known proxy store (GNOME family, KDE).
     in property <bool> system-proxy-available;
     in property <bool> system-proxy-needs-helper;
@@ -350,6 +360,7 @@ export component Desktop inherits Window {
         || notice == Notice.version-mismatch;
     private property <bool> informational: notice == Notice.entries-skipped || notice == Notice.link-copied
         || notice == Notice.duplicate-profiles || notice == Notice.profiles-added || notice == Notice.driver-installed
+        || notice == Notice.helper-installed || notice == Notice.helper-removed
         || notice == Notice.transfer-exported;
     private property <bool> failed: phase == Phase.idle && connection-error;
     private property <color> danger: dark ? #ff9189 : #aa322a;
@@ -460,7 +471,13 @@ export component Desktop inherits Window {
         if notice == Notice.helper-required && system-proxy-needs-helper && system-proxy && !device-only {
             return @tr("The macOS system proxy needs the BYDLO helper. Install it or turn off the system proxy in Settings.");
         }
-        if notice == Notice.helper-required && appimage { return @tr("The AppImage works in Proxy mode only. Whole-device mode, AmneziaWG and OpenVPN need the BYDLO package for your distribution and its helper service (see docs/DESKTOP.md)."); }
+        if notice == Notice.helper-required && appimage { return @tr("Whole-device mode, AmneziaWG, OpenVPN and Zapret need the BYDLO Helper service. Install it in Settings."); }
+        if notice == Notice.version-mismatch && appimage && helper-installed { return @tr("The BYDLO Helper service is from another BYDLO version. Update it in Settings."); }
+        if notice == Notice.helper-installed { return @tr("BYDLO Helper service installed."); }
+        if notice == Notice.helper-removed { return @tr("BYDLO Helper service removed."); }
+        if notice == Notice.helper-foreign { return @tr("The helper service belongs to another BYDLO installation. Update or remove it there."); }
+        if notice == Notice.helper-unavailable { return @tr("The helper cannot be installed from the AppImage on this system. It needs systemd, pkexec and a writable /opt owned by root. Use the BYDLO package for your distribution."); }
+        if notice == Notice.helper-setup-failed { return @tr("The BYDLO Helper service could not be changed. Try again."); }
         if notice == Notice.helper-required { return @tr("Whole-device mode, AmneziaWG and OpenVPN need the BYDLO helper service. Install it as administrator: bydlo-helper install (see docs/DESKTOP.md)."); }
         if notice == Notice.zapret-failed { return @tr("Zapret did not start. Install the helper and turn off device mode."); }
         if notice == Notice.autostart-failed { return @tr("Could not change the login entry."); }
@@ -992,6 +1009,27 @@ export component Desktop inherits Window {
                             activate => { root.consent-open = true; }
                         }
                     }
+                    if root.appimage : VerticalLayout {
+                        spacing: 8px;
+                        Rectangle { height: 1px; background: root.line; }
+                        SectionLabel { text: @tr("BYDLO Helper service"); color: root.muted; }
+                        Text {
+                            text: @tr("Needed for whole-device mode, AmneziaWG, OpenVPN and Zapret. After an AppImage update, update the service too.");
+                            color: root.muted; wrap: word-wrap; font-size: 12px;
+                        }
+                        Action {
+                            label: root.helper-busy ? @tr("Please wait…") : root.helper-installed ? @tr("Update service…") : @tr("Install service…");
+                            ink: root.highlight; outlined: self.enabled;
+                            enabled: !root.helper-busy && root.phase == Phase.idle && !root.zap && !root.zap-busy && !root.mock && !root.safe;
+                            activate => { root.helper-step = 1; }
+                        }
+                        if root.helper-installed : Action {
+                            label: @tr("Remove service…");
+                            ink: root.danger; outlined: self.enabled;
+                            enabled: !root.helper-busy && root.phase == Phase.idle && !root.zap && !root.zap-busy && !root.mock && !root.safe;
+                            activate => { root.helper-step = 2; }
+                        }
+                    }
                     Rectangle { height: 1px; background: root.line; }
                     SectionLabel { text: @tr("Network recovery"); color: root.muted; }
                     Text {
@@ -1074,8 +1112,8 @@ export component Desktop inherits Window {
             }
         }
     }
-    // Modal sheets for the OpenVPN login and the driver consent.
-    if root.login-open || root.consent-open : Rectangle {
+    // Modal sheets for the OpenVPN login and the consent to the driver or the helper service.
+    if root.login-open || root.consent-open || root.helper-step != 0 : Rectangle {
         x: 0px; y: 0px; width: root.width; height: root.height;
         background: #000000.with-alpha(0.45);
         TouchArea { }
@@ -1110,23 +1148,35 @@ export component Desktop inherits Window {
                     text: @tr("The BYDLO helper takes the signed OpenVPN DCO driver from the verified OpenVPN {} package, installs it with Windows pnputil and creates the BYDLO-OpenVPN network adapter. Other adapters are not changed. The driver stays installed; the adapter can be removed in Device Manager.", root.openvpn-version);
                     color: root.muted; wrap: word-wrap; font-size: 13px;
                 }
+                if root.helper-step != 0 : Text {
+                    text: root.helper-step == 2 ? @tr("Remove the BYDLO Helper service?") : @tr("Install the BYDLO Helper service?");
+                    color: root.ink; font-size: 16px; font-weight: 600; wrap: word-wrap;
+                }
+                if root.helper-step != 0 : Text {
+                    text: root.helper-step == 2 ? @tr("The service stops and /opt/bydlo-helper is deleted. Profiles and settings stay. The system will ask for an administrator password.")
+                        : @tr("BYDLO copies the helper and the engines from this AppImage to /opt/bydlo-helper and registers a background service with administrator rights. It accepts commands only from your user account. The system will ask for an administrator password.");
+                    color: root.muted; wrap: word-wrap; font-size: 13px;
+                }
                 HorizontalLayout {
                     spacing: 8px; alignment: end;
                     Action {
                         width: 110px; label: @tr("Dialog" => "Cancel"); ink: root.ink;
                         activate => {
                             if root.login-open { root.login-cancel(); }
-                            root.login-open = false; root.consent-open = false;
+                            root.login-open = false; root.consent-open = false; root.helper-step = 0;
                             user.text = ""; password.text = "";
                         }
                     }
                     Action {
                         width: 130px; ink: root.highlight; outlined: true;
-                        label: root.login-open ? @tr("Save") : @tr("Install");
+                        label: root.login-open ? @tr("Save") : root.helper-step == 2 ? @tr("Remove") : @tr("Install");
                         activate => {
                             if root.login-open {
                                 root.login-submit(user.text, password.text);
                                 root.login-open = false;
+                            } else if root.helper-step != 0 {
+                                root.setup-helper(root.helper-step == 1);
+                                root.helper-step = 0;
                             } else {
                                 root.consent-open = false;
                                 root.install-driver();

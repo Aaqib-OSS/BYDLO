@@ -734,6 +734,23 @@ async fn run(policy: SafetyPolicy) -> Result<(), String> {
     }
 }
 
+/// Settings → BYDLO Helper service of an AppImage, through the real pkexec and systemd.
+fn helper_setup(policy: SafetyPolicy, action: Option<std::ffi::OsString>) -> ExitCode {
+    use bydlo_runtime::helper_setup;
+    let result = match action.as_deref().and_then(std::ffi::OsStr::to_str) {
+        Some("install") => helper_setup::install(policy),
+        Some("remove") => helper_setup::remove(policy),
+        _ => return ExitCode::FAILURE,
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            println!("{error:?}");
+            ExitCode::from(3)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
@@ -741,6 +758,7 @@ fn main() -> ExitCode {
         return engines::run_guardian(args.collect());
     }
     let target = first.as_deref() == Some("--device-target".as_ref());
+    let setup = first.as_deref() == Some("--helper-setup".as_ref());
     if let Err(error) = generate_all() {
         eprintln!("e2e config check failed: {error}");
         return ExitCode::FAILURE;
@@ -751,6 +769,9 @@ fn main() -> ExitCode {
         );
         return ExitCode::SUCCESS;
     };
+    if setup {
+        return helper_setup(policy, args.next());
+    }
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
