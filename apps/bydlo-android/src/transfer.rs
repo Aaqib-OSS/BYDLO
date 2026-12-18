@@ -416,6 +416,11 @@ pub(crate) mod tests {
         ui.set_transfer_busy(true);
         handle(&ui, &pending, Event::Cancelled);
         assert!(!ui.get_transfer_busy());
+        pending.borrow_mut().exporting = true;
+        ui.set_transfer_busy(true);
+        handle(&ui, &pending, Event::SaveFailed);
+        assert!(!ui.get_transfer_busy());
+        assert_eq!(ui.get_notice(), Notice::TransferWriteFailed);
     }
 
     pub(crate) fn bound_sheet_opens_the_picker_and_polls_events() {
