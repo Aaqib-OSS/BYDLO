@@ -16,9 +16,9 @@ let
     }
     .${stdenv.hostPlatform.system}
       or (throw "BYDLO components: unsupported platform ${stdenv.hostPlatform.system}");
-  # Only engines the Linux helper starts (linux_host.rs, linux_zapret_host.rs). AmneziaWG
-  # and OpenVPN have no Linux helper backend yet.
+  # OpenVPN comes from nixpkgs, see package.nix.
   engines = [
+    "amneziawg"
     "sing-box"
     "xray"
     "zapret2"
