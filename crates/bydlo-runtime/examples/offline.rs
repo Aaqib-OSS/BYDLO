@@ -1,4 +1,5 @@
-//! Offline release assembly from pre-fetched, pinned inputs. Never starts an engine.
+//! Release archive assembly from pre-fetched, pinned inputs (ADR-0013): one archive per platform
+//! with the app, the helper and every component of the platform. Never starts an engine.
 use bydlo_runtime::components::{Id, Package, sha256_hex};
 use flate2::{Compression, write::GzEncoder};
 use std::{
@@ -26,15 +27,13 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn main() -> Result<()> {
     let mut args = env::args_os().skip(1);
-    let usage = "offline <app> <inputs> <output-directory> [--pair]";
+    let usage = "offline <app> <inputs> <output-directory>";
     let app = PathBuf::from(args.next().ok_or(usage)?);
     let inputs = PathBuf::from(args.next().ok_or(usage)?);
     let output = PathBuf::from(args.next().ok_or(usage)?);
-    let pair = match args.next() {
-        Some(flag) if flag == "--pair" && args.next().is_none() => true,
-        None => false,
-        _ => return Err(usage.into()),
-    };
+    if args.next().is_some() {
+        return Err(usage.into());
+    }
     fs::create_dir_all(&output)?;
     if !bydlo_runtime::VERSION
         .bytes()
@@ -42,40 +41,29 @@ fn main() -> Result<()> {
     {
         return Err("invalid version".into());
     }
-    let mut name = format!("bydlo-{}", bydlo_runtime::VERSION);
-    if pair {
-        name.push_str(&format!("-{}-{}", env::consts::OS, env::consts::ARCH));
+    let destination = output.join(format!(
+        "bydlo-{}-{}-{}.tar.gz",
+        bydlo_runtime::VERSION,
+        env::consts::OS,
+        env::consts::ARCH
+    ));
+    if destination.try_exists()? {
+        return Err("archive already exists".into());
     }
-    let mut archives = Vec::new();
-    for offline in [true, false] {
-        let suffix = if offline { "-offline" } else { "" };
-        let destination = output.join(format!("{name}{suffix}.tar.gz"));
-        if destination.try_exists()? {
-            return Err("archive already exists".into());
-        }
-        let mut tmp = tempfile::NamedTempFile::new_in(&output)?;
-        let mut out = Builder::new(GzEncoder::new(tmp.as_file_mut(), Compression::fast()));
-        common(&mut out, &app, pair)?;
-        if offline {
-            components(&mut out, &inputs, pair)?;
-        }
-        out.into_inner()?.finish()?.sync_all()?;
-        archives.push((tmp, destination));
-        if !pair {
-            break;
-        }
-    }
-    for (tmp, destination) in archives {
-        tmp.persist_noclobber(&destination)?;
-        println!("{}", destination.display());
-    }
+    let mut tmp = tempfile::NamedTempFile::new_in(&output)?;
+    let mut out = Builder::new(GzEncoder::new(tmp.as_file_mut(), Compression::fast()));
+    common(&mut out, &app)?;
+    components(&mut out, &inputs)?;
+    out.into_inner()?.finish()?.sync_all()?;
+    tmp.persist_noclobber(&destination)?;
+    println!("{}", destination.display());
     Ok(())
 }
 
-fn common<W: io::Write>(out: &mut Builder<W>, app: &Path, pair: bool) -> Result<()> {
+fn common<W: io::Write>(out: &mut Builder<W>, app: &Path) -> Result<()> {
     let exe = env::consts::EXE_SUFFIX;
     append(out, &format!("bydlo{exe}"), &fs::read(app)?, 0o755)?;
-    if pair && !cfg!(target_os = "macos") {
+    if !cfg!(target_os = "macos") {
         let helper = format!("bydlo-helper{exe}");
         append(out, &helper, &fs::read(app.with_file_name(&helper))?, 0o755)?;
     }
@@ -97,7 +85,7 @@ fn verified(path: &Path, digest: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn components<W: io::Write>(out: &mut Builder<W>, inputs: &Path, pair: bool) -> Result<()> {
+fn components<W: io::Write>(out: &mut Builder<W>, inputs: &Path) -> Result<()> {
     let lock: serde_json::Value = serde_json::from_str(LOCK)?;
     append(
         out,
@@ -117,9 +105,6 @@ fn components<W: io::Write>(out: &mut Builder<W>, inputs: &Path, pair: bool) -> 
     ] {
         let key = id.as_str();
         let entry = &lock[key];
-        if !pair && !matches!(id, Id::SingBox | Id::Xray | Id::OpenVpn) {
-            continue;
-        }
         if entry["assets"].get(&target).is_none() && !matches!(id, Id::SingBox | Id::Xray) {
             continue;
         }
@@ -185,7 +170,7 @@ mod tests {
         let helper = format!("bydlo-helper{}", env::consts::EXE_SUFFIX);
         fs::write(temp.path().join(&helper), b"helper").unwrap();
         let mut out = Builder::new(Vec::new());
-        common(&mut out, &app, true).unwrap();
+        common(&mut out, &app).unwrap();
         let data = out.into_inner().unwrap();
         let mut archive = tar::Archive::new(&data[..]);
         let names: Vec<_> = archive

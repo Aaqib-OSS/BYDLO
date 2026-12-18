@@ -20,7 +20,7 @@ fn main() -> std::process::ExitCode {
         return bydlo_runtime::engines::run_guardian(args.collect());
     }
     if action.as_deref() == Some("component".as_ref()) {
-        return components::run(policy, args.collect());
+        return components::run(args.collect());
     }
     if action.as_deref() == Some("settings".as_ref())
         && args.next().is_some_and(|a| a == "restore-network")

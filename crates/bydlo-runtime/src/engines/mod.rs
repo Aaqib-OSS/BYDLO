@@ -102,11 +102,18 @@ impl Connection<'_> {
                 error = Error::Missing(kind);
                 continue;
             };
-            let Ok(binary) = component.package().resolve(self.data, custom) else {
-                if self.selection.is_some() {
-                    error = Error::Missing(kind)
+            // The bundled copy is checked against the lock file before its first start (ADR-0013).
+            let binary = match component.package().bundled(self.data, custom) {
+                Ok(binary) => binary,
+                Err(crate::components::Error::Integrity | crate::components::Error::Archive) => {
+                    return Err(Error::Integrity(kind));
                 }
-                continue;
+                Err(_) => {
+                    if self.selection.is_some() {
+                        error = Error::Missing(kind)
+                    }
+                    continue;
+                }
             };
             match generate::generate(kind, self.profile, self.mode, self.routing) {
                 Ok(config) => {
