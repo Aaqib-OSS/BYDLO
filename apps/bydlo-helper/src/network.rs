@@ -59,9 +59,12 @@ impl<B: Platform> Network<B> {
             return Err(Refusal::InvalidConfig);
         }
         self.activity = Activity::Recovering;
-        if self.lease.apply(targets).is_err() {
-            let _ = self.recover();
-            return Err(Refusal::Failed);
+        if let Err(error) = self.lease.apply(targets) {
+            self.recover()?;
+            return Err(match error {
+                bydlo_runtime::recovery::Error::Unsupported => Refusal::Unsupported,
+                _ => Refusal::Failed,
+            });
         }
         self.activity = activity;
         Ok(())

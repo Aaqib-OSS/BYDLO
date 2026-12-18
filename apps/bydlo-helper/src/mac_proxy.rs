@@ -1,6 +1,6 @@
 use bydlo_helper::network::Platform;
 use bydlo_ipc::{Config, Refusal, TunEngine};
-use bydlo_platform::mac_proxy::{Snapshot, Store};
+use bydlo_runtime::recovery::mac_proxy::{Snapshot, Store};
 use bydlo_runtime::recovery::{Backend, Resource};
 use std::{io, num::NonZeroU16};
 
@@ -10,7 +10,10 @@ impl<S: Store> Platform for Host<S> {
         Err(Refusal::Unsupported)
     }
     fn proxy(&self, port: NonZeroU16) -> Result<Vec<Snapshot>, Refusal> {
-        Snapshot::targets(&self.0, port).map_err(|_| Refusal::Failed)
+        Snapshot::targets(&self.0, port).map_err(|error| match error.kind() {
+            io::ErrorKind::Unsupported => Refusal::Unsupported,
+            _ => Refusal::Failed,
+        })
     }
 }
 impl<S: Store> Backend for Host<S> {
@@ -32,24 +35,43 @@ const STATE_DIR: &str = "/private/var/db/bydlo-helper";
 /// launchctl can terminate the daemon without running its destructors. Wait
 /// for its exclusive lock and replay the same journal before removing the plist.
 #[cfg(target_os = "macos")]
-pub(crate) fn recover_after_bootout() -> io::Result<()> {
+pub(crate) fn recover_after_bootout(policy: bydlo_runtime::safety::SafetyPolicy) -> io::Result<()> {
     use bydlo_helper::dispatch::Services;
-    use bydlo_runtime::safety::SafetyPolicy;
-    use std::{path::Path, time::Duration};
-    if !Path::new(STATE_DIR).try_exists()? {
+    if !std::path::Path::new(STATE_DIR).try_exists()? {
         return Ok(());
     }
-    let policy = SafetyPolicy::from_process();
-    for _ in 0..50 {
-        match open(policy) {
-            Ok(network) if network.activity() == bydlo_ipc::Activity::Idle => return Ok(()),
-            Err(error) if error.downcast_ref::<Refusal>() == Some(&Refusal::Busy) => {
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            _ => return Err(io::Error::other("cannot recover the system proxy")),
+    wait_for_recovery(
+        || {
+            open(policy)
+                .map(|service| service.activity())
+                .map_err(|error| error.downcast::<Refusal>().unwrap_or(Refusal::Failed))
+        },
+        std::thread::sleep,
+    )
+}
+
+fn wait_for_recovery(
+    mut reopen: impl FnMut() -> Result<bydlo_ipc::Activity, Refusal>,
+    mut sleep: impl FnMut(std::time::Duration),
+) -> io::Result<()> {
+    for attempt in 0..=250 {
+        match reopen() {
+            Ok(bydlo_ipc::Activity::Idle) => return Ok(()),
+            Err(Refusal::Busy) if attempt < 250 => sleep(std::time::Duration::from_millis(100)),
+            _ => break,
         }
     }
-    Err(io::ErrorKind::WouldBlock.into())
+    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .into_iter()
+        .filter_map(|k| std::env::var(k).ok())
+        .find(|s| !s.is_empty());
+    Err(io::Error::other(
+        if locale.is_some_and(|s| s.starts_with("ru")) {
+            "Не удалось восстановить системный прокси. Повторите bydlo-helper uninstall или перезагрузите Mac."
+        } else {
+            "Could not restore the system proxy. Retry bydlo-helper uninstall or restart your Mac."
+        },
+    ))
 }
 
 #[cfg(target_os = "macos")]
@@ -75,7 +97,7 @@ pub(crate) fn open(
     }
     Ok(bydlo_helper::network::Network::open(
         dir,
-        Host(bydlo_platform::mac_proxy::System),
+        Host(bydlo_runtime::recovery::mac_proxy::System),
         policy,
     )?)
 }
@@ -88,7 +110,7 @@ mod tests {
         network::Network,
     };
     use bydlo_ipc::{Activity, PROTOCOL_VERSION, Request, Response};
-    use bydlo_platform::mac_proxy::{Protocol, Settings};
+    use bydlo_runtime::recovery::mac_proxy::{Protocol, Settings};
     use bydlo_runtime::safety::SafetyPolicy;
     use std::{cell::RefCell, rc::Rc};
 
@@ -96,6 +118,7 @@ mod tests {
     struct Fake {
         values: Rc<RefCell<[Settings; 2]>>,
         fail_https: bool,
+        unsupported: bool,
     }
 
     impl Store for Fake {
@@ -103,6 +126,9 @@ mod tests {
             Ok("wifi-1".into())
         }
         fn read(&self, service: &str, protocol: Protocol) -> io::Result<Settings> {
+            if self.unsupported {
+                return Err(io::ErrorKind::Unsupported.into());
+            }
             assert_eq!(service, "wifi-1");
             Ok(self.values.borrow()[protocol as usize].clone())
         }
@@ -129,10 +155,44 @@ mod tests {
     }
 
     #[test]
+    fn bootout_waits_for_the_lock_and_requires_idle() {
+        let mut elapsed = std::time::Duration::ZERO;
+        let mut states = [Err(Refusal::Busy), Ok(Activity::Idle)].into_iter();
+        wait_for_recovery(|| states.next().unwrap(), |delay| elapsed += delay).unwrap();
+        assert_eq!(elapsed, std::time::Duration::from_millis(100));
+        assert!(wait_for_recovery(|| Ok(Activity::Recovering), |_| panic!()).is_err());
+        let mut timeout = std::time::Duration::ZERO;
+        assert!(wait_for_recovery(|| Err(Refusal::Busy), |delay| timeout += delay).is_err());
+        assert_eq!(timeout, std::time::Duration::from_secs(25));
+    }
+
+    #[test]
+    fn incompatible_proxy_settings_are_reported_without_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = Fake {
+            unsupported: true,
+            ..Fake::default()
+        };
+        let mut network = Network::open(dir.path(), Host(fake.clone()), policy()).unwrap();
+        assert_eq!(
+            network.start_proxy(NonZeroU16::MIN),
+            Err(Refusal::Unsupported)
+        );
+        assert_eq!(network.activity(), Activity::Idle);
+        assert!(
+            fake.values
+                .borrow()
+                .iter()
+                .all(|v| v == &Settings::default())
+        );
+    }
+
+    #[test]
     fn only_owner_disconnect_restores_and_preserves_newer_edits() {
         let dir = tempfile::tempdir().unwrap();
         let fake = Fake::default();
         let old = Settings {
+            missing_dictionary: false,
             enabled: Some(0),
             host: Some("old.lan".into()),
             port: Some(8080),

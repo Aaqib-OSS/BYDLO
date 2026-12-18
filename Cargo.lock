@@ -788,7 +788,6 @@ dependencies = [
  "anyhow",
  "bydlo-core",
  "bydlo-ipc",
- "bydlo-platform",
  "bydlo-runtime",
  "getrandom 0.4.4",
  "netlink-packet-core",

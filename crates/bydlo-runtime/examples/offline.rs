@@ -63,10 +63,8 @@ fn main() -> Result<()> {
 fn common<W: io::Write>(out: &mut Builder<W>, app: &Path) -> Result<()> {
     let exe = env::consts::EXE_SUFFIX;
     append(out, &format!("bydlo{exe}"), &fs::read(app)?, 0o755)?;
-    if !cfg!(target_os = "macos") {
-        let helper = format!("bydlo-helper{exe}");
-        append(out, &helper, &fs::read(app.with_file_name(&helper))?, 0o755)?;
-    }
+    let helper = format!("bydlo-helper{exe}");
+    append(out, &helper, &fs::read(app.with_file_name(&helper))?, 0o755)?;
     append(out, "LICENSE", include_bytes!("../../../LICENSE"), 0o644)?;
     append(
         out,
@@ -190,10 +188,7 @@ mod tests {
                 path
             })
             .collect();
-        let mut expected = vec![format!("bydlo{}", env::consts::EXE_SUFFIX)];
-        if !cfg!(target_os = "macos") {
-            expected.push(helper);
-        }
+        let mut expected = vec![format!("bydlo{}", env::consts::EXE_SUFFIX), helper];
         expected.extend(["LICENSE".to_owned(), "THIRD_PARTY_NOTICES.md".to_owned()]);
         assert_eq!(names, expected);
         assert!(verified(&app, "invalid").is_err());

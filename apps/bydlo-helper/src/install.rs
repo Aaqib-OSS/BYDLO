@@ -164,12 +164,12 @@ pub(crate) fn install(exe: &Path, owner: &Owner) -> io::Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn uninstall() -> io::Result<()> {
+pub(crate) fn uninstall(policy: bydlo_runtime::safety::SafetyPolicy) -> io::Result<()> {
     let _ = run(
         "launchctl",
         &["bootout", &format!("system/{LAUNCHD_LABEL}")],
     );
-    crate::mac_proxy::recover_after_bootout()?;
+    crate::mac_proxy::recover_after_bootout(policy)?;
     remove_if_present(Path::new(PLIST_PATH))?;
     remove_if_present(Path::new(bydlo_ipc::UNIX_SOCKET))
 }

@@ -304,6 +304,9 @@ impl guardian::Network for MacProxy {
                 Response::Refused {
                     reason: bydlo_ipc::Refusal::Busy,
                 } => Err(Error::Busy),
+                Response::Refused {
+                    reason: bydlo_ipc::Refusal::Unsupported,
+                } => Err(Error::ProxyUnsupported),
                 _ => Err(Error::Proxy),
             }
         })

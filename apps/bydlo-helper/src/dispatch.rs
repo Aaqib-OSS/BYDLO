@@ -245,9 +245,7 @@ mod tests {
                 Next::Close
             )
         );
-        let old = Request::Hello {
-            protocol: PROTOCOL_VERSION + 1,
-        };
+        let old = Request::Hello { protocol: 1 };
         let (response, next) = Connection::default().handle(&policy(false), &mut services, &old);
         assert_eq!(
             response,

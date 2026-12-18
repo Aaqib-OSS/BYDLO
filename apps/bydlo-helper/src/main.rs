@@ -75,7 +75,11 @@ fn execute(command: Command, policy: SafetyPolicy) -> Result<()> {
         }
         Command::Uninstall => {
             refuse_on_nixos()?;
-            install::uninstall().context("cannot remove the helper service")
+            install::uninstall(
+                #[cfg(target_os = "macos")]
+                policy,
+            )
+            .context("cannot remove the helper service")
         }
     }
 }

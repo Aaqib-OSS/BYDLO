@@ -4,6 +4,7 @@ use crate::{
     safety::{GuardedAction, SafetyPolicy},
     storage::{Store, atomic, exclusive_lock},
 };
+pub use bydlo_platform::mac_proxy;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     fs, io,
@@ -38,6 +39,15 @@ pub enum Error {
     Pending,
     #[error("operation unavailable")]
     Unavailable,
+    #[error("unsupported network settings")]
+    Unsupported,
+}
+
+fn backend_error(error: io::Error) -> Error {
+    match error.kind() {
+        io::ErrorKind::Unsupported => Error::Unsupported,
+        _ => Error::Unavailable,
+    }
 }
 
 /// A backend owns its typed snapshots, including adapter/route identities.
@@ -135,10 +145,7 @@ impl<B: Backend> Lease<B> {
         Ok(())
     }
     fn apply_one(&mut self, applied: B::Snapshot) -> Result<(), Error> {
-        let before = self
-            .backend
-            .capture(&applied)
-            .map_err(|_| Error::Unavailable)?;
+        let before = self.backend.capture(&applied).map_err(backend_error)?;
         if before == applied {
             return Ok(());
         }
@@ -158,7 +165,7 @@ impl<B: Backend> Lease<B> {
                 self.checkpoint()?;
                 Err(Error::Unavailable)
             }
-            Err(_) => Err(Error::Unavailable),
+            Err(error) => Err(backend_error(error)),
         }
     }
 

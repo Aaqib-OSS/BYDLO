@@ -1,6 +1,5 @@
 //! SystemConfiguration has no safe bindings in the workspace. Keep ownership
 //! and locking here. No pointer crosses a thread or escapes the transaction.
-#![allow(unsafe_code)]
 use super::{Protocol, Settings, Store, validate};
 use core_foundation::{
     base::{CFType, CFTypeRef, TCFType},
@@ -13,6 +12,8 @@ use std::{io, ptr::null};
 type Dict = CFDictionary<CFString, CFType>;
 type Mutable = CFMutableDictionary<CFString, CFType>;
 
+// SystemConfiguration declarations follow the SDK's Core Foundation ownership rules.
+#[allow(unsafe_code)]
 #[link(name = "SystemConfiguration", kind = "framework")]
 unsafe extern "C" {
     fn SCDynamicStoreCopyValue(store: CFTypeRef, key: CFStringRef) -> CFTypeRef;
@@ -22,12 +23,14 @@ unsafe extern "C" {
     fn SCPreferencesPathGetValue(prefs: CFTypeRef, path: CFStringRef) -> CFDictionaryRef;
     fn SCPreferencesPathSetValue(prefs: CFTypeRef, path: CFStringRef, value: CFDictionaryRef)
     -> u8;
+    fn SCPreferencesPathRemoveValue(prefs: CFTypeRef, path: CFStringRef) -> u8;
     fn SCPreferencesCommitChanges(prefs: CFTypeRef) -> u8;
     fn SCPreferencesApplyChanges(prefs: CFTypeRef) -> u8;
 }
 
 struct Locked(CFType);
 impl Drop for Locked {
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
         // SAFETY: constructed only after successful lock, before releasing the reference.
         unsafe {
@@ -37,6 +40,7 @@ impl Drop for Locked {
 }
 
 impl Locked {
+    #[allow(unsafe_code)]
     fn open() -> io::Result<Self> {
         let name = CFString::new("org.bydlo.helper");
         // SAFETY: default allocator and default preferences, name lives through Create.
@@ -46,25 +50,34 @@ impl Locked {
         }
         // SAFETY: Create returns one retained reference. Never block the helper on a lock.
         let prefs = unsafe { CFType::wrap_under_create_rule(raw) };
+        // SAFETY: prefs owns the newly created preferences session during Lock.
         if unsafe { SCPreferencesLock(raw, 0) } == 0 {
             return Err(io::ErrorKind::WouldBlock.into());
         }
         Ok(Self(prefs))
     }
 
-    fn proxies(&self, service: &str) -> io::Result<(CFString, Dict)> {
+    #[allow(unsafe_code)]
+    fn proxies(&self, service: &str) -> io::Result<(CFString, Option<Dict>)> {
         validate(service)?;
-        let path = CFString::new(&format!("/NetworkServices/{service}/Proxies"));
-        // SAFETY: live locked preferences and path. Get returns a borrowed dictionary
-        // of property list values; retain it before changing the preferences.
+        let base = format!("/NetworkServices/{service}");
+        let path = CFString::new(&base);
+        // SAFETY: the session is locked and the path lives through the call.
         let raw =
             unsafe { SCPreferencesPathGetValue(self.0.as_CFTypeRef(), path.as_concrete_TypeRef()) };
         if raw.is_null() {
             return Err(io::ErrorKind::NotFound.into());
         }
-        Ok((path, unsafe { Dict::wrap_under_get_rule(raw) }))
+        // SAFETY: Get returns a borrowed property list retained by the live session.
+        // Wrap it as an untyped object until its runtime type has been checked.
+        let value = unsafe { CFType::wrap_under_get_rule(raw.cast()) };
+        Ok((
+            CFString::new(&format!("{base}/Proxies")),
+            proxy_dictionary(&value)?,
+        ))
     }
 
+    #[allow(unsafe_code)]
     fn apply(&self) -> io::Result<()> {
         // SAFETY: live locked preferences. Commit and Apply are distinct operations.
         if unsafe { SCPreferencesApplyChanges(self.0.as_CFTypeRef()) } == 0 {
@@ -73,22 +86,43 @@ impl Locked {
         Ok(())
     }
 
-    fn commit(&self, path: &CFString, values: &Mutable) -> io::Result<()> {
+    #[allow(unsafe_code)]
+    fn commit(&self, path: &CFString, values: &Mutable, remove: bool) -> io::Result<()> {
         let prefs = self.0.as_CFTypeRef();
         // SAFETY: all references remain alive through SetValue and Commit.
         unsafe {
-            if SCPreferencesPathSetValue(
-                prefs,
-                path.as_concrete_TypeRef(),
-                values.as_concrete_TypeRef(),
-            ) == 0
-                || SCPreferencesCommitChanges(prefs) == 0
-            {
+            let changed = if remove && values.is_empty() {
+                SCPreferencesPathRemoveValue(prefs, path.as_concrete_TypeRef())
+            } else {
+                SCPreferencesPathSetValue(
+                    prefs,
+                    path.as_concrete_TypeRef(),
+                    values.as_concrete_TypeRef(),
+                )
+            };
+            if changed == 0 || SCPreferencesCommitChanges(prefs) == 0 {
                 return Err(io::Error::other("cannot commit proxy settings"));
             }
         }
         self.apply()
     }
+}
+
+#[allow(unsafe_code)]
+fn dictionary(value: &CFType) -> io::Result<Dict> {
+    if value.type_of() != Dict::type_id() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    // SAFETY: the live property list is a dictionary with string keys and
+    // CF property list values. Get retains it for the lifetime of the wrapper.
+    Ok(unsafe { Dict::wrap_under_get_rule(value.as_CFTypeRef().cast()) })
+}
+
+fn proxy_dictionary(service: &CFType) -> io::Result<Option<Dict>> {
+    dictionary(service)?
+        .find(CFString::new("Proxies"))
+        .map(|v| dictionary(&v))
+        .transpose()
 }
 
 fn number(dict: &Dict, key: &str) -> io::Result<Option<u16>> {
@@ -109,7 +143,13 @@ fn keys(protocol: Protocol) -> [&'static str; 3] {
     }
 }
 
-fn settings(dict: &Dict, protocol: Protocol) -> io::Result<Settings> {
+fn settings(dict: Option<&Dict>, protocol: Protocol) -> io::Result<Settings> {
+    let Some(dict) = dict else {
+        return Ok(Settings {
+            missing_dictionary: true,
+            ..Settings::default()
+        });
+    };
     let [enabled, host, port] = keys(protocol);
     let host = dict
         .find(CFString::new(host))
@@ -120,6 +160,7 @@ fn settings(dict: &Dict, protocol: Protocol) -> io::Result<Settings> {
         })
         .transpose()?;
     Ok(Settings {
+        missing_dictionary: false,
         enabled: number(dict, enabled)?,
         host,
         port: number(dict, port)?,
@@ -165,6 +206,7 @@ fn ensure_manual(dict: &Dict) -> io::Result<()> {
 #[derive(Debug)]
 pub struct System;
 impl Store for System {
+    #[allow(unsafe_code)]
     fn primary(&self) -> io::Result<String> {
         for family in ["IPv4", "IPv6"] {
             let key = CFString::new(&format!("State:/Network/Global/{family}"));
@@ -174,11 +216,9 @@ impl Store for System {
             if raw.is_null() {
                 continue;
             }
+            // SAFETY: Copy returned a non-null owned property list.
             let value = unsafe { CFType::wrap_under_create_rule(raw) };
-            if value.type_of() != Dict::type_id() {
-                return Err(io::ErrorKind::InvalidData.into());
-            }
-            let dict = unsafe { Dict::wrap_under_get_rule(raw.cast()) };
+            let dict = dictionary(&value)?;
             if let Some(id) = dict
                 .find(CFString::new("PrimaryService"))
                 .and_then(|v| v.downcast::<CFString>())
@@ -191,8 +231,10 @@ impl Store for System {
 
     fn read(&self, service: &str, protocol: Protocol) -> io::Result<Settings> {
         let (_, dict) = Locked::open()?.proxies(service)?;
-        ensure_manual(&dict)?;
-        settings(&dict, protocol)
+        if let Some(dict) = &dict {
+            ensure_manual(dict)?;
+        }
+        settings(dict.as_ref(), protocol)
     }
 
     fn replace(
@@ -204,7 +246,7 @@ impl Store for System {
     ) -> io::Result<bool> {
         let prefs = Locked::open()?;
         let (path, dict) = prefs.proxies(service)?;
-        let current = settings(&dict, protocol)?;
+        let current = settings(dict.as_ref(), protocol)?;
         if current != *expected {
             if current == *desired {
                 // A previous restore may have committed but failed to notify configd.
@@ -212,12 +254,17 @@ impl Store for System {
             }
             return Ok(false);
         }
+        let dict = dict.unwrap_or_else(|| Mutable::new().to_immutable());
         // A PAC or authentication change between capture and commit must
         // block activation. Rollback must still work after such an edit.
         if desired.is_local() && !expected.is_local() {
             ensure_manual(&dict)?;
         }
-        prefs.commit(&path, &update(&dict, protocol, desired))?;
+        prefs.commit(
+            &path,
+            &update(&dict, protocol, desired),
+            desired.missing_dictionary,
+        )?;
         Ok(true)
     }
 }
@@ -225,6 +272,22 @@ impl Store for System {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn missing_and_malformed_proxy_dictionaries_are_distinct() {
+        let mut service = Mutable::new();
+        let missing = proxy_dictionary(&service.as_CFType()).unwrap();
+        assert!(
+            settings(missing.as_ref(), Protocol::Http)
+                .unwrap()
+                .missing_dictionary
+        );
+        service.set(
+            CFString::new("Proxies"),
+            CFString::new("wrong type").as_CFType(),
+        );
+        assert!(proxy_dictionary(&service.as_CFType()).is_err());
+        assert!(proxy_dictionary(&CFNumber::from(1).as_CFType()).is_err());
+    }
     #[test]
     fn automatic_or_authenticated_settings_are_left_alone() {
         for key in [
@@ -243,10 +306,10 @@ mod tests {
         let mut original = Mutable::new();
         original.set(CFString::new("SOCKSEnable"), CFNumber::from(1).as_CFType());
         let original = original.to_immutable();
-        let before = settings(&original, Protocol::Http).unwrap();
+        let before = settings(Some(&original), Protocol::Http).unwrap();
         let target = Settings::local(std::num::NonZeroU16::MIN);
         let applied = update(&original, Protocol::Http, &target).to_immutable();
-        assert!(settings(&applied, Protocol::Http).unwrap() == target);
+        assert!(settings(Some(&applied), Protocol::Http).unwrap() == target);
         let restored = update(&applied, Protocol::Http, &before).to_immutable();
         assert_eq!(restored.len(), 1);
         assert_eq!(number(&restored, "SOCKSEnable").unwrap(), Some(1));

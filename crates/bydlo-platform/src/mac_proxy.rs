@@ -19,6 +19,8 @@ pub enum Protocol {
 #[serde(deny_unknown_fields)]
 #[allow(missing_debug_implementations)]
 pub struct Settings {
+    #[serde(default)]
+    pub missing_dictionary: bool,
     pub enabled: Option<u16>,
     pub host: Option<String>,
     pub port: Option<u16>,
@@ -27,6 +29,7 @@ pub struct Settings {
 impl Settings {
     fn local(port: NonZeroU16) -> Self {
         Self {
+            missing_dictionary: false,
             enabled: Some(1),
             host: Some("127.0.0.1".into()),
             port: Some(port.get()),
@@ -38,6 +41,9 @@ impl Settings {
             && self.port.is_some_and(|p| p > 0)
     }
     fn valid(&self) -> bool {
+        if self.missing_dictionary {
+            return self.enabled.is_none() && self.host.is_none() && self.port.is_none();
+        }
         self.enabled.unwrap_or_default() <= 1
             && self.host.as_ref().is_none_or(|s| {
                 s.len() <= 1024
