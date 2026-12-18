@@ -538,7 +538,10 @@ async fn amneziawg_revalidates_saved_profiles_and_only_uses_the_helper() {
     let tmp = tempfile::tempdir().unwrap();
     let mut s = Supervisor::new(SafetyPolicy::default(), Fake::default());
     let result = s.start(&request(&p, tmp.path())).await;
-    if cfg!(windows) {
+    if cfg!(any(
+        windows,
+        all(target_os = "macos", target_arch = "aarch64")
+    )) {
         result.unwrap();
         assert_eq!(s.runner.tun, Some(bydlo_ipc::TunEngine::AmneziaWg));
         s.stop().await.unwrap();

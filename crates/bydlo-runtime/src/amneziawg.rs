@@ -45,7 +45,14 @@ pub fn request(
     })
 }
 
-#[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
+#[cfg(all(
+    test,
+    any(
+        windows,
+        target_os = "linux",
+        all(target_os = "macos", target_arch = "aarch64")
+    )
+))]
 mod tests {
     use super::*;
     use bydlo_core::tunnel_import::wireguard;
