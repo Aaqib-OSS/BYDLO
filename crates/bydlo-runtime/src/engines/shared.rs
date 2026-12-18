@@ -40,6 +40,8 @@ pub enum Error {
     CustomTun,
     #[error("system proxy unavailable or recovery pending")]
     Proxy,
+    #[error("incompatible system proxy settings")]
+    ProxyUnsupported,
     #[error("engine process failed")]
     Process,
     #[error("local proxy port is unavailable")]

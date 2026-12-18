@@ -244,16 +244,46 @@ async fn cancelling_start_or_stop_never_allows_overlapping_children() {
 struct Network {
     applied: usize,
     restored: usize,
+    lost: bool,
 }
 impl guardian::Network for Network {
-    fn enable(&mut self, _: NonZeroU16) -> Result<(), Error> {
+    async fn lost(&mut self) {
+        if !self.lost {
+            std::future::pending::<()>().await;
+        }
+    }
+    async fn enable(&mut self, _: NonZeroU16) -> Result<(), Error> {
         self.applied += 1;
         Ok(())
     }
-    fn rollback(&mut self) -> Result<(), Error> {
+    async fn rollback(&mut self) -> Result<(), Error> {
         self.restored += 1;
         Ok(())
     }
+}
+
+#[tokio::test]
+async fn guardian_stops_the_engine_when_the_helper_connection_is_lost() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut runner = Fake::default();
+    let mut network = Network {
+        lost: true,
+        ..Network::default()
+    };
+    let (_owner, exit) = oneshot::channel();
+    let (confirm, rx) = oneshot::channel();
+    confirm.send(()).unwrap();
+    let result = guardian::supervise(
+        &mut runner,
+        local(&profile(), &tmp).prepare().unwrap(),
+        exit,
+        Vec::new(),
+        Some((&mut network, rx)),
+    )
+    .await;
+    assert_eq!(result, Err(Error::Proxy));
+    assert_eq!((network.applied, network.restored), (1, 1));
+    assert_eq!(runner.stops.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
@@ -385,11 +415,11 @@ async fn owner_loss_during_retry_delay_cancels_the_next_start() {
 async fn partial_proxy_activation_is_reverted_before_returning() {
     struct Partial(bool);
     impl guardian::Network for Partial {
-        fn enable(&mut self, _: NonZeroU16) -> Result<(), Error> {
+        async fn enable(&mut self, _: NonZeroU16) -> Result<(), Error> {
             self.0 = true;
             Err(Error::Proxy)
         }
-        fn rollback(&mut self) -> Result<(), Error> {
+        async fn rollback(&mut self) -> Result<(), Error> {
             self.0 = false;
             Ok(())
         }
@@ -424,11 +454,11 @@ async fn each_reconnect_waits_for_guardian_cleanup_and_aborts_on_rollback_error(
         fail: bool,
     }
     impl guardian::Network for ProxyState {
-        fn enable(&mut self, _: NonZeroU16) -> Result<(), Error> {
+        async fn enable(&mut self, _: NonZeroU16) -> Result<(), Error> {
             assert_eq!(self.enabled.swap(1, Ordering::SeqCst), 0);
             Ok(())
         }
-        fn rollback(&mut self) -> Result<(), Error> {
+        async fn rollback(&mut self) -> Result<(), Error> {
             self.restores.fetch_add(1, Ordering::SeqCst);
             if self.fail {
                 return Err(Error::Proxy);

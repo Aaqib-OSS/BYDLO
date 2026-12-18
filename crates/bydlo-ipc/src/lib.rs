@@ -9,7 +9,7 @@ use std::{fmt, io};
 use thiserror::Error;
 
 /// Protocol version. Bumped on every incompatible message change; app and helper must match.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 /// Largest accepted frame body. Generated configs and Zapret lists fit well below it.
 pub const MAX_FRAME: usize = 1024 * 1024;
 
@@ -67,6 +67,11 @@ pub enum Request {
         config: Config,
     },
     StopTun {},
+    /// The helper selects the network service and fixes the address to loopback.
+    StartProxy {
+        port: std::num::NonZeroU16,
+    },
+    StopProxy {},
     /// One-time driver setup for an engine, after explicit consent in the app. Only
     /// OpenVPN DCO on Windows exists; every other engine and platform refuses it.
     InstallDriver {
@@ -113,6 +118,7 @@ pub enum Refusal {
 pub enum Activity {
     Idle,
     Tun,
+    Proxy,
     Zapret,
     Recovering,
 }

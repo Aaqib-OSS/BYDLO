@@ -19,6 +19,12 @@ pub trait Services {
         config: &Config,
     ) -> Result<(), Refusal>;
     fn stop_tun(&mut self) -> Result<(), Refusal>;
+    fn start_proxy(&mut self, _port: std::num::NonZeroU16) -> Result<(), Refusal> {
+        Err(Refusal::Unsupported)
+    }
+    fn stop_proxy(&mut self) -> Result<(), Refusal> {
+        Err(Refusal::NotRunning)
+    }
     fn install_driver(&mut self, _engine: TunEngine) -> Result<(), Refusal> {
         Err(Refusal::Unsupported)
     }
@@ -63,6 +69,7 @@ pub enum Next {
 pub struct Connection {
     greeted: bool,
     owns_tun: bool,
+    owns_proxy: bool,
     owns_zapret: bool,
 }
 
@@ -70,6 +77,9 @@ impl Connection {
     pub fn disconnect(&mut self, services: &mut impl Services) {
         if std::mem::take(&mut self.owns_tun) {
             let _ = services.stop_tun();
+        }
+        if std::mem::take(&mut self.owns_proxy) {
+            let _ = services.stop_proxy();
         }
         // A failed cleanup stays visible as Activity::Zapret; RestoreNetwork retries it.
         if std::mem::take(&mut self.owns_zapret) {
@@ -144,6 +154,14 @@ impl Connection {
                 services.stop_tun()
             }
             Request::StopTun {} => Err(Refusal::NotRunning),
+            Request::StartProxy { port } => {
+                services.start_proxy(*port).map(|()| self.owns_proxy = true)
+            }
+            Request::StopProxy {} if self.owns_proxy => {
+                self.owns_proxy = false;
+                services.stop_proxy()
+            }
+            Request::StopProxy {} => Err(Refusal::NotRunning),
             Request::InstallDriver { engine } => services.install_driver(*engine),
             Request::StartZapret { settings } => services
                 .start_zapret(settings)
@@ -227,9 +245,7 @@ mod tests {
                 Next::Close
             )
         );
-        let old = Request::Hello {
-            protocol: PROTOCOL_VERSION + 1,
-        };
+        let old = Request::Hello { protocol: 1 };
         let (response, next) = Connection::default().handle(&policy(false), &mut services, &old);
         assert_eq!(
             response,
@@ -258,6 +274,10 @@ mod tests {
         ));
         for request in [
             start_tun(),
+            Request::StartProxy {
+                port: std::num::NonZeroU16::MIN,
+            },
+            Request::StopProxy {},
             Request::StopTun {},
             Request::StopZapret {},
             Request::RestoreNetwork {},

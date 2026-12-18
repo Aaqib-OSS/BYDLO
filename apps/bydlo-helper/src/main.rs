@@ -25,6 +25,8 @@ mod windows_tun;
 mod windows_zapret;
 use bydlo_helper::dispatch;
 mod install;
+#[cfg(any(target_os = "macos", test))]
+mod mac_proxy;
 mod owner;
 mod server;
 #[cfg(windows)]
@@ -73,7 +75,11 @@ fn execute(command: Command, policy: SafetyPolicy) -> Result<()> {
         }
         Command::Uninstall => {
             refuse_on_nixos()?;
-            install::uninstall().context("cannot remove the helper service")
+            install::uninstall(
+                #[cfg(target_os = "macos")]
+                policy,
+            )
+            .context("cannot remove the helper service")
         }
     }
 }
@@ -126,10 +132,14 @@ fn serve(owner: Owner, policy: SafetyPolicy) -> Result<()> {
 
 #[cfg(all(unix, not(target_os = "linux")))]
 fn serve(owner: Owner, policy: SafetyPolicy) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    let services = mac_proxy::open(policy)?;
+    #[cfg(not(target_os = "macos"))]
+    let services = dispatch::Unavailable;
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
-        .block_on(server::serve(owner, policy, dispatch::Unavailable))
+        .block_on(server::serve(owner, policy, services))
         .context("helper server stopped")
 }
 

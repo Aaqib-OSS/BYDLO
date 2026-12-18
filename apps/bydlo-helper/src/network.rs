@@ -20,6 +20,9 @@ pub trait Platform: Backend {
         version: &str,
         config: &Config,
     ) -> Result<Vec<Self::Snapshot>, Refusal>;
+    fn proxy(&self, _port: std::num::NonZeroU16) -> Result<Vec<Self::Snapshot>, Refusal> {
+        Err(Refusal::Unsupported)
+    }
     /// Changes for a one-time driver installation. Unsupported unless a platform has one.
     fn plan_driver(_engine: TunEngine) -> Result<Vec<Self::Snapshot>, Refusal> {
         Err(Refusal::Unsupported)
@@ -50,6 +53,21 @@ impl<B: Platform> Network<B> {
         // A transient failure must leave RestoreNetwork available over IPC.
         let _ = network.recover();
         Ok(network)
+    }
+    fn begin(&mut self, targets: Vec<B::Snapshot>, activity: Activity) -> Result<(), Refusal> {
+        if targets.is_empty() {
+            return Err(Refusal::InvalidConfig);
+        }
+        self.activity = Activity::Recovering;
+        if let Err(error) = self.lease.apply(targets) {
+            self.recover()?;
+            return Err(match error {
+                bydlo_runtime::recovery::Error::Unsupported => Refusal::Unsupported,
+                _ => Refusal::Failed,
+            });
+        }
+        self.activity = activity;
+        Ok(())
     }
     fn recover(&mut self) -> Result<(), Refusal> {
         self.policy
@@ -84,16 +102,23 @@ impl<B: Platform> Services for Network<B> {
             return Err(Refusal::Busy);
         }
         let targets = self.lease.backend().plan(engine, version, config)?;
-        if targets.is_empty() {
-            return Err(Refusal::InvalidConfig);
+        self.begin(targets, Activity::Tun)
+    }
+    fn start_proxy(&mut self, port: std::num::NonZeroU16) -> Result<(), Refusal> {
+        self.policy
+            .ensure_allowed(GuardedAction::PrivilegedOperation)
+            .map_err(|_| Refusal::Safety)?;
+        if self.activity != Activity::Idle {
+            return Err(Refusal::Busy);
         }
-        self.activity = Activity::Recovering;
-        if self.lease.apply(targets).is_err() {
-            let _ = self.recover();
-            return Err(Refusal::Failed);
+        let targets = self.lease.backend().proxy(port)?;
+        self.begin(targets, Activity::Proxy)
+    }
+    fn stop_proxy(&mut self) -> Result<(), Refusal> {
+        if self.activity != Activity::Proxy {
+            return Err(Refusal::NotRunning);
         }
-        self.activity = Activity::Tun;
-        Ok(())
+        self.recover()
     }
     fn stop_tun(&mut self) -> Result<(), Refusal> {
         if self.activity != Activity::Tun {
@@ -124,7 +149,7 @@ impl<B: Platform> Services for Network<B> {
         Ok(())
     }
     fn restore_network(&mut self) -> Result<(), Refusal> {
-        if self.activity == Activity::Tun {
+        if matches!(self.activity, Activity::Tun | Activity::Proxy) {
             return Err(Refusal::Busy);
         }
         self.recover()
@@ -138,7 +163,7 @@ impl<B: Platform> Services for Network<B> {
 }
 impl<B: Platform> Drop for Network<B> {
     fn drop(&mut self) {
-        if self.activity == Activity::Tun {
+        if matches!(self.activity, Activity::Tun | Activity::Proxy) {
             let _ = self.recover();
         }
     }
