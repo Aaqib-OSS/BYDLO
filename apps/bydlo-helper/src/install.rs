@@ -108,11 +108,10 @@ const UNIT_PATH: &str = "/etc/systemd/system/bydlo-helper.service";
 #[cfg(all(unix, not(target_os = "macos")))]
 const SYSTEMD_RUNTIME: &str = "/run/systemd/system";
 
-/// Explains a missing systemd in the user's language (`LC_ALL`, `LC_MESSAGES`, `LANG`;
-/// sudo keeps them). Only Proxy mode works without the helper.
+/// Only Proxy mode works without the helper.
 #[cfg(any(all(unix, not(target_os = "macos")), test))]
-fn no_systemd_message(locale: Option<&str>) -> &'static str {
-    if locale.is_some_and(|value| value.starts_with("ru")) {
+fn no_systemd_message(russian: bool) -> &'static str {
+    if russian {
         "systemd не запущен. Служба helper устанавливается только в системах с systemd. \
          Без helper работает режим «Прокси», режим «Всё устройство» недоступен."
     } else {
@@ -126,13 +125,9 @@ fn ensure_systemd() -> io::Result<()> {
     if Path::new(SYSTEMD_RUNTIME).is_dir() {
         return Ok(());
     }
-    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
-        .iter()
-        .filter_map(|name| std::env::var(name).ok())
-        .find(|value| !value.is_empty());
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
-        no_systemd_message(locale.as_deref()),
+        no_systemd_message(crate::locale::russian()),
     ))
 }
 
@@ -319,12 +314,10 @@ mod tests {
 
     #[test]
     fn missing_systemd_is_explained_in_the_user_language() {
-        let russian = no_systemd_message(Some("ru_RU.UTF-8"));
+        let russian = no_systemd_message(true);
         assert!(russian.contains("systemd") && russian.contains("«Прокси»"));
-        for locale in [None, Some("en_US.UTF-8"), Some("C.UTF-8")] {
-            let english = no_systemd_message(locale);
-            assert!(english.contains("systemd is not running") && english.contains("Proxy mode"));
-        }
+        let english = no_systemd_message(false);
+        assert!(english.contains("systemd is not running") && english.contains("Proxy mode"));
     }
 
     #[test]

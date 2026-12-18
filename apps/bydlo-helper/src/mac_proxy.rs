@@ -39,17 +39,11 @@ fn wait_for_recovery(
             _ => break,
         }
     }
-    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
-        .into_iter()
-        .filter_map(|k| std::env::var(k).ok())
-        .find(|s| !s.is_empty());
-    Err(io::Error::other(
-        if locale.is_some_and(|s| s.starts_with("ru")) {
-            "Не удалось восстановить настройки сети. Повторите bydlo-helper uninstall или перезагрузите Mac."
-        } else {
-            "Could not restore network settings. Retry bydlo-helper uninstall or restart your Mac."
-        },
-    ))
+    Err(io::Error::other(if crate::locale::russian() {
+        "Не удалось восстановить настройки сети. Повторите bydlo-helper uninstall или перезагрузите Mac."
+    } else {
+        "Could not restore network settings. Retry bydlo-helper uninstall or restart your Mac."
+    }))
 }
 
 #[cfg(target_os = "macos")]

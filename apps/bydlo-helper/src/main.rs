@@ -25,6 +25,8 @@ mod windows_tun;
 mod windows_zapret;
 use bydlo_helper::dispatch;
 mod install;
+#[cfg(any(unix, test))]
+mod locale;
 #[cfg(any(target_os = "macos", test))]
 mod mac_proxy;
 #[cfg(any(target_os = "macos", test))]
@@ -89,8 +91,8 @@ fn execute(command: Command, policy: SafetyPolicy) -> Result<()> {
 /// NixOS builds `/etc` from its configuration, so the module declares the service and
 /// self-installation would fail on a read-only `/etc/systemd/system`.
 #[cfg(any(target_os = "linux", test))]
-fn nixos_message(locale: Option<&str>) -> &'static str {
-    if locale.is_some_and(|value| value.starts_with("ru")) {
+fn nixos_message(russian: bool) -> &'static str {
+    if russian {
         "На NixOS helper устанавливает модуль NixOS: включите programs.bydlo.helper.enable \
          и programs.bydlo.helper.owner, затем выполните nixos-rebuild switch (docs/NIXOS.md)."
     } else {
@@ -105,11 +107,7 @@ fn refuse_on_nixos() -> Result<()> {
     if !std::path::Path::new("/etc/NIXOS").exists() {
         return Ok(());
     }
-    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
-        .iter()
-        .filter_map(|name| std::env::var(name).ok())
-        .find(|value| !value.is_empty());
-    bail!(nixos_message(locale.as_deref()))
+    bail!(nixos_message(crate::locale::russian()))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -176,15 +174,12 @@ mod tests {
 
     #[test]
     fn nixos_points_to_the_module_option() {
-        let russian = nixos_message(Some("ru_RU.UTF-8"));
+        let russian = nixos_message(true);
         assert!(russian.contains("programs.bydlo.helper.enable") && russian.contains("модуль"));
-        for locale in [None, Some("en_US.UTF-8")] {
-            let english = nixos_message(locale);
-            assert!(
-                english.contains("programs.bydlo.helper.enable")
-                    && english.contains("NixOS module")
-            );
-        }
+        let english = nixos_message(false);
+        assert!(
+            english.contains("programs.bydlo.helper.enable") && english.contains("NixOS module")
+        );
     }
 
     #[cfg(unix)]
