@@ -13,7 +13,7 @@ export enum Notice {
     engine-missing,
     safety-lock,
     connection-failed,
-    download-failed,
+    component-integrity,
     preferences-save-failed,
     telegram-unavailable,
     link-copied,
@@ -45,6 +45,13 @@ export struct AccentPreset {
     hex: string,
     light: color,
     dark: color,
+}
+
+/// A component shipped inside the release archive (ADR-0013).
+export struct ComponentRow {
+    name: string,
+    details: string,
+    bundled: bool,
 }
 
 export struct ProfileRow {
@@ -280,8 +287,7 @@ export component Desktop inherits Window {
     private property <bool> expanded;
     private property <bool> tools-expanded;
     private property <bool> show-journal;
-    in property <string> sb-details;
-    in property <string> xr-details;
+    in property <[ComponentRow]> components;
     private property <bool> switching;
     changed page => { switching = true; }
     Timer {
@@ -302,7 +308,7 @@ export component Desktop inherits Window {
     in property <string> elapsed;
     in property <string> received;
     in property <string> sent;
-    private property <bool> waiting: phase == Phase.connecting || phase == Phase.stopping || downloading;
+    private property <bool> waiting: phase == Phase.connecting || phase == Phase.stopping;
     out property <bool> connection-error: notice == Notice.engine-missing || notice == Notice.safety-lock
         || notice == Notice.connection-failed || notice == Notice.proxy-recovery-required
         || notice == Notice.protocol-unsupported || notice == Notice.helper-required
@@ -318,12 +324,8 @@ export component Desktop inherits Window {
     in property <bool> autostart;
     in property <bool> autostart-available;
     callback set-login(bool);
-    in property <bool> installed-sb;
-    in property <bool> installed-xr;
-    in property <bool> downloading;
     in property <string> journal;
     out property <string> log-subscription: @tr("Subscription");
-    out property <string> log-component: @tr("Component download");
     out property <string> log-update-check: @tr("Update check");
     out property <string> log-connection-check: @tr("Connection check");
     out property <string> log-latency: @tr("Latency");
@@ -341,7 +343,6 @@ export component Desktop inherits Window {
     callback zapret();
     callback copy-link();
     callback import-source(int);
-    callback download(bool);
     callback quit();
     changed theme => { Palette.color-scheme = theme == 1 ? ColorScheme.light : theme == 2 ? ColorScheme.dark : ColorScheme.unknown; }
     private property <color> surface: Palette.background;
@@ -360,7 +361,7 @@ export component Desktop inherits Window {
     out property <string> status: phase == Phase.connecting ? @tr("Connecting…") :
         phase == Phase.connected ? @tr("Connected") :
         phase == Phase.stopping ? @tr("Stopping…") : @tr("Disconnected");
-    out property <bool> can-toggle: phase != Phase.stopping && (phase != Phase.idle || (!loading && !downloading && selected >= 0 && selected < profiles.length));
+    out property <bool> can-toggle: phase != Phase.stopping && (phase != Phase.idle || (!loading && selected >= 0 && selected < profiles.length));
     background: canvas;
     animate background { duration: 160ms; }
     private property <string> notice-text: {
@@ -368,10 +369,10 @@ export component Desktop inherits Window {
         if notice == Notice.read-failed { return @tr("Cannot read file or clipboard."); }
         if notice == Notice.invalid-qr { return @tr("Choose a PNG or JPEG with one QR code."); }
         if notice == Notice.entries-skipped { return @tr("Duplicate or invalid entries skipped."); }
-        if notice == Notice.engine-missing { return @tr("Install sing-box or Xray in Settings."); }
+        if notice == Notice.engine-missing { return @tr("sing-box and Xray are missing from this build. Reinstall BYDLO from the release archive."); }
         if notice == Notice.safety-lock { return @tr("Disabled by development safety lock."); }
         if notice == Notice.connection-failed { return @tr("Connection failed. Check profile and local port."); }
-        if notice == Notice.download-failed { return @tr("Download or checksum verification failed."); }
+        if notice == Notice.component-integrity { return @tr("A bundled component does not match its checksum. Reinstall BYDLO from the release archive."); }
         if notice == Notice.preferences-save-failed { return @tr("Could not save preferences."); }
         if notice == Notice.telegram-unavailable { return @tr("Telegram proxy unavailable."); }
         if notice == Notice.link-copied { return @tr("Link copied."); }
@@ -487,7 +488,6 @@ export component Desktop inherits Window {
                         Text {
                             text: root.loading && root.profiles.length == 0 ? @tr("Updating profiles…") :
                                 root.failed ? @tr("Connection error") :
-                                root.downloading ? @tr("Downloading component…") :
                                 root.phase == Phase.stopping ? @tr("Please wait") : root.status;
                             color: root.phase == Phase.idle && !root.failed && !root.waiting ? root.muted : root.ring;
                             font-size: 13px; vertical-alignment: center;
@@ -871,32 +871,17 @@ export component Desktop inherits Window {
                     }
                     Rectangle { height: 1px; background: root.line; }
                     SectionLabel { text: @tr("Components"); color: root.muted; }
-                    if root.mock || root.safe : Text {
-                        text: @tr("Downloads are disabled in this mode.");
-                        color: root.muted; wrap: word-wrap; font-size: 13px;
-                    }
-                    if root.downloading : Text {
-                        text: @tr("Downloading and verifying…");
-                        color: root.highlight;
-                    }
-                    for name[i] in [@tr("sing-box"), @tr("Xray")] : VerticalLayout {
+                    for component in root.components : VerticalLayout {
                         HorizontalLayout {
-                            height: 42px;
-                            Text { text: name; color: root.ink; vertical-alignment: center; }
-                            Action {
-                                width: 120px;
-                                private property <bool> installed: i == 0 ? root.installed-sb : root.installed-xr;
-                                label: self.installed ? @tr("Installed") : @tr("Download");
-                                ink: root.highlight; outlined: self.enabled;
-                                enabled: (i == 0 ? root.sb-details : root.xr-details) != "" && !root.downloading && root.phase == Phase.idle && !self.installed && !root.mock && !root.safe;
-                                activate => { root.download(i == 1); }
+                            height: 32px;
+                            Text { text: component.name; color: root.ink; vertical-alignment: center; }
+                            Text {
+                                text: component.bundled ? @tr("Included") : @tr("Not in this build");
+                                color: component.bundled ? root.muted : root.danger;
+                                horizontal-alignment: right; vertical-alignment: center; font-size: 13px;
                             }
                         }
-                        Text {
-                            private property <string> details: i == 0 ? root.sb-details : root.xr-details;
-                            text: self.details == "" ? @tr("Not available on this platform.") : self.details;
-                            color: root.muted; font-size: 12px; wrap: char-wrap;
-                        }
+                        Text { text: component.details; color: root.muted; font-size: 12px; wrap: word-wrap; }
                     }
                     if root.windows : HorizontalLayout {
                         height: 42px;

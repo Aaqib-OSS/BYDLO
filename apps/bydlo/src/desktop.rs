@@ -34,7 +34,7 @@ mod generated {
     slint::include_modules!();
 }
 use bydlo_runtime::color::{self, Rgb};
-use generated::{AccentPreset, Desktop, Language, Metrics, Notice, Phase};
+use generated::{AccentPreset, ComponentRow, Desktop, Language, Metrics, Notice, Phase};
 
 impl Desktop {
     fn prefs(&self) -> Settings {
@@ -61,8 +61,7 @@ impl Desktop {
     }
     fn configure(&self, p: &Settings) -> Result<(), slint::SelectBundledTranslationError> {
         self.set_app_version(bydlo_runtime::VERSION.into());
-        self.set_sb_details(components::details(Id::SingBox));
-        self.set_xr_details(components::details(Id::Xray));
+        components::show(self);
         self.set_local_proxy(desktop::LOCAL_PROXY.to_string().into());
         if let Ok(package) = Package::current(Id::OpenVpn) {
             self.set_openvpn_version(package.version().into());
@@ -161,7 +160,6 @@ fn format_request(ui: &Desktop, request: &Request) -> String {
         .as_secs();
     let purpose = match request.purpose {
         Purpose::Subscription => ui.get_log_subscription(),
-        Purpose::Component => ui.get_log_component(),
         Purpose::UpdateCheck => ui.get_log_update_check(),
         Purpose::ConnectionCheck => ui.get_log_connection_check(),
         Purpose::Latency => ui.get_log_latency(),
@@ -293,7 +291,6 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
     let log = client.as_ref().map(Client::request_log).unwrap_or_default();
     vpn.borrow_mut().log = log.clone();
     let client = client.map(|c| Arc::new(Mutex::new(c)));
-    components::bind(&ui, &store, client.clone());
     let tg = tools::telegram(&ui, policy, client, log.clone());
     let mut refresh_journal = journal(ui.get_language(), log);
     let zap = tools::zapret(&ui);

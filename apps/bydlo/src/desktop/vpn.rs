@@ -77,6 +77,7 @@ impl Vpn {
             let error = match result {
                 Ok(Ok(())) => return,
                 Ok(Err(Error::Missing(_))) => Notice::EngineMissing,
+                Ok(Err(Error::Integrity(_))) => Notice::ComponentIntegrity,
                 Ok(Err(Error::Safety(_))) => Notice::SafetyLock,
                 Ok(Err(Error::Proxy)) => Notice::ProxyRecoveryRequired,
                 Ok(Err(Error::DriverRequired)) => Notice::DriverRequired,

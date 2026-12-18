@@ -17,7 +17,6 @@ use url::Url;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
     Subscription,
-    Component,
     UpdateCheck,
     ConnectionCheck,
     Latency,
@@ -50,15 +49,6 @@ pub enum RequestError {
 }
 pub trait Transport {
     fn get(&mut self, url: &Url) -> Result<Vec<u8>, RequestError>;
-    fn component(&mut self, url: &Url) -> Result<ComponentResponse, RequestError> {
-        self.get(url).map(ComponentResponse::Bytes)
-    }
-}
-
-#[allow(missing_debug_implementations)] // A redirect may contain a signed URL.
-pub enum ComponentResponse {
-    Bytes(Vec<u8>),
-    Redirect(Url),
 }
 
 #[allow(missing_debug_implementations)] // A transport may retain authenticated URLs.
@@ -151,23 +141,6 @@ impl<T: Transport> Client<T> {
         }
         url.set_fragment(None);
         self.record(purpose, &url)?;
-        if purpose == Purpose::Component && url.host_str() == Some("github.com") {
-            match self.transport.component(&url)? {
-                ComponentResponse::Bytes(bytes) => return Ok(Secret::new(bytes)),
-                ComponentResponse::Redirect(next) => {
-                    if next.scheme() != "https"
-                        || next.host_str() != Some("release-assets.githubusercontent.com")
-                        || next.port().is_some()
-                        || !next.username().is_empty()
-                        || next.password().is_some()
-                    {
-                        return Err(RequestError::InvalidUrl);
-                    }
-                    url = next;
-                    self.record(purpose, &url)?;
-                }
-            }
-        }
         self.transport.get(&url).map(Secret::new)
     }
     fn record(&mut self, purpose: Purpose, url: &Url) -> Result<(), RequestError> {
@@ -195,29 +168,14 @@ impl Client<Https> {
     }
 }
 impl Transport for Https {
+    /// Redirects are never followed: a 3xx response is a failure.
     fn get(&mut self, url: &Url) -> Result<Vec<u8>, RequestError> {
-        match self.component(url)? {
-            ComponentResponse::Bytes(bytes) => Ok(bytes),
-            ComponentResponse::Redirect(_) => Err(RequestError::Failed),
-        }
-    }
-    fn component(&mut self, url: &Url) -> Result<ComponentResponse, RequestError> {
         let response = self
             .0
             .get(url.clone())
             .timeout(Duration::from_secs(60))
             .send()
             .map_err(|_| RequestError::Failed)?;
-        if matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
-            let location = response
-                .headers()
-                .get(reqwest::header::LOCATION)
-                .and_then(|v| v.to_str().ok())
-                .ok_or(RequestError::Failed)?;
-            return Url::parse(location)
-                .map(ComponentResponse::Redirect)
-                .map_err(|_| RequestError::InvalidUrl);
-        }
         if !response.status().is_success() {
             return Err(RequestError::Failed);
         }
@@ -231,7 +189,7 @@ impl Transport for Https {
         if bytes.len() > LIMIT {
             return Err(RequestError::Failed);
         }
-        Ok(ComponentResponse::Bytes(bytes))
+        Ok(bytes)
     }
 }
 

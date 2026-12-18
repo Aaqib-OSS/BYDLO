@@ -26,8 +26,10 @@ pub enum Error {
     Safety(#[from] SafetyError),
     #[error("engine already active")]
     Busy,
-    #[error("install {0:?} or select a local executable")]
+    #[error("{0:?} is missing from the release; reinstall BYDLO or select a local executable")]
     Missing(Kind),
+    #[error("bundled {0:?} does not match the components lock file")]
+    Integrity(Kind),
     #[error("incompatible engine version")]
     Version,
     #[error("unsupported profile or configuration")]
