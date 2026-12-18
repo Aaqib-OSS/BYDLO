@@ -42,6 +42,7 @@ export enum Notice {
     transfer-invalid,
     transfer-newer,
     transfer-write-failed,
+    xray-plain-vless,
     version-mismatch,
 }
 
@@ -336,6 +337,7 @@ export component Desktop inherits Window {
         || notice == Notice.connection-failed || notice == Notice.proxy-recovery-required
         || notice == Notice.protocol-unsupported || notice == Notice.helper-required
         || notice == Notice.awg-missing || notice == Notice.openvpn-missing || notice == Notice.driver-required
+        || notice == Notice.xray-plain-vless
         || notice == Notice.version-mismatch;
     private property <bool> informational: notice == Notice.entries-skipped || notice == Notice.link-copied
         || notice == Notice.duplicate-profiles || notice == Notice.profiles-added || notice == Notice.driver-installed
@@ -436,6 +438,7 @@ export component Desktop inherits Window {
         if notice == Notice.transfer-invalid { return @tr("This is not a BYDLO transfer file, or it is damaged."); }
         if notice == Notice.transfer-newer { return @tr("This file was made by a newer BYDLO. Update BYDLO first."); }
         if notice == Notice.transfer-write-failed { return @tr("Cannot write the file. Choose another folder."); }
+        if notice == Notice.xray-plain-vless { return @tr("Xray does not connect to VLESS without TLS on a public server. Use sing-box or a profile with TLS or REALITY."); }
         if notice == Notice.version-mismatch { return @tr("The helper or a component does not match this BYDLO version. Reinstall BYDLO and the helper."); }
         return "";
     }

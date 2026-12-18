@@ -41,6 +41,9 @@ pub enum Error {
     Option,
     #[error("missing or invalid offline domain list")]
     Rules,
+    /// Xray refuses VLESS without TLS, REALITY or VLESS encryption to a public server (#709).
+    #[error("Xray refuses VLESS without TLS to a public server")]
+    PlainVless,
 }
 type Result<T> = std::result::Result<T, Error>;
 
@@ -254,6 +257,9 @@ fn stream_settings<'a>(
         _ if reality => (),
         _ => return Err(Error::Option),
     }
+    if !sing && kind == Kind::Vless && security == "none" && xray_requires_security(&p.host) {
+        return Err(Error::PlainVless);
+    }
     let mut websocket = json!({});
     let mut options = TlsOptions::default();
     for (key, value) in input.options.expose() {
@@ -285,6 +291,57 @@ fn stream_settings<'a>(
         tls,
         websocket: ws.then_some(websocket),
     })
+}
+
+/// Xray 26.x `requiresTransportSecurity` (infra/conf/xray.go): plain VLESS is allowed only to
+/// private, loopback or link-local IPs (Go's `net.IP` rules, IPv4-mapped included) and to
+/// private domains: `lan`, `localdomain`, `example`, `invalid`, `localhost`, `test`, `local`,
+/// `home.arpa`, `internal` with their subdomains, and single-label names.
+pub fn xray_requires_security(host: &str) -> bool {
+    use std::net::{IpAddr, Ipv4Addr};
+    let v4_local = |ip: Ipv4Addr| ip.is_private() || ip.is_loopback() || ip.is_link_local();
+    let bare = host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host);
+    if let Ok(ip) = bare.parse::<IpAddr>() {
+        return !match ip {
+            IpAddr::V4(ip) => v4_local(ip),
+            IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
+                Some(v4) => v4_local(v4),
+                None => {
+                    let first = ip.segments()[0];
+                    ip.is_loopback() || first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfe80
+                }
+            },
+        };
+    }
+    let domain = host.trim_end_matches('.').to_ascii_lowercase();
+    const PRIVATE: &[&str] = &[
+        "lan",
+        "localdomain",
+        "example",
+        "invalid",
+        "localhost",
+        "test",
+        "local",
+        "home.arpa",
+        "internal",
+    ];
+    let private = PRIVATE.iter().any(|suffix| {
+        domain == *suffix
+            || domain
+                .strip_suffix(suffix)
+                .is_some_and(|rest| rest.ends_with('.'))
+    });
+    // ^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$
+    let b = domain.as_bytes();
+    let dotless = (1..=63).contains(&b.len())
+        && b[0].is_ascii_lowercase()
+        && b.iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+        && b[b.len() - 1] != b'-';
+    !(private || dotless)
 }
 
 #[derive(Default)]

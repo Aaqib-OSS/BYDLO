@@ -265,3 +265,55 @@ fn malformed_rules_and_ambiguous_links_are_rejected() {
         assert!(parse_link(&format!("trojan://sample@example.org:443?{query}")).is_err());
     }
 }
+
+/// Xray refuses plain VLESS to public servers (#709); sing-box accepts the same profile.
+#[test]
+fn xray_plain_vless_only_to_private_hosts() {
+    use bydlo_core::generate::xray_requires_security;
+    let id = "12345678-1234-4123-8123-123456789abc";
+    let proxy = Mode::Proxy(1080.try_into().unwrap());
+    for host in [
+        "127.0.0.1",
+        "10.1.2.3",
+        "172.31.0.1",
+        "192.168.1.1",
+        "169.254.0.1",
+        "[::1]",
+        "[fd00::1]",
+        "[fe80::1]",
+        "[::ffff:192.168.0.1]",
+        "localhost",
+        "router",
+        "nas.lan",
+        "Box.Home.Arpa.",
+        "srv.internal",
+        "a.test",
+    ] {
+        assert!(!xray_requires_security(host), "{host} is private");
+        let input = parse_link(&format!("vless://{id}@{host}:80?security=none")).unwrap();
+        generate(Engine::Xray, &input, proxy, Routing::All).unwrap();
+    }
+    for host in [
+        "198.51.100.1",
+        "8.8.8.8",
+        "100.64.0.1",
+        "[2001:db8::1]",
+        "[::ffff:8.8.8.8]",
+        "example.org",
+        "vpn.example.com",
+        "lan.example.org",
+        "1host",
+        "host-",
+    ] {
+        assert!(xray_requires_security(host), "{host} is public");
+        let input = parse_link(&format!("vless://{id}@{host}:80?security=none")).unwrap();
+        assert!(matches!(
+            generate(Engine::Xray, &input, proxy, Routing::All),
+            Err(Error::PlainVless)
+        ));
+        generate(Engine::SingBox, &input, proxy, Routing::All).unwrap();
+        // TLS and REALITY are always accepted.
+        let tls = parse_link(&format!("vless://{id}@{host}:443?security=tls")).unwrap();
+        generate(Engine::Xray, &tls, proxy, Routing::All).unwrap();
+    }
+}
