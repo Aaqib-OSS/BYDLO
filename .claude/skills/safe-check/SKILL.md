@@ -1,15 +1,17 @@
 ---
 name: safe-check
-description: Build BYDLO and run the isolated tests with the network safety lock on. Use after code changes or before committing. Never starts engines or touches system networking.
+description: Verify a BYDLO change through GitHub Actions. Agents never build or test on the local machine; use this after code changes or before asking for review.
 ---
 
 # safe-check
 
-1. `source scripts/env.sh` (PowerShell: `. ./scripts/env.ps1`) — keeps caches in `.tmp/` and sets `BYDLO_SAFE_DEV=1`.
-2. `bash scripts/check.sh` (PowerShell: `./scripts/check.ps1`) — hook self-test, `cargo fmt --check`,
-   `cargo clippy -D warnings`, `cargo test`.
-3. Report the real result (pass/fail counts). Never claim checks that did not run.
+Agents never build or test locally (`CLAUDE.md`, section 0): no `cargo build/check/clippy/test/run`,
+no `scripts/check.*`, no Gradle, no app launches.
 
-Never run real engines; never run Zapret / tg-ws-proxy / VPN binaries; never change DNS, routes,
-firewall, system proxy, or existing VPN / mesh-network clients. To look at the app, run it in Mock Mode only:
-`cargo run -p bydlo -- --mock`.
+1. Locally only `cargo fmt --all` (no compilation) after `source scripts/env.sh` (PowerShell: `. ./scripts/env.ps1`).
+2. Commit, push the task branch and open (or update) its PR. `rust.yml` runs `fmt`, `clippy -D warnings`,
+   tests on Windows and Linux, the macOS cross-check and `cargo deny`.
+3. Read the results with `gh pr checks <pr>` and `gh run view <run> --log-failed`; fix from the logs and push again.
+4. Report the real result. Never claim checks that did not run or have not finished.
+
+Never trigger workflows that run real engines outside the e2e rules of ADR-0008.
