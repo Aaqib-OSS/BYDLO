@@ -58,6 +58,7 @@ impl Desktop {
             retry: self.get_retry(),
             bypass: self.get_except_ru(),
             system_proxy: self.get_system_proxy(),
+            device_mode: self.get_device_mode(),
             ..Settings::default()
         }
     }
@@ -115,6 +116,7 @@ impl Desktop {
         self.set_retry(p.retry);
         self.set_except_ru(p.bypass);
         self.set_system_proxy(p.system_proxy);
+        self.set_device_mode(p.device_mode);
         Ok(())
     }
 
@@ -267,6 +269,7 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
     ui.global::<Metrics>()
         .set_touch(cfg!(target_os = "android"));
     ui.set_system_proxy_available(bydlo_runtime::recovery::system_proxy_available());
+    ui.set_device_mode_available(desktop::DEVICE_MODE);
     if let Ok(enabled) = desktop::autostart_enabled(policy) {
         ui.set_autostart(enabled);
         ui.set_autostart_available(true);
