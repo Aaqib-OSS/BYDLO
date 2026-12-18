@@ -27,6 +27,32 @@ impl<S: Store> Backend for Host<S> {
 }
 
 #[cfg(target_os = "macos")]
+const STATE_DIR: &str = "/private/var/db/bydlo-helper";
+
+/// launchctl can terminate the daemon without running its destructors. Wait
+/// for its exclusive lock and replay the same journal before removing the plist.
+#[cfg(target_os = "macos")]
+pub(crate) fn recover_after_bootout() -> io::Result<()> {
+    use bydlo_helper::dispatch::Services;
+    use bydlo_runtime::safety::SafetyPolicy;
+    use std::{path::Path, time::Duration};
+    if !Path::new(STATE_DIR).try_exists()? {
+        return Ok(());
+    }
+    let policy = SafetyPolicy::from_process();
+    for _ in 0..50 {
+        match open(policy) {
+            Ok(network) if network.activity() == bydlo_ipc::Activity::Idle => return Ok(()),
+            Err(error) if error.downcast_ref::<Refusal>() == Some(&Refusal::Busy) => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            _ => return Err(io::Error::other("cannot recover the system proxy")),
+        }
+    }
+    Err(io::ErrorKind::WouldBlock.into())
+}
+
+#[cfg(target_os = "macos")]
 pub(crate) fn open(
     policy: bydlo_runtime::safety::SafetyPolicy,
 ) -> anyhow::Result<impl bydlo_helper::dispatch::Services + Send> {
@@ -37,7 +63,7 @@ pub(crate) fn open(
         path::Path,
     };
     policy.ensure_allowed(GuardedAction::PrivilegedOperation)?;
-    let dir = Path::new("/private/var/db/bydlo-helper");
+    let dir = Path::new(STATE_DIR);
     match fs::DirBuilder::new().mode(0o700).create(dir) {
         Ok(()) => (),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
@@ -152,6 +178,28 @@ mod tests {
         assert_eq!(network.activity(), Activity::Idle);
         assert_eq!(fake.values.borrow()[0].host.as_deref(), Some("new.lan"));
         assert!(fake.values.borrow()[1] == old);
+    }
+
+    #[test]
+    fn reopening_the_service_journal_restores_both_protocols() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = Fake::default();
+        let host = Host(fake.clone());
+        {
+            // Drop the raw lease without the normal Network cleanup.
+            let targets = host.proxy(NonZeroU16::MIN).unwrap();
+            let mut lease = bydlo_runtime::recovery::Lease::open(dir.path(), host).unwrap();
+            lease.apply(targets).unwrap();
+        }
+        assert!(fake.values.borrow().iter().all(|v| v.enabled == Some(1)));
+        let network = Network::open(dir.path(), Host(fake.clone()), policy()).unwrap();
+        assert_eq!(network.activity(), Activity::Idle);
+        assert!(
+            fake.values
+                .borrow()
+                .iter()
+                .all(|v| v == &Settings::default())
+        );
     }
 
     #[test]

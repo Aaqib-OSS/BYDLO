@@ -169,6 +169,7 @@ pub(crate) fn uninstall() -> io::Result<()> {
         "launchctl",
         &["bootout", &format!("system/{LAUNCHD_LABEL}")],
     );
+    crate::mac_proxy::recover_after_bootout()?;
     remove_if_present(Path::new(PLIST_PATH))?;
     remove_if_present(Path::new(bydlo_ipc::UNIX_SOCKET))
 }
