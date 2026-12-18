@@ -161,10 +161,6 @@ msgid "OpenVPN login is missing or contains unsupported characters."
 msgstr "Логин OpenVPN не указан или содержит недопустимые символы."
 
 msgctxt "Desktop"
-msgid "Install the BYDLO helper service to use device mode, AmneziaWG and OpenVPN."
-msgstr "Для режима всего устройства, AmneziaWG и OpenVPN установите службу BYDLO helper."
-
-msgctxt "Desktop"
 msgid "Zapret did not start. Install the helper and turn off device mode."
 msgstr "Zapret не запустился. Установите helper и выключите режим устройства."
 
@@ -615,3 +611,51 @@ msgstr "Свой цвет"
 msgctxt "Desktop"
 msgid "Enter a colour as #RRGGBB, for example #1B6EF3."
 msgstr "Введите цвет в виде #RRGGBB, например #1B6EF3."
+
+msgctxt "Desktop"
+msgid "Connected · whole device"
+msgstr "Подключено · всё устройство"
+
+msgctxt "Desktop"
+msgid "The helper or a component does not match this BYDLO version. Reinstall BYDLO and the helper."
+msgstr "helper или компонент не соответствует этой версии BYDLO. Переустановите BYDLO и helper."
+
+msgctxt "Desktop"
+msgid "Whole device"
+msgstr "Всё устройство"
+
+msgctxt "Desktop"
+msgid "Proxy"
+msgstr "Прокси"
+
+msgctxt "Desktop"
+msgid "Mode: whole device (required by this protocol)"
+msgstr "Режим: всё устройство (нужен этому протоколу)"
+
+msgctxt "Desktop"
+msgid "Mode: proxy (whole device is not available on this platform)"
+msgstr "Режим: прокси (всё устройство недоступно на этой платформе)"
+
+msgctxt "Desktop"
+msgid "Mode: whole device. Switch to proxy"
+msgstr "Режим: всё устройство. Переключить на прокси"
+
+msgctxt "Desktop"
+msgid "Mode: proxy. Switch to whole device"
+msgstr "Режим: прокси. Переключить на всё устройство"
+
+msgctxt "Desktop"
+msgid "Default mode: whole device (helper)"
+msgstr "Режим по умолчанию: всё устройство (helper)"
+
+msgctxt "Desktop"
+msgid "Whole device routes all traffic through sing-box or Xray with the BYDLO helper service. AmneziaWG and OpenVPN always use it."
+msgstr "«Всё устройство» направляет весь трафик через sing-box или Xray с помощью службы helper BYDLO. AmneziaWG и OpenVPN всегда работают так."
+
+msgctxt "Desktop"
+msgid "Whole-device mode for sing-box and Xray is not available on this platform yet. Profiles connect as a proxy."
+msgstr "Режим «Всё устройство» для sing-box и Xray на этой платформе пока недоступен. Профили подключаются как прокси."
+
+msgctxt "Desktop"
+msgid "Whole-device mode, AmneziaWG and OpenVPN need the BYDLO helper service. Install it as administrator: bydlo-helper install (see docs/DESKTOP.md)."
+msgstr "Для режима «Всё устройство», AmneziaWG и OpenVPN нужна служба helper BYDLO. Установите её от имени администратора: bydlo-helper install (см. docs/DESKTOP.md)."

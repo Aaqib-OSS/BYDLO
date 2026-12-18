@@ -100,6 +100,38 @@ fn mock_desktop_session() {
     assert_eq!(ui.get_status(), "Disconnected");
     assert_eq!(ui.prefs(), imported);
     assert_eq!(ui.get_app_version(), bydlo_runtime::VERSION);
+    // #702: the mode switch, device-only protocols and platforms without TUN.
+    let rows = |protocol: &str| -> slint::ModelRc<ProfileRow> {
+        Rc::new(slint::VecModel::from(vec![ProfileRow {
+            name: "P".into(),
+            protocol: protocol.into(),
+        }]))
+        .into()
+    };
+    ui.set_selected(0);
+    ui.set_profiles(rows("VLESS"));
+    ui.set_device_mode_available(true);
+    assert!(!ui.get_device_active());
+    ui.set_device_mode(true);
+    assert!(ui.get_device_active());
+    assert!(ui.prefs().device_mode);
+    ui.set_device_mode(false);
+    for protocol in ["OpenVPN", "AmneziaWG"] {
+        ui.set_profiles(rows(protocol));
+        assert!(ui.get_device_active(), "{protocol} is device-only");
+    }
+    ui.set_profiles(rows("VLESS"));
+    ui.set_device_mode_available(false);
+    ui.set_device_mode(true);
+    assert!(!ui.get_device_active(), "no TUN on this platform");
+    ui.set_device_mode(false);
+    ui.set_device_mode_available(desktop::DEVICE_MODE);
+    ui.set_profiles(Default::default());
+    ui.set_notice(Notice::HelperRequired);
+    assert!(ui.get_connection_error());
+    ui.set_notice(Notice::VersionMismatch);
+    assert!(ui.get_connection_error());
+    ui.set_notice(Notice::None);
     for (id, details) in [
         (Id::SingBox, ui.get_sb_details()),
         (Id::Xray, ui.get_xr_details()),
