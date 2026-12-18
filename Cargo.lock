@@ -758,6 +758,9 @@ dependencies = [
  "i-slint-backend-testing",
  "slint",
  "slint-build",
+ "tempfile",
+ "tokio",
+ "zeroize",
 ]
 
 [[package]]

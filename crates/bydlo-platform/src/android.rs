@@ -12,6 +12,7 @@ use std::{
 };
 use zeroize::{Zeroize, Zeroizing};
 
+pub mod documents;
 #[cfg(target_os = "android")]
 mod jni_keystore;
 #[cfg(target_os = "android")]

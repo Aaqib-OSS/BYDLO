@@ -22,10 +22,10 @@ pub mod desktop;
 pub mod migration;
 #[cfg(not(target_os = "android"))]
 pub mod network;
+pub mod profiles;
 #[cfg(not(target_os = "android"))]
 pub mod recovery;
 pub mod storage;
-#[cfg(not(target_os = "android"))]
 pub mod transfer;
 pub mod vault;
 #[cfg(not(target_os = "android"))]

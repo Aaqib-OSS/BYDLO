@@ -266,6 +266,8 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
     let ui = Desktop::new()?;
     ui.set_mock(policy.engine_mode() == EngineMode::Mock);
     ui.set_safe(policy.is_safe_dev());
+    // Mock and Safe Dev do not read profiles from disk, so there is nothing to export.
+    ui.set_transfer_available(!ui.get_mock() && !ui.get_safe());
     ui.set_windows(cfg!(windows));
     ui.global::<Metrics>()
         .set_touch(cfg!(target_os = "android"));

@@ -795,3 +795,7 @@ msgstr "В комплекте"
 msgctxt "Desktop"
 msgid "Not in this build"
 msgstr "Нет в этой сборке"
+
+msgctxt "Desktop"
+msgid "Share…"
+msgstr "Поделиться…"
