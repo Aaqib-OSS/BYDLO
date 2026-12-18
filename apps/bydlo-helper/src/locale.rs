@@ -18,7 +18,7 @@ mod tests {
 
     #[test]
     fn first_nonempty_locale_selects_the_message_language() {
-        let russian = |all, messages, lang| {
+        let russian = |all: Option<&str>, messages: Option<&str>, lang: Option<&str>| {
             russian_from(|name| {
                 match name {
                     "LC_ALL" => all,
