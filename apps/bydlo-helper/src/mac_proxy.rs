@@ -1,36 +1,14 @@
+use crate::mac_tun::Mac;
+#[cfg(test)]
 use bydlo_helper::network::Platform;
-use bydlo_ipc::{Config, Refusal, TunEngine};
-use bydlo_runtime::recovery::mac_proxy::{Snapshot, Store};
-use bydlo_runtime::recovery::{Backend, Resource};
-use std::{io, num::NonZeroU16};
-
-struct Host<S>(S);
-impl<S: Store> Platform for Host<S> {
-    fn plan(&self, _: TunEngine, _: &str, _: &Config) -> Result<Vec<Snapshot>, Refusal> {
-        Err(Refusal::Unsupported)
-    }
-    fn proxy(&self, port: NonZeroU16) -> Result<Vec<Snapshot>, Refusal> {
-        Snapshot::targets(&self.0, port).map_err(|error| match error.kind() {
-            io::ErrorKind::Unsupported => Refusal::Unsupported,
-            _ => Refusal::Failed,
-        })
-    }
-}
-impl<S: Store> Backend for Host<S> {
-    type Snapshot = Snapshot;
-    fn resource(_: &Snapshot) -> Resource {
-        Resource::Proxy
-    }
-    fn capture(&self, target: &Snapshot) -> io::Result<Snapshot> {
-        target.capture(&self.0)
-    }
-    fn replace(&mut self, expected: &Snapshot, desired: &Snapshot) -> io::Result<bool> {
-        expected.replace(&mut self.0, desired)
-    }
-}
-
+use bydlo_ipc::Refusal;
+#[cfg(test)]
+use bydlo_runtime::recovery::mac_proxy::Store;
+use std::io;
+#[cfg(test)]
+use std::num::NonZeroU16;
 #[cfg(target_os = "macos")]
-const STATE_DIR: &str = "/private/var/db/bydlo-helper";
+pub(crate) const STATE_DIR: &str = "/private/var/db/bydlo-helper";
 
 /// launchctl can terminate the daemon without running its destructors. Wait
 /// for its exclusive lock and replay the same journal before removing the plist.
@@ -67,9 +45,9 @@ fn wait_for_recovery(
         .find(|s| !s.is_empty());
     Err(io::Error::other(
         if locale.is_some_and(|s| s.starts_with("ru")) {
-            "Не удалось восстановить системный прокси. Повторите bydlo-helper uninstall или перезагрузите Mac."
+            "Не удалось восстановить настройки сети. Повторите bydlo-helper uninstall или перезагрузите Mac."
         } else {
-            "Could not restore the system proxy. Retry bydlo-helper uninstall or restart your Mac."
+            "Could not restore network settings. Retry bydlo-helper uninstall or restart your Mac."
         },
     ))
 }
@@ -97,7 +75,10 @@ pub(crate) fn open(
     }
     Ok(bydlo_helper::network::Network::open(
         dir,
-        Host(bydlo_runtime::recovery::mac_proxy::System),
+        Mac(
+            bydlo_runtime::recovery::mac_proxy::System,
+            crate::mac_tun::Darwin::default(),
+        ),
         policy,
     )?)
 }
@@ -173,7 +154,12 @@ mod tests {
             unsupported: true,
             ..Fake::default()
         };
-        let mut network = Network::open(dir.path(), Host(fake.clone()), policy()).unwrap();
+        let mut network = Network::open(
+            dir.path(),
+            Mac(fake.clone(), crate::mac_tun::tests::FakeDriver::default()),
+            policy(),
+        )
+        .unwrap();
         assert_eq!(
             network.start_proxy(NonZeroU16::MIN),
             Err(Refusal::Unsupported)
@@ -198,7 +184,12 @@ mod tests {
             port: Some(8080),
         };
         fake.values.borrow_mut()[1] = old.clone();
-        let mut network = Network::open(dir.path(), Host(fake.clone()), policy()).unwrap();
+        let mut network = Network::open(
+            dir.path(),
+            Mac(fake.clone(), crate::mac_tun::tests::FakeDriver::default()),
+            policy(),
+        )
+        .unwrap();
         let mut owner = Connection::default();
         let mut other = Connection::default();
         for client in [&mut owner, &mut other] {
@@ -244,7 +235,7 @@ mod tests {
     fn reopening_the_service_journal_restores_both_protocols() {
         let dir = tempfile::tempdir().unwrap();
         let fake = Fake::default();
-        let host = Host(fake.clone());
+        let host = Mac(fake.clone(), crate::mac_tun::tests::FakeDriver::default());
         {
             // Drop the raw lease without the normal Network cleanup.
             let targets = host.proxy(NonZeroU16::MIN).unwrap();
@@ -252,7 +243,12 @@ mod tests {
             lease.apply(targets).unwrap();
         }
         assert!(fake.values.borrow().iter().all(|v| v.enabled == Some(1)));
-        let network = Network::open(dir.path(), Host(fake.clone()), policy()).unwrap();
+        let network = Network::open(
+            dir.path(),
+            Mac(fake.clone(), crate::mac_tun::tests::FakeDriver::default()),
+            policy(),
+        )
+        .unwrap();
         assert_eq!(network.activity(), Activity::Idle);
         assert!(
             fake.values
@@ -269,7 +265,12 @@ mod tests {
             fail_https: true,
             ..Fake::default()
         };
-        let mut network = Network::open(dir.path(), Host(fake.clone()), policy()).unwrap();
+        let mut network = Network::open(
+            dir.path(),
+            Mac(fake.clone(), crate::mac_tun::tests::FakeDriver::default()),
+            policy(),
+        )
+        .unwrap();
         assert_eq!(network.start_proxy(NonZeroU16::MIN), Err(Refusal::Failed));
         assert_eq!(network.activity(), Activity::Idle);
         assert!(

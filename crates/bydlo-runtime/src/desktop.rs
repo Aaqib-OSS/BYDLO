@@ -162,8 +162,8 @@ impl Profiles {
     }
 }
 /// Whether sing-box and Xray profiles can run in "whole device" mode here: TUN needs the helper,
-/// which exists on Windows and Linux only (no macOS TUN yet, #573).
-pub const DEVICE_MODE: bool = cfg!(any(windows, target_os = "linux"));
+/// which authenticates the desktop session before starting either engine.
+pub const DEVICE_MODE: bool = cfg!(any(windows, target_os = "linux", target_os = "macos"));
 
 /// How one profile connects with the saved preferences.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

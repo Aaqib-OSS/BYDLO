@@ -263,6 +263,52 @@ pub fn linux_tun(
     Ok(Secret::new(doc.to_string()))
 }
 
+/// Darwin engines allocate the requested utun unit and configure its addresses.
+/// Bind outbound sockets to the original interface before installing split defaults.
+pub fn mac_tun(engine: Engine, input: &str, link: &str, uplink: &str) -> Result<Secret<String>> {
+    if !link
+        .strip_prefix("utun")
+        .is_some_and(|s| s.parse::<u16>().is_ok())
+        || !valid_interface(uplink)
+        || uplink.starts_with("utun")
+    {
+        return Err(Error::Option);
+    }
+    let mut doc = rebuild(engine, input)?;
+    let dns = DEVICE_DNS.to_string();
+    match engine {
+        Engine::SingBox => {
+            let tun = &mut doc["inbounds"][0];
+            tun["interface_name"] = json!(link);
+            tun["mtu"] = json!(1500);
+            tun["dns_mode"] = json!("disabled");
+            doc["route"]["default_interface"] = json!(uplink);
+            doc["dns"]["servers"] =
+                json!([{"type":"udp","tag":"local","server":dns,"bind_interface":uplink}]);
+        }
+        Engine::Xray => {
+            doc["inbounds"][0]["settings"]["name"] = json!(link);
+            doc["dns"] = json!({"servers":[dns],"tag":"bootstrap"});
+            doc["routing"]["rules"]
+                .as_array_mut()
+                .ok_or(Error::Schema)?
+                .insert(
+                    0,
+                    json!({"type":"field","inboundTag":["bootstrap"],"outboundTag":"direct"}),
+                );
+            for outbound in doc["outbounds"].as_array_mut().ok_or(Error::Schema)? {
+                let proxy = outbound["tag"] == "proxy";
+                let opts = &mut outbound["streamSettings"]["sockopt"];
+                opts["interface"] = json!(uplink);
+                if proxy {
+                    opts["domainStrategy"] = json!("ForceIP");
+                }
+            }
+        }
+    }
+    Ok(Secret::new(doc.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,6 +355,9 @@ mod tests {
             for link in links {
                 for routing in [Routing::All, Routing::EXCEPT_RUSSIAN] {
                     let original = sample(engine, link, routing);
+                    let mac = mac_tun(engine, original.expose(), "utun12", "en0").unwrap();
+                    assert!(mac.expose().contains("utun12") && mac.expose().contains("en0"));
+                    assert!(mac_tun(engine, original.expose(), "en1", "en0").is_err());
                     let checked = linux_tun(engine, original.expose(), "bydlo0000002a", 0x6279)
                         .unwrap_or_else(|e| panic!("{engine:?} {link}: {e}"));
                     let doc: Value = serde_json::from_str(checked.expose()).unwrap();
