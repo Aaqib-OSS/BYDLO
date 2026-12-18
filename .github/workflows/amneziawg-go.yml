@@ -54,4 +54,6 @@ jobs:
           test -x amneziawg-go
           [[ "$(lipo -archs amneziawg-go)" == arm64 ]]
           codesign --verify --strict amneziawg-go
+          LC_ALL=C grep -aFq '/private/var/run/bydlo-awg' amneziawg-go
+          if LC_ALL=C grep -aFq '/var/run/amneziawg' amneziawg-go; then exit 1; fi
           otool -L amneziawg-go
