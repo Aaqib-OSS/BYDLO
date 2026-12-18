@@ -130,7 +130,8 @@ jobs:
           for os in windows linux macos; do
             archive=(bydlo-*-"$os"-*.tar.gz)
             [[ ${#archive[@]} == 1 ]]
-            tar -tzf "${archive[0]}" | grep -qx 'components/components.lock.json'
+            # grep -q would stop reading early; with pipefail tar then fails on a closed pipe.
+            tar -tzf "${archive[0]}" | grep -x 'components/components.lock.json' > /dev/null
           done
           # The Windows installer is built from the Windows archive above.
           setup=(bydlo-*-windows-*-setup.exe)
