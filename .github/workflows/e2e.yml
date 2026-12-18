@@ -287,6 +287,10 @@ jobs:
           test ! -e "$dir"
           test ! -e "$unit"
           sudo chmod 0755 /opt
+          # Default ACLs make new directories writable whatever the umask is.
+          command -v setfacl || sudo apt-get install -y acl
+          getfacl -p / /opt
+          sudo setfacl -d -m u::rwx,g::rwx,o::rwx /opt
 
           setup install
           systemctl is-active bydlo-helper.service

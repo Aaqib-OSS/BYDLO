@@ -42,6 +42,8 @@ case "$1" in
         echo "$2  $stage/payload.tar" | sha256sum -c > /dev/null 2>&1 || exit $corrupt
         mkdir "$stage/new"
         tar -xf "$stage/payload.tar" -C "$stage/new" --no-same-owner || exit $corrupt
+        # A default ACL on /opt overrides the umask. Nobody else can enter the stage yet.
+        chmod -R u=rwX,go=rX "$stage/new"
         # Stopping the earlier service rolls back its network changes.
         if ours; then "$dir/bydlo-helper" uninstall || exit $failed; fi
         rm -rf "$dir"
