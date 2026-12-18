@@ -61,20 +61,12 @@ msgid "Duplicate or invalid entries skipped."
 msgstr "Дубликаты или неверные строки пропущены."
 
 msgctxt "Desktop"
-msgid "Install sing-box or Xray in Settings."
-msgstr "Установите sing-box или Xray в настройках."
-
-msgctxt "Desktop"
 msgid "Disabled by development safety lock."
 msgstr "Отключено защитой режима разработки."
 
 msgctxt "Desktop"
 msgid "Connection failed. Check profile and local port."
 msgstr "Проверьте профиль и локальный порт."
-
-msgctxt "Desktop"
-msgid "Download or checksum verification failed."
-msgstr "Ошибка загрузки или проверки архива."
 
 msgctxt "Desktop"
 msgid "Could not save preferences."
@@ -253,10 +245,6 @@ msgid "Connection error"
 msgstr "Ошибка подключения"
 
 msgctxt "Desktop"
-msgid "Downloading component…"
-msgstr "Загрузка компонента…"
-
-msgctxt "Desktop"
 msgid "Please wait"
 msgstr "Подождите"
 
@@ -409,22 +397,6 @@ msgid "Components"
 msgstr "Компоненты"
 
 msgctxt "Desktop"
-msgid "Downloads are disabled in this mode."
-msgstr "В этом режиме загрузка отключена."
-
-msgctxt "Desktop"
-msgid "Downloading and verifying…"
-msgstr "Загрузка и проверка…"
-
-msgctxt "Desktop"
-msgid "Installed"
-msgstr "Установлен"
-
-msgctxt "Desktop"
-msgid "Download"
-msgstr "Скачать"
-
-msgctxt "Desktop"
 msgid "Installing…"
 msgstr "Установка…"
 
@@ -435,10 +407,6 @@ msgstr "Установить драйвер…"
 msgctxt "Desktop"
 msgid "Subscription"
 msgstr "Подписка"
-
-msgctxt "Desktop"
-msgid "Component download"
-msgstr "Загрузка компонента"
 
 msgctxt "Desktop"
 msgid "Update check"
@@ -557,14 +525,6 @@ msgid "English"
 msgstr "English"
 
 msgctxt "Desktop"
-msgid "sing-box"
-msgstr "sing-box"
-
-msgctxt "Desktop"
-msgid "Xray"
-msgstr "Xray"
-
-msgctxt "Desktop"
 msgid "OpenVPN DCO"
 msgstr "OpenVPN DCO"
 
@@ -615,3 +575,19 @@ msgstr "Свой цвет"
 msgctxt "Desktop"
 msgid "Enter a colour as #RRGGBB, for example #1B6EF3."
 msgstr "Введите цвет в виде #RRGGBB, например #1B6EF3."
+
+msgctxt "Desktop"
+msgid "sing-box and Xray are missing from this build. Reinstall BYDLO from the release archive."
+msgstr "sing-box и Xray отсутствуют в этой сборке. Переустановите BYDLO из архива релиза."
+
+msgctxt "Desktop"
+msgid "A bundled component does not match its checksum. Reinstall BYDLO from the release archive."
+msgstr "Встроенный компонент не совпадает с контрольной суммой. Переустановите BYDLO из архива релиза."
+
+msgctxt "Desktop"
+msgid "Included"
+msgstr "В комплекте"
+
+msgctxt "Desktop"
+msgid "Not in this build"
+msgstr "Нет в этой сборке"
