@@ -4,7 +4,7 @@ use super::{
 };
 use bydlo_runtime::{
     desktop::{self, Profiles, Session, SessionStats},
-    engines::{Error, State},
+    engines::{ConfigError, Error, State},
     recovery::{self, Report, Resource},
     safety::SafetyPolicy,
     storage::Store,
@@ -87,6 +87,7 @@ impl Vpn {
                 Ok(Err(Error::AmneziaWgMissing)) => Notice::AwgMissing,
                 Ok(Err(Error::OpenVpnMissing)) => Notice::OpenvpnMissing,
                 Ok(Err(Error::HelperRequired)) => Notice::HelperRequired,
+                Ok(Err(Error::Config(ConfigError::PlainVless))) => Notice::XrayPlainVless,
                 Ok(Err(Error::Version)) => Notice::VersionMismatch,
                 _ => Notice::ConnectionFailed,
             };

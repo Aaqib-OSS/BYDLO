@@ -28,6 +28,7 @@ use tokio::{
 };
 
 mod shared;
+pub use bydlo_core::generate::Error as ConfigError;
 use shared::Streams;
 pub use shared::{Connection, Engine, Error, MockEngine, State};
 
