@@ -351,7 +351,10 @@ Fuzz-цель — `crates/bydlo-core/fuzz/fuzz_targets/openvpn.rs`. Ничего
 На имитации ОС проверяется, что в журнале нет ключей, частичный запуск откатывается, чужие адаптеры и уже
 существовавший маршрут не меняются. После подключения окружения выполните
 `cargo test --locked -p bydlo-core --test amneziawg` и `cargo test --locked -p bydlo-helper --lib awg`.
-Workflow `amneziawg-go.yml` пересобирает компонент и сверяет хеши с lock-файлом; он ничего не запускает.
+Workflow `amneziawg-go.yml` пересобирает компонент и сверяет хеши с lock-файлом. На macOS он проверяет
+архитектуру arm64, встроенную подпись Go и наличие лицензии, не запуская движок. В архиве релиза для
+Apple Silicon проверьте наличие `components/amneziawg-go-*-macos-aarch64.tar.gz`,
+`licenses/amneziawg.txt` и `sources/amneziawg-source.tar.gz`.
 
 Ручная проверка мейнтейнера — только Windows, в изолированной тестовой системе. Linux пока
 отвечает `Unsupported`. На macOS тоже доступен только импорт.

@@ -28,7 +28,7 @@ Go-хост из 0.4 (`legacy/0.4:tools/amneziawg`) только в крайне
    `pins.json`, собирает Go `go1.25.14` с `CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false`,
    `-ldflags=-s -w -buildid=` и упаковывает детерминированный `tar.gz` (нулевое время, сортировка,
    `gzip` без метки времени). Платформы: Windows x86_64 и aarch64 (с `wintun.dll` и его лицензией),
-   Linux x86_64 и aarch64. Хеши записаны в `components/components.lock.json`.
+   Linux x86_64 и aarch64, macOS aarch64 (`darwin/arm64`, без Wintun). Хеши записаны в `components/components.lock.json`.
 2. Workflow `amneziawg-go.yml` на каждом PR, который трогает сборку или lock-файл, пересобирает архивы
    на Linux и сравнивает с lock-файлом. **Отдельной публикации нет (#687):** workflow релиза
    (`offline.yml`) собирает архивы тем же скриптом с `--check` и кладёт в архив BYDLO, а страница
