@@ -158,8 +158,8 @@
       },
       "macos-aarch64": {
         "url": "https://github.com/endercodezz/BYDLO/releases/download/amneziawg-go-v3.1.20261116/amneziawg-go-3.1.20261116-macos-aarch64.tar.gz",
-        "size": 1363220,
-        "sha256": "c1f8d49d93c69dc2df0df9ac8bf177a8292759e3a5dbb67b826f44af7161d392"
+        "size": 1363256,
+        "sha256": "693ceb0d07ec23d18b092a3d74174fcc1c57ddf4229a8540b70cfd761a271365"
       }
     }
   }
