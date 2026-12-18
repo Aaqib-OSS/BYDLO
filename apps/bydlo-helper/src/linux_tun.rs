@@ -1,6 +1,6 @@
 //! Linux device mode: one disposable, randomly named TUN link per session.
 //!
-//! The engine (sing-box or Xray) only creates the link and moves packets; it never
+//! The engine only creates the link and moves packets; it never
 //! routes. The helper adds the routes, policy rules and DNS itself through
 //! [`crate::linux_net`], each change journaled before it is made. Engine sockets carry
 //! the policy mark, so the helper's `not fwmark` rule lets them bypass the tunnel.
@@ -24,6 +24,9 @@ use std::{
     net::IpAddr,
     time::{Duration, Instant},
 };
+
+#[path = "linux_vpn.rs"]
+pub mod vpn;
 
 /// Table, mark and priorities of device mode. The mark doubles as the table id.
 pub const POLICY: Policy = Policy {
@@ -85,8 +88,13 @@ pub trait Launcher {
     /// Version of the verified component the helper would start, if it is installed.
     fn version(engine: TunEngine) -> Option<String>;
     fn environment() -> Environment;
-    /// Start the engine that creates `link`. Returns once the process is spawned.
-    fn spawn(&mut self, engine: TunEngine, link: &str, config: Secret<String>) -> io::Result<()>;
+    /// Start the engine that creates `link`. Return any negotiated network settings.
+    fn spawn(
+        &mut self,
+        engine: TunEngine,
+        link: &str,
+        config: Secret<String>,
+    ) -> io::Result<Vec<Net>>;
     /// The link of the child this helper started and has not stopped yet.
     fn child(&self) -> Option<String>;
     fn exited(&self) -> io::Result<bool>;
@@ -100,6 +108,7 @@ impl<T: System + Launcher> Host for T {}
 #[allow(missing_debug_implementations)]
 pub struct Linux<H> {
     pub host: H,
+    negotiated: Vec<Net>,
     /// Checked before every change. The real host also checks the process policy.
     pub policy: SafetyPolicy,
     /// How long to wait for the engine to create or release its link.
@@ -110,6 +119,7 @@ impl<H: Host> Linux<H> {
     pub fn new(host: H, policy: SafetyPolicy) -> Self {
         Self {
             host,
+            negotiated: Vec::new(),
             policy,
             start_limit: Duration::from_secs(6),
             stop_limit: Duration::from_secs(2),
@@ -145,10 +155,11 @@ impl<H: Host> Linux<H> {
             self.policy
                 .ensure_allowed(GuardedAction::StartEngine)
                 .map_err(io::Error::other)?;
-            self.host.spawn(desired.engine, &desired.link, config)?;
+            self.negotiated = self.host.spawn(desired.engine, &desired.link, config)?;
             self.wait_link(&desired.link, true, self.start_limit)?;
             return Ok(true);
         }
+        self.negotiated.clear();
         // Only the own child is stopped. After a helper crash systemd has already ended
         // the whole service cgroup; keep the journal while the link still exists.
         match self.host.child() {
@@ -163,6 +174,9 @@ impl<H: Host> Linux<H> {
 
 impl<H: Host> Backend for Linux<H> {
     type Snapshot = Snapshot;
+    fn negotiated(&mut self) -> Vec<Snapshot> {
+        self.negotiated.drain(..).map(Snapshot::Net).collect()
+    }
     fn resource(value: &Snapshot) -> Resource {
         match value {
             Snapshot::Device(_) => Resource::Tun,
@@ -240,6 +254,15 @@ fn targets(
         &link,
         &[IpAddr::V4(generate::DEVICE_DNS)],
     ));
+    session(engine, link, config, nets)
+}
+
+fn session(
+    engine: TunEngine,
+    link: String,
+    config: Secret<String>,
+    nets: Vec<Net>,
+) -> Vec<Snapshot> {
     let device = Snapshot::Device(Device {
         engine,
         link,
@@ -267,16 +290,22 @@ impl<H: Host> Platform for Linux<H> {
         version: &str,
         config: &Config,
     ) -> Result<Vec<Snapshot>, Refusal> {
-        let kind = match engine {
-            TunEngine::SingBox => Engine::SingBox,
-            TunEngine::Xray => Engine::Xray,
-            // Their Linux backends reuse linux_net but are not implemented yet.
-            TunEngine::AmneziaWg | TunEngine::OpenVpn => return Err(Refusal::Unsupported),
-        };
         if H::version(engine).ok_or(Refusal::Component)? != version {
             return Err(Refusal::VersionMismatch);
         }
         let link = link_name(getrandom::u32().map_err(|_| Refusal::Failed)?);
+        let kind = match engine {
+            TunEngine::SingBox => Engine::SingBox,
+            TunEngine::Xray => Engine::Xray,
+            TunEngine::AmneziaWg => {
+                let (request, nets) = vpn::amnezia(&config.0, &link, H::environment())?;
+                return Ok(session(engine, link, request, nets));
+            }
+            TunEngine::OpenVpn => {
+                let checked = vpn::openvpn(&config.0)?;
+                return Ok(session(engine, link, checked, Vec::new()));
+            }
+        };
         let checked = generate::linux_tun(kind, &config.0, &link, POLICY.mark)
             .map_err(|_| Refusal::InvalidConfig)?;
         Ok(targets(engine, link, checked, H::environment()))
@@ -303,6 +332,7 @@ mod tests {
         exited: bool,
         /// Simulate an engine that never creates its link.
         silent: bool,
+        bad_reply: bool,
         spawned: Vec<String>,
     }
     #[derive(Clone, Default)]
@@ -326,8 +356,8 @@ mod tests {
         fn route(&self, route: &linux_net::Route) -> io::Result<bool> {
             self.0.borrow().net.route(route)
         }
-        fn table_used(&self, family: Family, table: u32) -> io::Result<bool> {
-            self.0.borrow().net.table_used(family, table)
+        fn foreign_routes(&self, family: Family, table: u32, link: &str) -> io::Result<bool> {
+            self.0.borrow().net.foreign_routes(family, table, link)
         }
         fn set_route(&mut self, route: &linux_net::Route) -> io::Result<()> {
             self.0.borrow_mut().net.set_route(route)
@@ -358,7 +388,12 @@ mod tests {
         fn environment() -> Environment {
             ENVIRONMENT.with(Cell::get)
         }
-        fn spawn(&mut self, _: TunEngine, link: &str, config: Secret<String>) -> io::Result<()> {
+        fn spawn(
+            &mut self,
+            engine: TunEngine,
+            link: &str,
+            config: Secret<String>,
+        ) -> io::Result<Vec<Net>> {
             let mut world = self.0.borrow_mut();
             world.spawned.push(config.expose().clone());
             world.child = Some(link.to_owned());
@@ -366,7 +401,28 @@ mod tests {
             if !world.silent {
                 world.net.links.insert(link.to_owned());
             }
-            Ok(())
+            if engine == TunEngine::AmneziaWg {
+                let reply: &[u8] = if world.bad_reply {
+                    b"errno=1\n\n"
+                } else {
+                    b"errno=0\n\n"
+                };
+                crate::awg::read_set_reply(reply)?;
+            }
+            if engine == TunEngine::OpenVpn {
+                let transcript = if world.bad_reply {
+                    ">FATAL:fake-secret\n"
+                } else {
+                    UP
+                };
+                return vpn::management(
+                    &mut transcript.as_bytes(),
+                    link,
+                    Self::environment(),
+                    true,
+                );
+            }
+            Ok(Vec::new())
         }
         fn child(&self) -> Option<String> {
             self.0.borrow().child.clone()
@@ -381,6 +437,198 @@ mod tests {
             }
             Ok(())
         }
+    }
+
+    const UP: &str = ">INFO:control\r\n>UPDOWN:UP\r\n\
+        >UPDOWN:ENV,ifconfig_local=10.8.0.2\r\n\
+        >UPDOWN:ENV,route_network_1=10.42.0.0\r\n\
+        >UPDOWN:ENV,route_netmask_1=255.255.0.0\r\n\
+        >UPDOWN:ENV,foreign_option_1=dhcp-option DNS 10.8.0.1\r\n\
+        >UPDOWN:ENV,unrelated=fake-secret\r\n\
+        >UPDOWN:ENV,END\r\n>STATE:1,CONNECTED,SUCCESS,10.8.0.2,\r\n";
+    const KEY: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+    const NATIVE: [TunEngine; 2] = [TunEngine::AmneziaWg, TunEngine::OpenVpn];
+    fn profile(engine: TunEngine) -> Config {
+        if engine == TunEngine::AmneziaWg {
+            Config(format!(
+                "[Interface]\nPrivateKey={KEY}\nAddress=10.8.0.2/32\nDNS=10.8.0.1\nJc=4\nH4=12345\n\
+                [Peer]\nPublicKey=AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=\nEndpoint=203.0.113.7:51820\nAllowedIPs=0.0.0.0/0\n"
+            ))
+        } else {
+            Config("client\ndev tun\nremote vpn.example.org 1194\n<ca>\n-----BEGIN CERTIFICATE-----\nYWJj\n-----END CERTIFICATE-----\n</ca>\n<auth-user-pass>\nalice\nfake-secret\n</auth-user-pass>\n".into())
+        }
+    }
+
+    #[test]
+    fn native_sessions_journal_network_only_and_restore_after_exit() {
+        for engine in NATIVE {
+            let host = FakeHost::default();
+            let dir = tempfile::tempdir().unwrap();
+            let mut network = Network::open(dir.path(), backend(&host), policy()).unwrap();
+            network.start_tun(engine, "test", &profile(engine)).unwrap();
+            assert!(network.alive());
+            let journal = std::fs::read_to_string(dir.path().join("rollback.json")).unwrap();
+            for private in [
+                KEY,
+                "fake-secret",
+                "alice",
+                "private_key",
+                "010101010101",
+                "vpn.example.org",
+                "203.0.113.7",
+                "YWJj",
+            ] {
+                assert!(!journal.contains(private));
+            }
+            {
+                let mut world = host.0.borrow_mut();
+                let link = world.child.clone().unwrap();
+                assert!(link.starts_with("bydlo"));
+                assert_eq!(world.net.addresses.len(), 1);
+                assert_eq!(world.net.routes.len(), 2);
+                assert_eq!(world.net.rules.len(), 2);
+                assert_eq!(world.net.rules[1].not_fwmark, Some(POLICY.mark));
+                assert_eq!(world.net.dns[0].1.servers, [IpAddr::from([10, 8, 0, 1])]);
+                if engine == TunEngine::AmneziaWg {
+                    let body = &world.spawned[0];
+                    assert!(body.starts_with("set=1\nfwmark=25209\n"));
+                    assert!(body.contains("jc=4\n") && body.contains("h4=12345\n"));
+                    assert!(body.contains("endpoint=203.0.113.7:51820\n"));
+                    assert!(body.ends_with("\n\n"));
+                }
+                world.exited = true;
+                world.net.remove_link(&link);
+            }
+            assert!(!network.alive());
+            network.stop_tun().unwrap();
+            network.restore_network().unwrap();
+            assert!(clean(&host.0.borrow()));
+        }
+    }
+
+    #[test]
+    fn failed_native_handshake_and_every_lost_ack_roll_back() {
+        for engine in NATIVE {
+            for fail in 0..=6 {
+                let host = FakeHost::default();
+                {
+                    let mut world = host.0.borrow_mut();
+                    world.bad_reply = fail == 0;
+                    world.net.fail_after = Some(fail);
+                    world.net.links.insert("eth0".into());
+                    world.net.routes.push(linux_net::Route {
+                        table: 254,
+                        destination: tun_addresses(Family::V4),
+                        link: "eth0".into(),
+                        present: true,
+                    });
+                }
+                let dir = tempfile::tempdir().unwrap();
+                let mut network = Network::open(dir.path(), backend(&host), policy()).unwrap();
+                assert_eq!(
+                    network.start_tun(engine, "test", &profile(engine)),
+                    Err(Refusal::Failed)
+                );
+                assert_eq!(network.activity(), Activity::Idle);
+                network.restore_network().unwrap();
+                let world = host.0.borrow();
+                assert!(world.child.is_none() && clean(&world));
+                assert!(world.net.links.contains("eth0"));
+                assert_eq!(world.net.routes.len(), 1);
+                assert!(world.net.addresses.is_empty());
+                assert!(world.net.writes >= fail);
+            }
+        }
+    }
+
+    #[test]
+    fn native_crash_recovery_does_not_overwrite_foreign_dns() {
+        for engine in NATIVE {
+            let host = FakeHost::default();
+            let dir = tempfile::tempdir().unwrap();
+            let original = ENVIRONMENT.with(|e| {
+                e.replace(Environment {
+                    ipv6: false,
+                    dns: DnsMode::File,
+                })
+            });
+            let plan = backend(&host)
+                .plan(engine, "test", &profile(engine))
+                .unwrap();
+            let mut lease = Lease::open(dir.path(), backend(&host)).unwrap();
+            lease.apply(plan).unwrap();
+            drop(lease);
+            ENVIRONMENT.with(|e| e.set(original));
+            {
+                let mut world = host.0.borrow_mut();
+                assert!(world.net.resolv_conf.contains("10.8.0.1"));
+                world.net.resolv_conf = "nameserver 192.0.2.1\n".into();
+                let link = world.child.take().unwrap();
+                world.net.remove_link(&link);
+            }
+            let mut network = Network::open(dir.path(), backend(&host), policy()).unwrap();
+            let writes = host.0.borrow().net.writes;
+            network.restore_network().unwrap();
+            let world = host.0.borrow();
+            assert_eq!(world.net.writes, writes);
+            assert!(clean(&world));
+            assert_eq!(world.net.resolv_conf, "nameserver 192.0.2.1\n");
+        }
+    }
+
+    #[test]
+    fn native_plans_enforce_safety_and_revalidate_ipc() {
+        let host = FakeHost::default();
+        let mut linux = backend(&host);
+        linux.policy = SafetyPolicy::from_sources(
+            |key| (key == "BYDLO_SAFE_DEV").then(|| "1".into()),
+            Vec::<String>::new(),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let mut network = Network::open(dir.path(), linux, policy()).unwrap();
+        for engine in NATIVE {
+            assert!(network.start_tun(engine, "test", &profile(engine)).is_err());
+            assert!(host.0.borrow().spawned.is_empty());
+            assert_eq!(host.0.borrow().net.writes, 0);
+        }
+        for option in [
+            "up run",
+            "plugin bad",
+            "management /tmp/socket unix",
+            "ca /tmp/file",
+            "script-security 2",
+            "dev eth0",
+        ] {
+            let text = format!("{}{option}\n", profile(TunEngine::OpenVpn).0);
+            assert!(matches!(vpn::openvpn(&text), Err(Refusal::InvalidConfig)));
+        }
+    }
+
+    #[test]
+    fn management_requires_complete_and_validated_events() {
+        for input in [
+            UP.replace("CONNECTED,SUCCESS", "CONNECTED,SUCCESSFUL"),
+            UP.replace("ENV,END", "ENV,other=x"),
+            UP.replace("10.8.0.1", "bad"),
+            UP.replace("255.255.0.0", "255.0.255.0"),
+            format!(">PASSWORD:fake-secret\n{UP}"),
+            "x".repeat(8192),
+        ] {
+            let err = vpn::management(
+                &mut input.as_bytes(),
+                "bydlo0",
+                FakeHost::environment(),
+                true,
+            )
+            .unwrap_err();
+            assert!(!err.to_string().contains("fake-secret"));
+        }
+        let split =
+            vpn::management(&mut UP.as_bytes(), "bydlo0", FakeHost::environment(), false).unwrap();
+        assert_eq!(
+            split.iter().filter(|n| matches!(n, Net::Route(_))).count(),
+            1
+        );
     }
 
     fn config(engine: Engine) -> Config {

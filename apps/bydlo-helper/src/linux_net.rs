@@ -1,6 +1,6 @@
 //! Typed Linux network state the helper may change: addresses on its own links, policy
-//! rules, routes in its own table and DNS. Shared by every Linux helper session (device
-//! mode now; AmneziaWG and OpenVPN later), so nothing here knows about an engine.
+//! rules, routes in its own table and DNS. Shared by every Linux helper session (including
+//! AmneziaWG and OpenVPN), so nothing here knows about an engine.
 //!
 //! Every value is the state of one object. `capture` reads it, `replace` changes it only
 //! when the system still matches the expected value (compare-and-swap), so a rollback never
@@ -113,8 +113,8 @@ pub trait System {
     fn address(&self, link: &str, cidr: &Cidr) -> io::Result<bool>;
     fn set_address(&mut self, link: &str, cidr: &Cidr, present: bool) -> io::Result<()>;
     fn route(&self, route: &Route) -> io::Result<bool>;
-    /// Whether any route of `family` exists in `table`.
-    fn table_used(&self, family: Family, table: u32) -> io::Result<bool>;
+    /// Whether the table has routes outside the session link.
+    fn foreign_routes(&self, family: Family, table: u32, link: &str) -> io::Result<bool>;
     fn set_route(&mut self, route: &Route) -> io::Result<()>;
     fn rule(&self, rule: &Rule) -> io::Result<bool>;
     fn set_rule(&mut self, rule: &Rule) -> io::Result<()>;
@@ -217,7 +217,9 @@ pub fn capture(sys: &impl System, target: &Net) -> io::Result<Net> {
         Net::Address(a) => a.present,
         Net::Rule(r) => r.present,
         // A foreign route in the table would be used by our rule. Refuse the table.
-        Net::Route(r) => r.present || sys.table_used(r.destination.family(), r.table)?,
+        Net::Route(r) => {
+            r.present || sys.foreign_routes(r.destination.family(), r.table, &r.link)?
+        }
         Net::Dns(_) => false,
     };
     let wanted = match target {
@@ -432,11 +434,11 @@ pub(crate) mod fake {
             let k = key(route, |r| r.present = true);
             Ok(self.routes.contains(&k))
         }
-        fn table_used(&self, family: Family, table: u32) -> io::Result<bool> {
+        fn foreign_routes(&self, family: Family, table: u32, link: &str) -> io::Result<bool> {
             Ok(self
                 .routes
                 .iter()
-                .any(|r| r.table == table && r.destination.family() == family))
+                .any(|r| r.table == table && r.destination.family() == family && r.link != link))
         }
         fn set_route(&mut self, route: &Route) -> io::Result<()> {
             if route.present && !self.links.contains(&route.link) {
