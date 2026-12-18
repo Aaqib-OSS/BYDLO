@@ -41,7 +41,9 @@ const PORT_ERROR: u8 = 2;
 const PROXY_ERROR: u8 = 3;
 const BUSY: u8 = 4;
 const CONFIRM: u8 = 5;
-const SYSTEM_PROXY: bool = cfg!(any(windows, target_os = "linux"));
+const HELPER_ERROR: u8 = 6;
+const PROXY_UNSUPPORTED: u8 = 7;
+const SYSTEM_PROXY: bool = cfg!(any(windows, target_os = "linux", target_os = "macos"));
 
 impl Runner for Guardian {
     type Child = Remote;
@@ -98,6 +100,8 @@ impl Runner for Guardian {
             Ok(READY) => (),
             Ok(VERSION_ERROR) => return Err(Error::Version),
             Ok(PORT_ERROR) => return Err(Error::PortUnavailable),
+            Ok(HELPER_ERROR) => return Err(Error::HelperRequired),
+            Ok(PROXY_UNSUPPORTED) => return Err(Error::ProxyUnsupported),
             Ok(PROXY_ERROR) => return Err(Error::Proxy),
             Ok(BUSY) => return Err(Error::Busy),
             _ => return Err(Error::Process),
@@ -202,14 +206,17 @@ fn owner_exit(confirm: Option<oneshot::Sender<()>>) -> oneshot::Receiver<()> {
 }
 
 pub(super) trait Network: Send {
-    fn enable(&mut self, port: NonZeroU16) -> Result<(), Error>;
-    fn rollback(&mut self) -> Result<(), Error>;
+    async fn lost(&mut self) {
+        std::future::pending().await
+    }
+    async fn enable(&mut self, port: NonZeroU16) -> Result<(), Error>;
+    async fn rollback(&mut self) -> Result<(), Error>;
 }
 impl Network for ProxyLease {
-    fn enable(&mut self, port: NonZeroU16) -> Result<(), Error> {
+    async fn enable(&mut self, port: NonZeroU16) -> Result<(), Error> {
         ProxyLease::enable(self, port).map_err(|_| Error::Proxy)
     }
-    fn rollback(&mut self) -> Result<(), Error> {
+    async fn rollback(&mut self) -> Result<(), Error> {
         let report = self.restore().map_err(|_| Error::Proxy)?;
         if report.retry.is_empty() {
             Ok(())
@@ -224,7 +231,7 @@ pub(super) async fn supervise<R: Runner>(
     plan: Plan,
     mut owner: oneshot::Receiver<()>,
     mut output: impl Write,
-    mut network: Option<(&mut dyn Network, oneshot::Receiver<()>)>,
+    mut network: Option<(&mut impl Network, oneshot::Receiver<()>)>,
 ) -> Result<(), Error> {
     let Mode::Proxy(port) = plan.mode else {
         return Err(Error::HelperRequired);
@@ -265,15 +272,23 @@ pub(super) async fn supervise<R: Runner>(
         if !confirmed || owner.try_recv() != Err(oneshot::error::TryRecvError::Empty) {
             return child.stop_tree().await;
         }
-        if lease.enable(port).is_err() {
-            let _ = lease.rollback();
-            let _ = output.write_all(&[PROXY_ERROR]);
+        if let Err(error) = lease.enable(port).await {
+            let _ = lease.rollback().await;
+            let code = match error {
+                Error::HelperRequired => HELPER_ERROR,
+                Error::ProxyUnsupported => PROXY_UNSUPPORTED,
+                Error::Busy => BUSY,
+                Error::Version => VERSION_ERROR,
+                _ => PROXY_ERROR,
+            };
+            let _ = output.write_all(&[code]);
             let _ = output.flush();
             let _ = child.stop_tree().await;
             return Err(Error::Proxy);
         }
     }
     let ready = output.write_all(&[READY]).and_then(|()| output.flush());
+    let mut lost = false;
     if ready.is_ok() {
         // A stalled log consumer must never block the owner/engine watches.
         std::thread::spawn(move || {
@@ -297,13 +312,26 @@ pub(super) async fn supervise<R: Runner>(
         tokio::select! {
             _ = owner => (),
             _ = child.wait() => (),
+            _ = async {
+                if let Some((lease, _)) = network.as_mut() {
+                    lease.lost().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            } => lost = true,
         }
     }
-    let restored = network.map(|(lease, _)| lease.rollback()).transpose();
+    let restored = match network {
+        Some((lease, _)) => lease.rollback().await,
+        None => Ok(()),
+    };
     timeout(Duration::from_secs(4), child.stop_tree())
         .await
         .map_err(|_| Error::StopTimeout)??;
     restored?;
+    if lost {
+        return Err(Error::Proxy);
+    }
     Ok(())
 }
 
@@ -337,6 +365,12 @@ pub fn run_guardian(args: Vec<OsString>) -> ExitCode {
         let _ = std::io::stdout().write_all(&[PROXY_ERROR]);
         return ExitCode::FAILURE;
     }
+    #[cfg(target_os = "macos")]
+    let mut network = helper::MacProxy::default();
+    #[cfg(target_os = "macos")]
+    let lease = &mut network;
+    #[cfg(not(target_os = "macos"))]
+    let lease = &mut lease;
     let (tx, rx) = oneshot::channel();
     if runtime
         .block_on(supervise(
@@ -344,7 +378,7 @@ pub fn run_guardian(args: Vec<OsString>) -> ExitCode {
             plan,
             owner_exit(system_proxy.then_some(tx)),
             std::io::stdout(),
-            system_proxy.then_some((&mut lease, rx)),
+            system_proxy.then_some((lease, rx)),
         ))
         .is_ok()
     {

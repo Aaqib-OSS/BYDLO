@@ -19,6 +19,10 @@ fn every_request_round_trips() {
             config: Config("{}".into()),
         },
         Request::StopTun {},
+        Request::StartProxy {
+            port: std::num::NonZeroU16::new(2080).unwrap(),
+        },
+        Request::StopProxy {},
         Request::InstallDriver {
             engine: TunEngine::OpenVpn,
         },
@@ -51,6 +55,8 @@ fn unknown_operations_and_fields_are_rejected() {
         r#"{"op":"install-driver"}"#,
         r#"{"op":"start-tun","engine":"custom","version":"1","config":"{}"}"#,
         r#"{"op":"start-tun","engine":"xray","version":"1","config":"{}","args":["-x"]}"#,
+        r#"{"op":"start-proxy","port":0}"#,
+        r#"{"op":"start-proxy","port":2080,"host":"example.org"}"#,
         "not json",
     ] {
         assert!(matches!(

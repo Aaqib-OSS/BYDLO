@@ -346,7 +346,7 @@ impl<R: Runner> Engine for Supervisor<R> {
     }
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) mod helper;
 
 /// Explicit, consented OpenVPN DCO driver setup. The helper journals it and rolls back a
@@ -382,9 +382,9 @@ pub(crate) fn session_with_options(
     } else {
         let mut supervisor = Supervisor::new(
             policy,
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             helper::Host(guardian::Guardian { system_proxy }),
-            #[cfg(not(any(windows, target_os = "linux")))]
+            #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
             guardian::Guardian { system_proxy },
         );
         supervisor.journal = journal;
@@ -398,9 +398,9 @@ pub(crate) fn session_with_options(
 }
 enum Session {
     Mock(MockEngine),
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     Desktop(Supervisor<helper::Host>),
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     Desktop(Supervisor<guardian::Guardian>),
 }
 impl Engine for Session {

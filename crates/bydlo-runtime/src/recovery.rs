@@ -4,6 +4,7 @@ use crate::{
     safety::{GuardedAction, SafetyPolicy},
     storage::{Store, atomic, exclusive_lock},
 };
+pub use bydlo_platform::mac_proxy;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     fs, io,
@@ -38,6 +39,15 @@ pub enum Error {
     Pending,
     #[error("operation unavailable")]
     Unavailable,
+    #[error("unsupported network settings")]
+    Unsupported,
+}
+
+fn backend_error(error: io::Error) -> Error {
+    match error.kind() {
+        io::ErrorKind::Unsupported => Error::Unsupported,
+        _ => Error::Unavailable,
+    }
 }
 
 /// A backend owns its typed snapshots, including adapter/route identities.
@@ -135,10 +145,7 @@ impl<B: Backend> Lease<B> {
         Ok(())
     }
     fn apply_one(&mut self, applied: B::Snapshot) -> Result<(), Error> {
-        let before = self
-            .backend
-            .capture(&applied)
-            .map_err(|_| Error::Unavailable)?;
+        let before = self.backend.capture(&applied).map_err(backend_error)?;
         if before == applied {
             return Ok(());
         }
@@ -158,7 +165,7 @@ impl<B: Backend> Lease<B> {
                 self.checkpoint()?;
                 Err(Error::Unavailable)
             }
-            Err(_) => Err(Error::Unavailable),
+            Err(error) => Err(backend_error(error)),
         }
     }
 
@@ -348,30 +355,35 @@ pub fn system_proxy_available() -> bool {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        cfg!(windows)
+        cfg!(any(windows, target_os = "macos"))
     }
 }
 
 /// Settings → Restore network. Never stop an active engine or reset the OS.
 pub fn restore_network(policy: SafetyPolicy) -> Result<Report, Error> {
     let report = ProxyLease::open(policy)?.restore()?;
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     {
         use crate::engines::{Error as EngineError, helper};
         let mut report = report;
+        let resource = if cfg!(target_os = "macos") {
+            Resource::Proxy
+        } else {
+            Resource::Tun
+        };
         match std::thread::Builder::new()
             .spawn(helper::restore)
             .ok()
             .and_then(|task| task.join().ok())
         {
-            Some(Ok(true)) => report.restored.push(Resource::Tun),
+            Some(Ok(true)) => report.restored.push(resource),
             Some(Ok(false)) => (),
             Some(Err(EngineError::Busy)) => return Err(Error::Active),
-            _ => report.retry.push(Resource::Tun),
+            _ => report.retry.push(resource),
         }
         Ok(report)
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     Ok(report)
 }
 

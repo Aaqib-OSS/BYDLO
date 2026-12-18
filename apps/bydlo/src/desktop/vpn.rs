@@ -82,6 +82,7 @@ impl Vpn {
                 Ok(Err(Error::Integrity(_))) => Notice::ComponentIntegrity,
                 Ok(Err(Error::Safety(_))) => Notice::SafetyLock,
                 Ok(Err(Error::Proxy)) => Notice::ProxyRecoveryRequired,
+                Ok(Err(Error::ProxyUnsupported)) => Notice::ProxyUnsupported,
                 Ok(Err(Error::DriverRequired)) => Notice::DriverRequired,
                 Ok(Err(Error::Unsupported)) => Notice::ProtocolUnsupported,
                 Ok(Err(Error::AmneziaWgMissing)) => Notice::AwgMissing,

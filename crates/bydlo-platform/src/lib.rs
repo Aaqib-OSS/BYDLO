@@ -8,6 +8,8 @@ pub use android::OsKeyring;
 pub mod autostart;
 #[cfg(not(target_os = "android"))]
 pub mod legacy04;
+#[cfg(not(target_os = "android"))]
+pub mod mac_proxy;
 
 const DESKTOP_ID: &str = "org.bydlo.desktop";
 

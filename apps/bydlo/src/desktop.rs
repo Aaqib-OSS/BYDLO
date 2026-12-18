@@ -272,6 +272,7 @@ pub(super) fn run(policy: SafetyPolicy) -> Result<(), Box<dyn std::error::Error>
     ui.global::<Metrics>()
         .set_touch(cfg!(target_os = "android"));
     ui.set_system_proxy_available(bydlo_runtime::recovery::system_proxy_available());
+    ui.set_system_proxy_needs_helper(cfg!(target_os = "macos"));
     ui.set_device_mode_available(desktop::DEVICE_MODE);
     if let Ok(enabled) = desktop::autostart_enabled(policy) {
         ui.set_autostart(enabled);
