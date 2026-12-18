@@ -301,7 +301,16 @@ pub fn check(bytes: &[u8]) -> Result<(), Error> {
     parse_header(bytes).map(drop)
 }
 
-fn parse_header(bytes: &[u8]) -> Result<(Cost, &[u8], &[u8], &[u8], &[u8]), Error> {
+/// Parts of a file after a valid header; `aad` is the header itself.
+struct Parsed<'a> {
+    cost: Cost,
+    salt: &'a [u8],
+    nonce: &'a [u8],
+    sealed: &'a [u8],
+    aad: &'a [u8],
+}
+
+fn parse_header(bytes: &[u8]) -> Result<Parsed<'_>, Error> {
     if bytes.len() > IMPORT_BYTES {
         return Err(Error::TooLarge);
     }
@@ -332,12 +341,24 @@ fn parse_header(bytes: &[u8]) -> Result<(Cost, &[u8], &[u8], &[u8], &[u8]), Erro
     }
     let (salt, rest) = rest.split_at_checked(SALT).ok_or(Error::Damaged)?;
     let (nonce, sealed) = rest.split_at_checked(NONCE).ok_or(Error::Damaged)?;
-    Ok((cost, salt, nonce, sealed, &bytes[..HEADER]))
+    Ok(Parsed {
+        cost,
+        salt,
+        nonce,
+        sealed,
+        aad: &bytes[..HEADER],
+    })
 }
 
 /// Authenticate and validate a transfer file. Nothing is returned on any error.
 pub fn open(bytes: &[u8], password: &Secret<String>) -> Result<Contents, Error> {
-    let (cost, salt, nonce, sealed, aad) = parse_header(bytes)?;
+    let Parsed {
+        cost,
+        salt,
+        nonce,
+        sealed,
+        aad,
+    } = parse_header(bytes)?;
     let json = Zeroizing::new(
         cipher(password, cost, salt)?
             .decrypt(
