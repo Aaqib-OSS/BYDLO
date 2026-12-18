@@ -77,6 +77,9 @@ pub struct Settings {
     pub retry: bool,
     pub bypass: bool,
     pub system_proxy: bool,
+    /// "Whole device" (TUN through the helper) for sing-box and Xray profiles (#702).
+    #[serde(default)]
+    pub device_mode: bool,
 }
 
 impl Settings {

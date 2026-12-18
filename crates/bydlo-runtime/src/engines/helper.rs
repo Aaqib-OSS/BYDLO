@@ -254,6 +254,10 @@ impl Runner for Host {
             Response::Refused {
                 reason: bydlo_ipc::Refusal::Driver,
             } => return Err(Error::DriverRequired),
+            // The installed helper was built for another BYDLO release.
+            Response::Refused {
+                reason: bydlo_ipc::Refusal::VersionMismatch,
+            } => return Err(Error::Version),
             _ => return Err(Error::Process),
         }
         let (stop, rx) = oneshot::channel();

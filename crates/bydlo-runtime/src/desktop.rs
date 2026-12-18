@@ -289,8 +289,12 @@ impl Profiles {
     ) -> Option<Session> {
         let profile = self.0.get(index)?.clone();
         let data = store.directory().to_owned();
-        let device = profile.profile.protocol.requires_device_mode();
-        let proxy = !device && crate::recovery::system_proxy_available() && prefs.system_proxy;
+        let options = Options::new(
+            &profile.profile.protocol,
+            &prefs,
+            crate::recovery::system_proxy_available(),
+        );
+        let proxy = options.system_proxy;
         let (stop, shutdown) = oneshot::channel();
         let (engine, meter) = engines::session_with_options(policy, proxy, log);
         let state = engine.state();
@@ -298,7 +302,7 @@ impl Profiles {
             let connection = Connection {
                 data: &data,
                 profile: &profile,
-                mode: if device {
+                mode: if options.tun {
                     Mode::Tun
                 } else {
                     Mode::Proxy(
@@ -311,7 +315,7 @@ impl Profiles {
                 } else {
                     Routing::All
                 },
-                selection: proxy.then_some((Kind::SingBox, None)),
+                selection: options.engine.map(|kind| (kind, None)),
             };
             engines::run_connection(
                 engine,
@@ -330,6 +334,34 @@ impl Profiles {
         })
     }
 }
+/// Whether sing-box and Xray profiles can run in "whole device" mode here: TUN needs the helper,
+/// which exists on Windows and Linux only (no macOS TUN yet, #573).
+pub const DEVICE_MODE: bool = cfg!(any(windows, target_os = "linux"));
+
+/// How one profile connects with the saved preferences.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Options {
+    /// TUN through the helper instead of the local proxy.
+    pub tun: bool,
+    /// System proxy pointed at the local proxy. Never in device mode.
+    pub system_proxy: bool,
+    /// Engine required by the mode, `None` for any bundled engine.
+    pub engine: Option<Kind>,
+}
+impl Options {
+    pub fn new(protocol: &Protocol, prefs: &Settings, system_proxy_available: bool) -> Self {
+        let tun = protocol.requires_device_mode() || (prefs.device_mode && DEVICE_MODE);
+        let system_proxy = !tun && system_proxy_available && prefs.system_proxy;
+        // The Windows helper routes TUN for sing-box only; Xray has no automatic routing there.
+        let windows_tun = tun && !protocol.requires_device_mode() && cfg!(windows);
+        Self {
+            tun,
+            system_proxy,
+            engine: (system_proxy || windows_tun).then_some(Kind::SingBox),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Session {
     meter: watch::Receiver<crate::network::counters::Meter>,
@@ -374,6 +406,44 @@ mod tests {
     use super::*;
     use bydlo_platform::{KeyStore, KeyringUnavailable};
     use std::cell::RefCell;
+
+    #[test]
+    fn selected_mode_reaches_the_connection_options() {
+        let prefs = |device_mode, system_proxy| Settings {
+            device_mode,
+            system_proxy,
+            ..Settings::default()
+        };
+        // Proxy mode keeps the local proxy and the optional system proxy (sing-box only).
+        let proxy = Options::new(&Protocol::Vless, &prefs(false, true), true);
+        assert_eq!(
+            proxy,
+            Options {
+                tun: false,
+                system_proxy: true,
+                engine: Some(Kind::SingBox)
+            }
+        );
+        assert_eq!(
+            Options::new(&Protocol::Vless, &prefs(false, false), true).engine,
+            None
+        );
+        // Device mode never touches the system proxy; Windows routes TUN for sing-box only.
+        let device = Options::new(&Protocol::Vless, &prefs(true, true), true);
+        assert_eq!(device.tun, DEVICE_MODE);
+        assert_eq!(device.system_proxy, !DEVICE_MODE);
+        if DEVICE_MODE {
+            let expected = cfg!(windows).then_some(Kind::SingBox);
+            assert_eq!(device.engine, expected);
+        }
+        // AmneziaWG and OpenVPN are always device-mode, whatever the preference says.
+        for protocol in [Protocol::AmneziaWg, Protocol::OpenVpn] {
+            for device_mode in [false, true] {
+                let options = Options::new(&protocol, &prefs(device_mode, true), true);
+                assert!(options.tun && !options.system_proxy && options.engine.is_none());
+            }
+        }
+    }
 
     #[derive(Default)]
     struct Keys(RefCell<Option<Vec<u8>>>);
