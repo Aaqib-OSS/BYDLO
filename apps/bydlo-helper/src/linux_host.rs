@@ -388,6 +388,20 @@ impl System for Host {
     fn link_exists(&self, link: &str) -> io::Result<bool> {
         Ok(self.netlink.index(link)?.is_some())
     }
+    fn link_up(&self, link: &str) -> io::Result<bool> {
+        const IFF_UP: u32 = 1;
+        if self.netlink.index(link)?.is_none() {
+            return Ok(false);
+        }
+        let path = Path::new("/sys/class/net").join(link).join("flags");
+        let text = match std::fs::read_to_string(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            text => text?,
+        };
+        let flags = u32::from_str_radix(text.trim().trim_start_matches("0x"), 16)
+            .map_err(|_| io::ErrorKind::InvalidData)?;
+        Ok(flags & IFF_UP != 0)
+    }
     fn address(&self, link: &str, cidr: &Cidr) -> io::Result<bool> {
         let Some(index) = self.netlink.index(link)? else {
             return Ok(false);
