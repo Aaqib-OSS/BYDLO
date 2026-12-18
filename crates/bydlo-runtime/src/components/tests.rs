@@ -1,7 +1,5 @@
 use super::*;
-use crate::network::ComponentResponse;
 use std::io::Write;
-use url::Url;
 
 fn zip(files: &[(&str, &str)]) -> Vec<u8> {
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -81,88 +79,38 @@ fn invalid_or_missing_executable_never_publishes() {
         assert!(!c.directory(dir.path()).unwrap().exists());
     }
 }
-struct Fake(&'static str, Vec<u8>);
-impl Transport for Fake {
-    fn component(&mut self, _: &Url) -> Result<ComponentResponse, RequestError> {
-        Ok(ComponentResponse::Redirect(Url::parse(self.0).unwrap()))
-    }
-    fn get(&mut self, url: &Url) -> Result<Vec<u8>, RequestError> {
-        assert_eq!(url.host_str(), Some("release-assets.githubusercontent.com"));
-        Ok(self.1.clone())
-    }
-}
 #[test]
-fn redirect_must_be_https_and_journal_omits_signed_url() {
-    let dir = tempfile::tempdir().unwrap();
+fn bundled_archive_is_verified_before_unpacking() {
+    let data = tempfile::tempdir().unwrap();
+    let bundle = tempfile::tempdir().unwrap();
     let bytes = zip(&[("xray.exe", "test")]);
     let c = fixture(&bytes);
-    for url in [
-        "https://evil.invalid/",
-        "http://release-assets.githubusercontent.com/file",
-    ] {
-        let mut client = Client::new(Fake(url, vec![]));
-        assert!(matches!(
-            c.download(dir.path(), &mut client, &Settings::default()),
-            Err(Error::Download(RequestError::InvalidUrl))
-        ));
-    }
-    let mut client = Client::new(Fake(
-        "https://release-assets.githubusercontent.com/file?secret",
-        bytes,
+    // No archive next to the program: nothing to unpack, no network fallback.
+    assert!(matches!(
+        c.install_offline(data.path(), bundle.path()),
+        Err(Error::Missing)
     ));
-    c.download(dir.path(), &mut client, &Settings::default())
-        .unwrap();
-    assert_eq!(client.journal().len(), 2);
-    assert!(
-        client
-            .journal()
-            .iter()
-            .all(|r| r.purpose == Purpose::Component)
-    );
-    assert!(!format!("{:?}", client.journal()).contains("secret"));
-}
-#[test]
-fn component_and_proxy_domains_share_one_request_log() {
-    use crate::tg_ws::{DOMAINS_URL, domain_source};
-    use std::sync::{Arc, Mutex};
-
-    struct FakeDownload(Vec<u8>);
-    impl Transport for FakeDownload {
-        fn get(&mut self, url: &Url) -> Result<Vec<u8>, RequestError> {
-            if url.as_str() == DOMAINS_URL {
-                return Ok(b"one.example.net\ntwo.example.net\nthree.example.net".to_vec());
-            }
-            assert_eq!(url.host_str(), Some("github.com"));
-            Ok(self.0.clone())
-        }
-    }
-
-    let dir = tempfile::tempdir().unwrap();
-    let bytes = zip(&[("xray.exe", "test")]);
-    let component = fixture(&bytes);
-    let client = Client::new(FakeDownload(bytes));
-    let log = client.request_log();
-    let shared = Arc::new(Mutex::new(client));
-    component
-        .download(
-            dir.path(),
-            &mut shared.lock().unwrap(),
-            &Settings::default(),
-        )
-        .unwrap();
-    let refresh = domain_source(shared.clone());
-    refresh().unwrap();
-    let (revision, entries) = log.snapshot_since(0).unwrap();
-    assert_eq!(entries.len(), 2);
-    assert_eq!(entries[0].purpose, Purpose::Component);
-    assert_eq!(entries[0].host, "github.com");
-    assert_eq!(entries[1].purpose, Purpose::ProxyDomains);
-    assert_eq!(
-        entries[1].host,
-        Url::parse(DOMAINS_URL).unwrap().host_str().unwrap()
-    );
-    assert_eq!(entries, shared.lock().unwrap().journal());
-    assert!(log.snapshot_since(revision).is_none());
+    fs::create_dir(bundle.path().join("components")).unwrap();
+    let archive = bundle.path().join("components").join(c.filename());
+    let mut tampered = bytes.clone();
+    tampered[0] ^= 1;
+    fs::write(&archive, &tampered).unwrap();
+    assert!(matches!(
+        c.install_offline(data.path(), bundle.path()),
+        Err(Error::Integrity)
+    ));
+    assert!(matches!(c.resolve(data.path(), None), Err(Error::Missing)));
+    fs::write(&archive, &bytes).unwrap();
+    let binary = c.install_offline(data.path(), bundle.path()).unwrap();
+    assert!(matches!(binary, Binary::Managed(_)));
+    assert_eq!(c.resolve(data.path(), None).unwrap(), binary);
+    // A custom path is used as is and never unpacked from the bundle.
+    let custom = data.path().join("custom");
+    fs::write(&custom, b"x").unwrap();
+    assert!(matches!(
+        c.bundled(data.path(), Some(&custom)).unwrap(),
+        Binary::Custom(_)
+    ));
 }
 
 #[test]
