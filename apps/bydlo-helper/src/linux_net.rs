@@ -109,6 +109,8 @@ pub const MAX_RESOLV_CONF: usize = 64 * 1024;
 /// `present` on the inputs of read methods: they report what exists.
 pub trait System {
     fn link_exists(&self, link: &str) -> io::Result<bool>;
+    /// Whether the link is administratively up. False when it does not exist.
+    fn link_up(&self, link: &str) -> io::Result<bool>;
     /// False when the link does not exist.
     fn address(&self, link: &str, cidr: &Cidr) -> io::Result<bool>;
     fn set_address(&mut self, link: &str, cidr: &Cidr, present: bool) -> io::Result<()>;
@@ -415,6 +417,9 @@ pub(crate) mod fake {
     impl System for Fake {
         fn link_exists(&self, link: &str) -> io::Result<bool> {
             Ok(self.links.contains(link))
+        }
+        fn link_up(&self, link: &str) -> io::Result<bool> {
+            self.link_exists(link)
         }
         fn address(&self, link: &str, cidr: &Cidr) -> io::Result<bool> {
             Ok(self.addresses.contains(&(link.to_owned(), *cidr)))

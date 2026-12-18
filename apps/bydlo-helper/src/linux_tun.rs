@@ -125,13 +125,32 @@ impl<H: Host> Linux<H> {
             stop_limit: Duration::from_secs(2),
         }
     }
-    fn wait_link(&self, link: &str, present: bool, limit: Duration) -> io::Result<()> {
+    /// Wait until the started engine has prepared its link. sing-box creates the link first and
+    /// brings it up in a later step; until then the kernel refuses routes with ENETDOWN. For the
+    /// other engines the helper brings the link up itself, together with the address.
+    fn wait_started(&self, engine: TunEngine, link: &str) -> io::Result<()> {
+        self.wait(true, self.start_limit, || match engine {
+            TunEngine::SingBox => self.host.link_up(link),
+            _ => self.host.link_exists(link),
+        })
+    }
+    fn wait_removed(&self, link: &str) -> io::Result<()> {
+        self.wait(false, self.stop_limit, || {
+            Ok(!self.host.link_exists(link)?)
+        })
+    }
+    fn wait(
+        &self,
+        starting: bool,
+        limit: Duration,
+        ready: impl Fn() -> io::Result<bool>,
+    ) -> io::Result<()> {
         let deadline = Instant::now() + limit;
         loop {
-            if self.host.link_exists(link)? == present {
+            if ready()? {
                 return Ok(());
             }
-            if present && self.host.exited()? {
+            if starting && self.host.exited()? {
                 return Err(io::ErrorKind::BrokenPipe.into());
             }
             if Instant::now() >= deadline {
@@ -156,7 +175,7 @@ impl<H: Host> Linux<H> {
                 .ensure_allowed(GuardedAction::StartEngine)
                 .map_err(io::Error::other)?;
             self.negotiated = self.host.spawn(desired.engine, &desired.link, config)?;
-            self.wait_link(&desired.link, true, self.start_limit)?;
+            self.wait_started(desired.engine, &desired.link)?;
             return Ok(true);
         }
         self.negotiated.clear();
@@ -167,7 +186,7 @@ impl<H: Host> Linux<H> {
             Some(_) => self.host.kill()?,
             None => (),
         }
-        self.wait_link(&expected.link, false, self.stop_limit)?;
+        self.wait_removed(&expected.link)?;
         Ok(true)
     }
 }
@@ -332,6 +351,8 @@ mod tests {
         exited: bool,
         /// Simulate an engine that never creates its link.
         silent: bool,
+        /// Checks that still find the new link down, as between sing-box's create and start.
+        down_checks: Cell<usize>,
         bad_reply: bool,
         spawned: Vec<String>,
     }
@@ -347,6 +368,16 @@ mod tests {
         fn link_exists(&self, link: &str) -> io::Result<bool> {
             self.0.borrow().net.link_exists(link)
         }
+        fn link_up(&self, link: &str) -> io::Result<bool> {
+            let world = self.0.borrow();
+            match world.down_checks.get() {
+                0 => world.net.link_up(link),
+                left => {
+                    world.down_checks.set(left - 1);
+                    Ok(false)
+                }
+            }
+        }
         fn address(&self, link: &str, cidr: &Cidr) -> io::Result<bool> {
             self.0.borrow().net.address(link, cidr)
         }
@@ -360,7 +391,11 @@ mod tests {
             self.0.borrow().net.foreign_routes(family, table, link)
         }
         fn set_route(&mut self, route: &linux_net::Route) -> io::Result<()> {
-            self.0.borrow_mut().net.set_route(route)
+            let mut world = self.0.borrow_mut();
+            if route.present && world.down_checks.get() > 0 {
+                return Err(io::ErrorKind::NetworkDown.into());
+            }
+            world.net.set_route(route)
         }
         fn rule(&self, rule: &linux_net::Rule) -> io::Result<bool> {
             self.0.borrow().net.rule(rule)
@@ -731,6 +766,28 @@ mod tests {
         );
         assert!(host.0.borrow().child.is_none());
         assert_eq!(net.activity(), Activity::Idle);
+    }
+
+    #[test]
+    fn routes_wait_until_sing_box_brings_its_link_up() {
+        let host = FakeHost::default();
+        host.0.borrow().down_checks.set(1);
+        let dir = tempfile::tempdir().unwrap();
+        let mut net = Network::open(dir.path(), backend(&host), policy()).unwrap();
+        net.start_tun(TunEngine::SingBox, "test", &config(Engine::SingBox))
+            .unwrap();
+        assert!(!host.0.borrow().net.routes.is_empty());
+        net.stop_tun().unwrap();
+        assert!(clean(&host.0.borrow()));
+
+        // A link that stays down fails the start and leaves nothing behind.
+        host.0.borrow().down_checks.set(usize::MAX);
+        assert_eq!(
+            net.start_tun(TunEngine::SingBox, "test", &config(Engine::SingBox)),
+            Err(Refusal::Failed)
+        );
+        let world = host.0.borrow();
+        assert!(world.child.is_none() && clean(&world));
     }
 
     #[test]
