@@ -32,6 +32,11 @@ impl Settings {
             port: Some(port.get()),
         }
     }
+    fn is_local(&self) -> bool {
+        self.enabled == Some(1)
+            && self.host.as_deref() == Some("127.0.0.1")
+            && self.port.is_some_and(|p| p > 0)
+    }
     fn valid(&self) -> bool {
         self.enabled.unwrap_or_default() <= 1
             && self.host.as_ref().is_none_or(|s| {
@@ -104,6 +109,7 @@ impl Snapshot {
         validate(&self.service)?;
         if self.service != desired.service
             || self.protocol != desired.protocol
+            || !(self.settings.is_local() || desired.settings.is_local())
             || !self.settings.valid()
             || !desired.settings.valid()
         {

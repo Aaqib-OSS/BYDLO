@@ -303,6 +303,7 @@ export component Desktop inherits Window {
     in property <bool> windows;
     /// Windows user proxy, or a Linux desktop with a known proxy store (GNOME family, KDE).
     in property <bool> system-proxy-available;
+    in property <bool> system-proxy-needs-helper;
     /// Zapret has a helper backend here: Windows and Linux. zapret2 does not support macOS.
     in property <bool> zap-supported;
     in property <bool> mock;
@@ -445,6 +446,9 @@ export component Desktop inherits Window {
         if notice == Notice.driver-install-failed { return @tr("Driver setup failed. If Windows asked for a restart, restart and try again."); }
         if notice == Notice.driver-installed { return @tr("OpenVPN DCO driver installed."); }
         if notice == Notice.invalid-login { return @tr("OpenVPN login is missing or contains unsupported characters."); }
+        if notice == Notice.helper-required && system-proxy-needs-helper && system-proxy && !device-only {
+            return @tr("The macOS system proxy needs the BYDLO helper. Install it or turn off the system proxy in Settings.");
+        }
         if notice == Notice.helper-required { return @tr("Whole-device mode, AmneziaWG and OpenVPN need the BYDLO helper service. Install it as administrator: bydlo-helper install (see docs/DESKTOP.md)."); }
         if notice == Notice.zapret-failed { return @tr("Zapret did not start. Install the helper and turn off device mode."); }
         if notice == Notice.autostart-failed { return @tr("Could not change the login entry."); }
@@ -945,7 +949,11 @@ export component Desktop inherits Window {
                     }
                     if root.system-proxy-available : SwitchRow {
                         label: @tr("System proxy (sing-box)");
-                        ink: root.ink; accent: root.accent-color; checked <=> root.system-proxy; enabled: root.phase == Phase.idle && !root.device-mode;
+                        ink: root.ink; accent: root.accent-color; checked <=> root.system-proxy; enabled: root.phase == Phase.idle && !(root.device-mode && root.device-mode-available);
+                    }
+                    if root.system-proxy-needs-helper : Text {
+                        text: @tr("The helper changes HTTP and HTTPS proxy settings for all users of the primary network service.");
+                        color: root.muted; wrap: word-wrap; font-size: 12px;
                     }
                     Rectangle { height: 1px; background: root.line; }
                     SectionLabel { text: @tr("Components"); color: root.muted; }

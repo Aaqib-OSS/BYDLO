@@ -244,8 +244,14 @@ async fn cancelling_start_or_stop_never_allows_overlapping_children() {
 struct Network {
     applied: usize,
     restored: usize,
+    lost: bool,
 }
 impl guardian::Network for Network {
+    async fn lost(&mut self) {
+        if !self.lost {
+            std::future::pending::<()>().await;
+        }
+    }
     async fn enable(&mut self, _: NonZeroU16) -> Result<(), Error> {
         self.applied += 1;
         Ok(())
@@ -254,6 +260,30 @@ impl guardian::Network for Network {
         self.restored += 1;
         Ok(())
     }
+}
+
+#[tokio::test]
+async fn guardian_stops_the_engine_when_the_helper_connection_is_lost() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut runner = Fake::default();
+    let mut network = Network {
+        lost: true,
+        ..Network::default()
+    };
+    let (_owner, exit) = oneshot::channel();
+    let (confirm, rx) = oneshot::channel();
+    confirm.send(()).unwrap();
+    let result = guardian::supervise(
+        &mut runner,
+        local(&profile(), &tmp).prepare().unwrap(),
+        exit,
+        Vec::new(),
+        Some((&mut network, rx)),
+    )
+    .await;
+    assert_eq!(result, Err(Error::Proxy));
+    assert_eq!((network.applied, network.restored), (1, 1));
+    assert_eq!(runner.stops.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]

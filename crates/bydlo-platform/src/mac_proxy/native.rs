@@ -92,7 +92,7 @@ impl Locked {
 }
 
 fn number(dict: &Dict, key: &str) -> io::Result<Option<u16>> {
-    dict.find(&CFString::new(key))
+    dict.find(CFString::new(key))
         .map(|v| {
             v.downcast::<CFNumber>()
                 .and_then(|n| n.to_i64())
@@ -112,7 +112,7 @@ fn keys(protocol: Protocol) -> [&'static str; 3] {
 fn settings(dict: &Dict, protocol: Protocol) -> io::Result<Settings> {
     let [enabled, host, port] = keys(protocol);
     let host = dict
-        .find(&CFString::new(host))
+        .find(CFString::new(host))
         .map(|v| {
             v.downcast::<CFString>()
                 .map(|s| s.to_string())
@@ -148,6 +148,20 @@ fn update(dict: &Dict, protocol: Protocol, desired: &Settings) -> Mutable {
     copy
 }
 
+fn ensure_manual(dict: &Dict) -> io::Result<()> {
+    for key in [
+        "ProxyAutoConfigEnable",
+        "ProxyAutoDiscoveryEnable",
+        "HTTPRequiresPassword",
+        "HTTPSRequiresPassword",
+    ] {
+        if number(dict, key)?.unwrap_or_default() != 0 {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug)]
 pub struct System;
 impl Store for System {
@@ -166,7 +180,7 @@ impl Store for System {
             }
             let dict = unsafe { Dict::wrap_under_get_rule(raw.cast()) };
             if let Some(id) = dict
-                .find(&CFString::new("PrimaryService"))
+                .find(CFString::new("PrimaryService"))
                 .and_then(|v| v.downcast::<CFString>())
             {
                 return Ok(id.to_string());
@@ -177,16 +191,7 @@ impl Store for System {
 
     fn read(&self, service: &str, protocol: Protocol) -> io::Result<Settings> {
         let (_, dict) = Locked::open()?.proxies(service)?;
-        for key in [
-            "ProxyAutoConfigEnable",
-            "ProxyAutoDiscoveryEnable",
-            "HTTPRequiresPassword",
-            "HTTPSRequiresPassword",
-        ] {
-            if number(&dict, key)?.unwrap_or_default() != 0 {
-                return Err(io::ErrorKind::Unsupported.into());
-            }
-        }
+        ensure_manual(&dict)?;
         settings(&dict, protocol)
     }
 
@@ -207,6 +212,11 @@ impl Store for System {
             }
             return Ok(false);
         }
+        // A PAC or authentication change between capture and commit must
+        // block activation. Rollback must still work after such an edit.
+        if desired.is_local() && !expected.is_local() {
+            ensure_manual(&dict)?;
+        }
         prefs.commit(&path, &update(&dict, protocol, desired))?;
         Ok(true)
     }
@@ -215,6 +225,19 @@ impl Store for System {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn automatic_or_authenticated_settings_are_left_alone() {
+        for key in [
+            "ProxyAutoConfigEnable",
+            "ProxyAutoDiscoveryEnable",
+            "HTTPRequiresPassword",
+            "HTTPSRequiresPassword",
+        ] {
+            let mut dict = Mutable::new();
+            dict.set(CFString::new(key), CFNumber::from(1).as_CFType());
+            assert!(ensure_manual(&dict.to_immutable()).is_err());
+        }
+    }
     #[test]
     fn in_memory_preferences_keep_unrelated_keys_and_remove_absent_fields() {
         let mut original = Mutable::new();

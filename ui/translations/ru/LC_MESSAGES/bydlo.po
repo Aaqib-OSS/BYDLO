@@ -381,6 +381,14 @@ msgid "Bypass .ru, .su and .рф"
 msgstr "Исключить .ru, .su и .рф"
 
 msgctxt "Desktop"
+msgid "The macOS system proxy needs the BYDLO helper. Install it or turn off the system proxy in Settings."
+msgstr "Для системного прокси macOS нужен helper BYDLO. Установите его или выключите системный прокси в настройках."
+
+msgctxt "Desktop"
+msgid "The helper changes HTTP and HTTPS proxy settings for all users of the primary network service."
+msgstr "Helper меняет настройки прокси HTTP и HTTPS основной сетевой службы для всех пользователей."
+
+msgctxt "Desktop"
 msgid "System proxy (sing-box)"
 msgstr "Системный прокси (sing-box)"
 
