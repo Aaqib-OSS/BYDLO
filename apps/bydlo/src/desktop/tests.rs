@@ -100,25 +100,30 @@ fn mock_desktop_session() {
     assert_eq!(ui.get_status(), "Disconnected");
     assert_eq!(ui.prefs(), imported);
     assert_eq!(ui.get_app_version(), bydlo_runtime::VERSION);
-    for (id, details) in [
-        (Id::SingBox, ui.get_sb_details()),
-        (Id::Xray, ui.get_xr_details()),
-    ] {
+    // Every engine of this platform is listed with its version and license, never a URL.
+    let rows = super::components::rows();
+    assert_eq!(slint::Model::row_count(&ui.get_components()), rows.len());
+    for id in [Id::SingBox, Id::Xray] {
         let package = Package::current(id).unwrap();
-        assert!(details.contains(package.url()));
-        assert!(details.contains(package.version()));
-        assert!(details.contains(package.license()));
+        assert!(
+            rows.iter()
+                .any(|row| row.details.contains(package.version())
+                    && row.details.contains(package.license())
+                    && !row.details.contains("https://"))
+        );
     }
+    // A test binary has no release archive next to it.
+    assert!(rows.iter().all(|row| !row.bundled));
     ui.configure(&Settings::default()).unwrap();
     assert_eq!(ui.get_status(), "Отключено");
     let request = Request {
         time: std::time::UNIX_EPOCH + Duration::from_secs(3723),
-        purpose: Purpose::Component,
+        purpose: Purpose::Latency,
         host: "example.org".into(),
     };
     assert_eq!(
         format_request(&ui, &request),
-        "01:02:03 UTC · Загрузка компонента · example.org"
+        "01:02:03 UTC · Задержка · example.org"
     );
     assert_eq!(ui.menu().labels, ["Открыть", "Подключить", "Выйти"]);
     ui.invoke_select_language(Language::En);
@@ -126,7 +131,7 @@ fn mock_desktop_session() {
     assert_eq!(ui.prefs().language, Some(AppLanguage::En));
     assert_eq!(
         format_request(&ui, &request),
-        "01:02:03 UTC · Component download · example.org"
+        "01:02:03 UTC · Latency · example.org"
     );
     assert_eq!(ui.menu().labels, ["Open", "Connect", "Quit"]);
     ui.invoke_select_language(Language::Ru);
@@ -165,10 +170,6 @@ fn mock_desktop_session() {
     ui.set_selected(2);
     assert!(!ui.menu().enabled);
     ui.set_selected(1);
-    ui.set_downloading(true);
-    vpn.toggle(&ui, policy, &store);
-    assert!(vpn.session.is_none());
-    ui.set_downloading(false);
     ui.set_loading(true);
     assert!(!ui.menu().enabled);
     ui.set_loading(false);

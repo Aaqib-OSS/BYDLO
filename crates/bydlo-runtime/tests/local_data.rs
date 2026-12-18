@@ -281,7 +281,7 @@ fn journal_records_attempts_only_after_consent_and_excludes_url_secrets() {
         "https://user:pass@example.org",
     ] {
         assert!(matches!(
-            client.request(Trigger::User(Purpose::Component), &settings, invalid),
+            client.request(Trigger::User(Purpose::Latency), &settings, invalid),
             Err(RequestError::InvalidUrl)
         ));
     }
@@ -290,7 +290,7 @@ fn journal_records_attempts_only_after_consent_and_excludes_url_secrets() {
     settings.auto_update_subscriptions = true;
     for trigger in [
         Trigger::ScheduledSubscription,
-        Trigger::User(Purpose::Component),
+        Trigger::User(Purpose::Latency),
         Trigger::User(Purpose::UpdateCheck),
     ] {
         assert!(matches!(
@@ -412,7 +412,7 @@ fn journal_redacts_uuid_hosts_and_bounds_history() {
     for i in 0..256 {
         client
             .request(
-                Trigger::User(Purpose::Component),
+                Trigger::User(Purpose::Latency),
                 &settings,
                 &format!("https://host{i}.example.org/"),
             )
