@@ -109,28 +109,42 @@ begin
 end;
 
 // The helper accepts only its owner: the user who started Setup, not the administrator
-// account that elevation may have switched to. `whoami /user` runs as that original user.
+// account that elevation may have switched to. `whoami /user` runs as that original user and
+// writes into a directory with an unpredictable name inside Setup's own temporary folder.
 function OwnerSid(): String;
 var
-  Output: TExecOutput;
-  Code: Integer;
-  Line: String;
-  P: Integer;
+  Dir, OutFile, Line: String;
+  Lines: TArrayOfString;
+  Code, P: Integer;
 begin
   Result := '';
-  if not ExecAsOriginalUserAndCaptureOutput(ExpandConstant('{sys}\whoami.exe'), '/user /fo csv /nh', '',
-    SW_HIDE, ewWaitUntilTerminated, Code, Output) then
+  Dir := ExpandConstant('{tmp}\owner');
+  OutFile := Dir + '\sid.csv';
+  if not CreateDir(Dir) then
     exit;
-  if (Code <> 0) or (GetArrayLength(Output.StdOut) = 0) then
+  // INTERACTIVE (S-1-5-4) may create the file; nothing else is granted.
+  if not Exec(ExpandConstant('{sys}\icacls.exe'), '"' + Dir + '" /grant *S-1-5-4:(OI)(CI)M', '',
+    SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
     exit;
-  Line := Trim(Output.StdOut[0]);
+  if not ExecAsOriginalUser(ExpandConstant('{cmd}'),
+    '/c ""' + ExpandConstant('{sys}\whoami.exe') + '" /user /fo csv /nh > "' + OutFile + '""', '',
+    SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+    exit;
+  if not LoadStringsFromFile(OutFile, Lines) or (GetArrayLength(Lines) = 0) then
+    exit;
+  Line := Trim(Lines[0]);
   P := Pos('","S-1-', Line);
   if P = 0 then
     exit;
   Line := Copy(Line, P + 3, Length(Line));
   if (Length(Line) < 2) or (Line[Length(Line)] <> '"') then
     exit;
-  Result := Copy(Line, 1, Length(Line) - 1);
+  Line := Copy(Line, 1, Length(Line) - 1);
+  // Only digits and dashes may reach the command line.
+  for P := 1 to Length(Line) do
+    if not (((Line[P] >= '0') and (Line[P] <= '9')) or (Line[P] = '-') or (Line[P] = 'S')) then
+      exit;
+  Result := Line;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
