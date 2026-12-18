@@ -66,7 +66,7 @@ source scripts/env.sh   # PowerShell: . ./scripts/env.ps1
 - [Git и ревью](docs/GIT-WORKFLOW.md) · [Как помочь проекту](CONTRIBUTING.md)
 - [История версий 0.1–0.4](docs/RELEASE_NOTES.md)
 - [Сторонние компоненты и лицензии](THIRD_PARTY_NOTICES.md)
-- [Правила для ИИ-агентов](CLAUDE.md) (на английском)
+- [Правила для ИИ-агентов](AGENTS.md) (на английском)
 
 ## Как помочь
 

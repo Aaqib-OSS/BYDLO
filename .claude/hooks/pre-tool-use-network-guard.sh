@@ -5,7 +5,7 @@ input="$(cat)"
 lower="$(printf '%s' "$input" | tr '\n' ' ' | tr '[:upper:]' '[:lower:]')"
 
 block() {
-  echo "BYDLO network guard: blocked a potentially connection-breaking command ($1). See CLAUDE.md section 0." >&2
+  echo "BYDLO network guard: blocked a potentially connection-breaking command ($1). See AGENTS.md section 0." >&2
   exit 2
 }
 
