@@ -21,7 +21,7 @@ sha256sum --check --ignore-missing SHA256SUMS
 ```
 
 На macOS вместо `sha256sum` используйте `shasum -a 256 --check --ignore-missing SHA256SUMS`, в PowerShell —
-`Get-FileHash bydlo-<версия>-windows-x86_64.tar.gz` и сравните сумму со строкой в `SHA256SUMS`.
+`Get-FileHash bydlo-<версия>-windows-x86_64-setup.exe` (или архив) и сравните сумму со строкой в `SHA256SUMS`.
 `SHA256SUMS` тоже аттестован: `gh attestation verify SHA256SUMS --repo endercodezz/BYDLO`.
 
 Если проверка не проходит, не запускайте файл и сообщите в [issues](https://github.com/endercodezz/BYDLO/issues).
@@ -29,7 +29,9 @@ sha256sum --check --ignore-missing SHA256SUMS
 ## Windows: «Windows защитила ваш компьютер»
 
 SmartScreen показывает это окно для любой неподписанной программы с небольшим числом загрузок.
-Нажмите **«Подробнее»** → **«Выполнить в любом случае»**. Делайте это только для архива, который прошёл проверку выше.
+Нажмите **«Подробнее»** → **«Выполнить в любом случае»**. Делайте это только для установщика или архива, который прошёл проверку выше.
+Установщик запрашивает права администратора: он ставит BYDLO в `Program Files` и, если задача не снята,
+службу BYDLO Helper.
 
 ## macOS: «Не удаётся проверить разработчика»
 
