@@ -181,6 +181,7 @@ build_arch() {
 build_appimage() {
     local dir="$work/AppDir" runtime="$work/runtime"
     payload "$dir"
+    install -m644 "$here/AppImage-runtime-LICENSE.txt" "$dir/usr/share/doc/bydlo/licenses/AppImage-runtime.txt"
     ln -s usr/lib/bydlo/bydlo "$dir/AppRun"
     cp "$here/bydlo.desktop" "$dir/bydlo.desktop"
     cp "$repo/ui/assets/bydlo-256.png" "$dir/bydlo.png"

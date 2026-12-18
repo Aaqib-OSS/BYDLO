@@ -35,10 +35,12 @@ Helper на Linux управляет маршрутами и правилами 
 | [OpenVPN 2.7.10](https://github.com/OpenVPN/openvpn/tree/v2.7.10), официальный MSI `OpenVPN-2.7.10-I001` для Windows: `openvpn.exe`, `tapctl.exe`, OpenSSL 3, pkcs11-helper, драйвер [ovpn-dco-win](https://github.com/OpenVPN/ovpn-dco-win) | [GPL-2.0](https://github.com/OpenVPN/openvpn/blob/v2.7.10/COPYING) с исключением для OpenSSL; OpenSSL — Apache-2.0; лицензии из MSI (`LICENSE.txt`) |
 | [amneziawg-go 3.1.20261116](https://github.com/amnezia-vpn/amneziawg-go/tree/v3.1.20261116), собран BYDLO воспроизводимо для Windows, Linux и macOS Apple Silicon ([ADR-0011](docs/adr/0011-amneziawg.md)) | [MIT](https://github.com/amnezia-vpn/amneziawg-go/blob/v3.1.20261116/LICENSE) |
 | [Wintun 0.14.1](https://www.wintun.net/) в составе amneziawg-go для Windows, `wintun.dll` без изменений | [Prebuilt Binaries License](https://git.zx2c4.com/wintun/tree/prebuilt-binaries-license.txt), текст в архиве как `LICENSE-Wintun` |
+| [AppImage type2-runtime 20251108](https://github.com/AppImage/type2-runtime/tree/20251108), только в файле `.AppImage`, без изменений; статически содержит libfuse, squashfuse, musl, zstd и zlib | [MIT](https://github.com/AppImage/type2-runtime/blob/20251108/LICENSE); libfuse — LGPL-2.1; тексты и ссылки — в `licenses/AppImage-runtime.txt` внутри образа |
 | [Стратегии Flowseal 2.0.0](https://github.com/Flowseal/zapret-discord-youtube/tree/2.0.0) | [MIT](https://github.com/Flowseal/zapret-discord-youtube/blob/2.0.0/LICENSE.txt) |
 
 Архив релиза содержит все движки платформы ([ADR-0013](docs/adr/0013-bundled-engines.md)), их исходники в `sources/`
-и тексты лицензий в `licenses/`.
+и тексты лицензий в `licenses/`. Установщики и пакеты собираются из этого архива и содержат то же самое:
+в Linux — в `/usr/share/doc/bydlo`, в macOS — в `/Library/Application Support/BYDLO`.
 OpenVPN распространяется по GPL-2.0: BYDLO не изменяет его файлы и берёт их из подписанного
 MSI OpenVPN Inc. без запуска установщика. Предложение исходного кода выполняется по
 [ADR-0003](docs/adr/0003-engine-delivery.md): исходный архив `openvpn-2.7.10.tar.gz` с SHA-256

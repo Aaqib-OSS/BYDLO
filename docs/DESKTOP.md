@@ -124,7 +124,8 @@
 
 Для локального режима «Прокси» служба не нужна. Для системного прокси используйте
 `bydlo-helper` из того же [проверенного архива](VERIFY.md), что и приложение.
-Установщика macOS пока нет. Служба запускается от root и принимает команды только от
+Проще всего поставить службу установщиком `bydlo-<версия>-macos-aarch64.pkg`: пункт «Служба BYDLO Helper»
+включён по умолчанию, и команды ниже не нужны. Служба запускается от root и принимает команды только от
 пользователя, чей UID указан при установке. Закройте BYDLO и откройте терминал в каталоге
 распакованного архива от имени этого пользователя.
 
@@ -140,3 +141,33 @@ sudo /Library/PrivilegedHelperTools/org.bydlo.helper install --owner "$(id -u)"
 `sudo /Library/PrivilegedHelperTools/org.bydlo.helper uninstall`. Только после успешного
 отката можно удалить файл helper или заменить его при обновлении. Если служба сообщает
 об ошибке восстановления, повторите удаление или перезагрузите Mac.
+
+После установки из `.pkg` helper лежит в `/Library/Application Support/BYDLO`. Чтобы зарегистрировать службу позже,
+выполните
+
+```sh
+sudo "/Library/Application Support/BYDLO/bydlo-helper" install --owner "$(id -u)"
+```
+
+Чтобы удалить BYDLO целиком, выключите автозапуск в настройках, закройте приложение и выполните команды по порядку.
+Если первая завершилась ошибкой, остальные не выполняйте. Профили в каталоге данных пользователя остаются.
+
+```sh
+sudo "/Library/Application Support/BYDLO/bydlo-helper" uninstall
+sudo rm -rf /Applications/BYDLO.app "/Library/Application Support/BYDLO"
+sudo pkgutil --forget org.bydlo.app
+sudo pkgutil --forget org.bydlo.helper-service
+```
+
+## Установка helper на Linux
+
+Пакеты `.deb`, `.rpm` и Arch ставят программу `bydlo-helper`, но не включают службу. Включите её от обычного
+пользователя, который будет работать с BYDLO:
+
+```sh
+sudo bydlo-helper install --owner "$(id -u)"
+```
+
+Служба нужна для режима «Всё устройство», AmneziaWG, OpenVPN и Zapret и требует systemd. Удалить только службу можно
+командой `sudo bydlo-helper uninstall`; при удалении пакета она снимается сама. В AppImage helper нет, там работает
+режим «Прокси». На NixOS службу описывает [модуль](NIXOS.md).
