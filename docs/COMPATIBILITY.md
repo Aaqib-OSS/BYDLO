@@ -152,7 +152,7 @@ Zapret: `nfqws2` из архива `zapret2` (кладётся так же, ка
 | systemd | не нужен | нужен |
 | Каталог helper | — | принадлежит root: `/usr/lib/bydlo` из пакета или, например, `/opt/bydlo` |
 
-- **glibc.** Архивы релиза собираются на раннере `ubuntu-latest` GitHub Actions и связаны с glibc. На дистрибутивах
+- **glibc.** Архивы релиза собираются на раннере `ubuntu-24.04` GitHub Actions и связаны с glibc. На дистрибутивах
   с musl (Alpine, Void-musl) они не запустятся; там BYDLO можно только собрать из исходников, и это не проверялось.
   Слишком старый glibc тоже не подойдёт: пакеты рассчитаны на Ubuntu 24.04, Debian 13 и новее.
 - **systemd.** `bydlo-helper install` пишет unit в `/etc/systemd/system` и вызывает `systemctl`. Без systemd
