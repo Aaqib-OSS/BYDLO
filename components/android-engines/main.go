@@ -28,7 +28,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Engine numbers, shared with crates/bydlo-platform/src/android/engines.rs.
+// Engine numbers, shared with crates/bydlo-runtime/src/engines/library.rs.
 const (
 	engineSingBox   = 1
 	engineXray      = 2
@@ -46,9 +46,9 @@ const (
 // noTun is the descriptor value for an engine without a TUN device (local proxy mode).
 const noTun = -1
 
-type logger func(line string)
+type logSink func(line string)
 
-func (l logger) errorf(format string, args ...any) {
+func (l logSink) errorf(format string, args ...any) {
 	l("[ERROR] " + fmt.Sprintf(format, args...))
 }
 
@@ -71,7 +71,7 @@ func bydlo_engines_start(engine C.int32_t, config *C.char, tunFd C.int32_t, log 
 	if running != nil {
 		return resultBusy
 	}
-	lines := logger(func(line string) {
+	lines := logSink(func(line string) {
 		text := C.CString(line)
 		C.bydlo_call_log(log, text)
 		C.free(unsafe.Pointer(text))
@@ -131,7 +131,7 @@ var version = sync.OnceValue(func() *C.char {
 
 var errInvalid = errors.New("invalid engine or TUN descriptor")
 
-func start(engine int, config string, tunFd int, log logger) (instance io.Closer, err error) {
+func start(engine int, config string, tunFd int, log logSink) (instance io.Closer, err error) {
 	if tunFd < noTun || engine == engineAmneziaWG && tunFd == noTun {
 		return nil, errInvalid
 	}

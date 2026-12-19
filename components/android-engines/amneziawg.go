@@ -23,7 +23,7 @@ func (a *amneziaWG) Close() error {
 	return nil
 }
 
-func startAmneziaWG(uapi string, tunFd int, log logger) (io.Closer, error) {
+func startAmneziaWG(uapi string, tunFd int, log logSink) (io.Closer, error) {
 	fd, err := duplicate(tunFd)
 	if err != nil {
 		return nil, err
