@@ -9,7 +9,17 @@
 Android 8.0 и новее (API 26). В одном отладочном APK находятся библиотеки для
 `arm64-v8a` и `x86_64`. Работают общий экран Slint и имитация подключения через
 `MockEngine`. В манифесте нет разрешения на доступ к сети и службы VPN.
-Импорт, хранение настроек и реальные подключения в эту сборку не входят.
+Реальные подключения в эту сборку не входят.
+
+Движки собираются отдельно, на Linux с тем же NDK ([ADR-0016](adr/0016-android-go-engines.md)):
+
+```bash
+python3 components/android-engines/build.py .tmp/android-engines
+export BYDLO_ANDROID_ENGINES="$PWD/.tmp/android-engines/jniLibs"
+```
+
+Скрипт сам скачивает закреплённый Go. Если `BYDLO_ANDROID_ENGINES` задан, Gradle кладёт библиотеку в APK.
+Без неё APK собирается, но движков в нём нет. В Mock Mode библиотека не загружается.
 
 Понадобятся JDK 17 или 21, Gradle 9.1.0, Android SDK с платформой 36,
 Build Tools 36.0.0 и NDK 28.2.13676358. Укажите корень SDK в `ANDROID_HOME`,

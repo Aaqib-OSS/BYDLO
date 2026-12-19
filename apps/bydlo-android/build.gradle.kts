@@ -36,6 +36,9 @@ val host = when {
     else -> "linux-x86_64"
 }
 
+// Output of components/android-engines/build.py. The preview also builds without it.
+val engines = providers.environmentVariable("BYDLO_ANDROID_ENGINES").map { workspace.resolve(it) }
+
 val nativeBuilds = targets.map { (abi, target) ->
     tasks.register<Exec>("buildRust" + abi.replace("-", "_")) {
         workingDir(workspace)
@@ -63,6 +66,11 @@ val stageLibraries = tasks.register<Sync>("stageLibraries") {
     into(libraries)
     targets.forEach { (abi, target) ->
         from(cargoOutput.resolve("$target/debug/libbydlo_android.so")) { into(abi) }
+    }
+    if (engines.isPresent) {
+        targets.keys.forEach { abi ->
+            from(engines.get().resolve("$abi/libbydlo-engines.so")) { into(abi) }
+        }
     }
 }
 tasks.named("preBuild") { dependsOn(stageLibraries) }

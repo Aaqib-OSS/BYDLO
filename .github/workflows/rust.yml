@@ -120,9 +120,14 @@ jobs:
             cargo build --locked --lib --target "$target" "${packages[@]}"
             cargo clippy --locked --lib --target "$target" "${packages[@]}" -- -D warnings
           done
+      - name: Build the engine library without loading it
+        run: |
+          source scripts/env.sh
+          python3 components/android-engines/build.py .tmp/android-engines
       - name: Assemble and verify the preview APK
         run: |
           source scripts/env.sh
+          export BYDLO_ANDROID_ENGINES="$PWD/.tmp/android-engines/jniLibs"
           export GRADLE_USER_HOME="$PWD/.tmp/gradle-home"
           .tmp/gradle-9.1.0/bin/gradle --no-daemon -p apps/bydlo-android assembleDebug
           apk=(apps/bydlo-android/build/outputs/apk/debug/*.apk)
@@ -132,7 +137,7 @@ jobs:
           "$tools/aapt" dump permissions "$apk" > .tmp/apk-permissions
           if grep -q 'android.permission.INTERNET' .tmp/apk-permissions; then exit 1; fi
           for abi in arm64-v8a x86_64; do
-            unzip -t "$apk" "lib/$abi/libbydlo_android.so"
+            unzip -t "$apk" "lib/$abi/libbydlo_android.so" "lib/$abi/libbydlo-engines.so"
           done
 
   deny:
