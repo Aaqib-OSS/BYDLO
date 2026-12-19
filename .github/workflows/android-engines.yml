@@ -1,0 +1,53 @@
+name: Android engines
+
+# Reproducible build of libbydlo-engines.so (ADR-0016). Builds only: the library is never loaded,
+# no engine and no VpnService is started.
+on:
+  pull_request:
+    paths:
+      - components/android-engines/**
+      - components/components.lock.json
+      - .github/workflows/android-engines.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BYDLO_SAFE_DEV: "1"
+
+jobs:
+  build:
+    name: Build (${{ matrix.pass }})
+    # The same Android SDK image as the Android job in rust.yml.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        # Two machines and two directories must give the same bytes.
+        pass: [first, second]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build both architectures
+        run: |
+          source scripts/env.sh
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
+          python3 components/android-engines/build.py ".tmp/engines-${{ matrix.pass }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-engines-${{ matrix.pass }}
+          path: .tmp/engines-${{ matrix.pass }}/jniLibs
+          if-no-files-found: error
+
+  compare:
+    name: Compare the builds
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - run: |
+          (cd android-engines-first && sha256sum */*.so) | tee first.sha256
+          test "$(wc -l < first.sha256)" -eq 2
+          cd android-engines-second && sha256sum -c ../first.sha256
