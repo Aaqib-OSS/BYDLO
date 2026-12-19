@@ -3,7 +3,7 @@
 mod desktop;
 mod guardian;
 #[cfg(test)]
-mod library;
+pub mod library;
 mod reconnect;
 pub use guardian::run_guardian;
 pub use reconnect::run_connection;
