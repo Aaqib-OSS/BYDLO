@@ -829,6 +829,7 @@ dependencies = [
  "directories",
  "jni 0.22.4",
  "keyring",
+ "libloading 0.9.1",
  "ndk-context",
  "rustix 1.1.6",
  "serde",

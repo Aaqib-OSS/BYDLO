@@ -24,7 +24,7 @@ AmneziaWG, OpenVPN и Zapret — helper) сверяет размер и SHA-256 
 | Windows | sing-box, Xray, AmneziaWG, OpenVPN (MSI, не запускается), zapret2, стратегии Flowseal |
 | Linux | sing-box, Xray, AmneziaWG, zapret2; OpenVPN — системный пакет |
 | macOS | sing-box и Xray для режима «Прокси» |
-| Android | движки внутри APK ([ADR-0012](adr/0012-android.md)) |
+| Android | sing-box, Xray и AmneziaWG одной библиотекой внутри APK ([ADR-0016](adr/0016-android-go-engines.md)); в тестовой сборке она не запускается |
 
 «Настройки → Компоненты» показывает версии и лицензии с пометкой «В комплекте» или «Нет в этой сборке».
 Из командной строки то же самое показывает:

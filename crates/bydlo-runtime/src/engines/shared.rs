@@ -11,6 +11,9 @@ use std::path::Path;
 use thiserror::Error;
 use tokio::sync::{broadcast, watch};
 
+#[cfg(target_os = "android")]
+pub mod library;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
     Stopped,
