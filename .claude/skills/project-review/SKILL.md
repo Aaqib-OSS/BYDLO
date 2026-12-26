@@ -1,13 +1,18 @@
 ---
 name: project-review
-description: Full, detailed review of the BYDLO 0.9 main branch (code, reliability, security, telemetry, battery, installation, updates, documentation and each platform) that ends with deduplicated GitHub issues with priorities and a summary. Can also recheck fixed issues. Reads only, never fixes. Run only when the maintainer asks for a project review.
-argument-hint: "[all|code|reliability|security|telemetry|battery|install|update|docs|windows|linux|macos|android|<path>|recheck [<issue>...]] [--dry-run]"
+description: Full, detailed review of the BYDLO 0.9 main branch (product logic as a real user meets it, code, reliability, security, telemetry, battery, installation, updates, documentation and each platform) that ends with deduplicated GitHub issues with priorities and a summary. Can also recheck fixed issues. Reads only, never fixes. Run only when the maintainer asks for a project review.
+argument-hint: "[all|product|code|reliability|security|telemetry|battery|install|update|docs|windows|linux|macos|android|<path>|recheck [<issue>...]] [--dry-run]"
 disable-model-invocation: true
 ---
 
 # project-review
 
 Goal: lower technical debt and prepare a release by turning **confirmed** problems into issues that can be closed.
+
+The first question is not "does the code do what it says" but "does a person who just installed BYDLO in a blocked
+region get what they came for". Code that matches its documents and passes every test can still be useless: 0.9.0-beta.rc1
+was green everywhere, yet after "Connect" the browser went past the VPN, most servers of a subscription disappeared and
+the Telegram proxy worked only with a VPN.
 
 Arguments: `$ARGUMENTS`. `all` (default) covers every direction and every platform; otherwise one direction, one
 platform or a path. `recheck` skips sections 2 to 5 and follows section 6. With `--dry-run`, show the drafts and
@@ -21,7 +26,9 @@ create nothing. Without it, running this skill authorizes creating the issues, a
 - Build, test and launch nothing locally. Read CI results with `gh` when they help.
 - No subagents unless the maintainer asks for them.
 - No invented problems, no refactoring for its own sake, no splitting files only because they are long.
-- Do not extend the scope fixed in ADR-0006. A missing function that the ADR already promises is a finding.
+- Do not extend the scope fixed in ADR-0006. A missing function that the ADR already promises is a finding. So is a
+  function inside that scope which does not reach its purpose, and one that the previous version had and no ADR removed.
+- Documents, ADRs, tests and code comments describe intent. They never prove that the intent is right for the user.
 - Never claim the absence of leaks, races or deadlocks from static reading.
 - Reading upstream source is allowed, running upstream programs is not. If a hook blocks a command, do not reword it
   to get past the hook: use a dedicated read or fetch tool, or leave the question open.
@@ -43,8 +50,9 @@ create nothing. Without it, running this skill authorizes creating the issues, a
 Read whole files, not only grep hits. Keep a list of candidates with file and line. Tool output is cut when it is
 long, and test modules can start in the middle of a file: make sure the whole file was seen.
 
-Work in passes: first the directions below, then each platform from start to finish, then the flows that cross
-several crates. A pass that finds nothing new in files already read is the signal to stop, not the first long list.
+Work in passes: first **Product logic**, then the other directions below, then each platform from start to finish,
+then the flows that cross several crates. A pass that finds nothing new in files already read is the signal to stop,
+not the first long list.
 
 ### Flows to trace from the button to the system and back
 
@@ -57,6 +65,36 @@ several crates. A pass that finds nothing new in files already read is the signa
 For each step ask: what does the user see, what remains in the system, and does the status still match reality?
 
 ### Directions
+
+**Product logic** (never skipped with `all`, and always done first)
+
+Take the role of a person who does not know what TUN, SOCKS or a helper is, has a clean installation, changes no
+settings and lives where the sites, Telegram and perhaps GitHub are blocked. Write each step down with the exact values
+that the code uses, not with what the settings could be.
+
+1. **Purpose.** For the VPN, each DPI bypass tool and TgWsProxy, name the one result the user wants. Trace whether the
+   default settings reach it: which traffic goes where after the big button is pressed? A tool that needs another tool
+   to work, or a hidden setting to be useful, is a P0 or P1.
+2. **Defaults.** List every default of the settings structures, including `derive(Default)`, `false`, empty lists and
+   `None`. For each one: what happens to a user who never opens Settings? Compare with the default of the upstream
+   program and of the usual clients, and explain every difference.
+3. **Truth of the status.** For each "Connected", "Running" and "Saved": what exactly was checked? Repeat with a dead
+   server, a wrong key and a server that gets blocked later. A status that stays green is a finding, even if
+   documented.
+4. **Real input.** Build a table of what panels and providers hand out: every protocol with every transport and
+   security, unknown but harmless parameters, redirects, JSON subscriptions, addresses in the clipboard and in QR codes.
+   For each cell: imported, connected, or lost? Every lost server needs a visible name and reason. Take the
+   formats from the current sources of upstream engines, panels and clients, not from memory or from our tests.
+5. **Regressions.** Compare with the previous released version, function by function: its compatibility table, import
+   formats, defaults and saved state. Anything missing without a recorded decision is a finding.
+6. **Everyday actions.** Count the clicks and note each dead end: add a subscription from the first screen, change the
+   server while connected, close the window, restart the computer, update a subscription whose address is blocked,
+   add one more site to a DPI bypass. What stops working silently, and what is forgotten?
+7. **Appearance.** Look at the screenshots in `docs/images/` and at the layout code: elements of one menu look alike,
+   the chosen accent reaches the main controls, nothing unexpected opens at launch (a console window, a second window).
+
+Then ask of each decision in an ADR: would a user call the result a bug? If yes, report it and propose changing the
+ADR. "Documented" and "by design" never close a product finding.
 
 **Code**
 - Architecture: dependency direction from ADR-0001, UI only through `bydlo-runtime`.
@@ -150,13 +188,14 @@ library, the kernel or the OS, read that source or its official documentation:
 
 ## 3. Verify
 
-Reread the exact lines for every candidate and try to disprove it: look for callers, tests, handling elsewhere and
-an ADR that explains the choice. Drop what stays a guess, or put it in the summary as unverified.
-Describe a concrete case for each finding: platform, settings, steps, wrong result. Without one it is not a finding.
-Check if the behavior is already documented as a limitation: then it is a finding only when the user gets no warning
-or the documentation is wrong. If a conclusion depends on timing or on a real network, say so in the issue.
-Search open and closed issues for duplicates by topic, by file and by option name. One issue per root cause; group
-small cleanups into one issue.
+Reread the exact lines for every candidate and try to disprove it: look for callers, tests, handling elsewhere and an
+ADR that explains the choice. Drop what stays a guess, or put it in the summary as unverified. Describe a concrete
+case for each finding: platform, settings, steps, wrong result. Without one it is not a finding. If the behavior is
+already documented as a limitation, that alone does not drop the finding. Drop it only when the main scenario still
+works **and** the interface itself tells the user, at the moment it matters. A line in `docs/` is not a warning. For a
+deliberate choice, name the ADR and say in the issue what to change in it. If a conclusion depends on timing or on a
+real network, say so in the issue. Search open and closed issues for duplicates by topic, by file and by option name.
+One issue per root cause; group small cleanups into one issue.
 
 ## 4. Create issues
 
@@ -183,7 +222,7 @@ privileged code design. Set exactly one priority:
 
 | Priority | Use |
 |---|---|
-| P0 | Confirmed release blocker: main scenario broken, secrets exposed, network left changed |
+| P0 | Confirmed release blocker: main scenario broken with default settings, secrets exposed, network left changed |
 | P1 | Serious, but not an automatic blocker |
 | P2 | Ordinary bug with a workaround or rare trigger |
 | P3 | Improvement, cleanup, optimization |
@@ -197,11 +236,14 @@ twice. Then list the open issues and check labels and milestone.
 
 In Russian, short, with full links:
 
-1. Readiness in one or two sentences.
-2. Created issues by category and priority.
-3. Recommended order of closing, with the dependencies between issues.
-4. State of the code base: strengths and weaknesses.
-5. Limits: what was not read or run, and existing issues that look outdated.
+1. Readiness in one or two sentences. Green CI is not readiness: with an open product finding of P0 or P1 write that the
+   release is not ready.
+2. The user path as a table: step, what the user expects, what happens with default settings, issue.
+3. Created issues by category and priority.
+4. Recommended order of closing, with the dependencies between issues.
+5. State of the code base: strengths and weaknesses.
+6. Limits: what was not read or run, and existing issues that look outdated. Name what can only be seen by a person:
+   the running app, a blocked network, a real subscription. List these checks as steps that take a few minutes.
 
 Never write that everything was found. Delete only the temporary directories created by this review.
 

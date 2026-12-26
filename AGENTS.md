@@ -166,6 +166,8 @@ The model is defined in ADR-0007 (`docs/ARCHITECTURE.md`).
   `test` on Windows and Linux, the macOS cross-check, plus `cargo deny`), no force push, no deletion, no required approvals.
   Collaborators with write access merge;
   the maintainer's own PRs go through the self-review checklist in `.github/pull_request_template.md`.
+  Self-review starts with the user: does the change do its job on a clean installation with default settings, in a
+  blocked region? Matching the docs or an ADR is not enough. If the documented behavior is useless, propose changing it.
   Normal merge and GitHub auto-merge both work; no bot enables auto-merge.
 - `legacy/0.4` receives only critical fixes for the C# 0.4.x line until 0.9.0 ships: branch from it and open the
   PR into it; its `ci.yml` checks those PRs. Fixes that also matter for 0.9 get a separate issue for `main`.
