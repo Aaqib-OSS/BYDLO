@@ -23,7 +23,7 @@ name=$(basename "$archive" .tar.gz)
     { echo "unexpected archive name: $name" >&2; exit 1; }
 version=${BASH_REMATCH[1]}
 arch=${BASH_REMATCH[3]}
-# dpkg and rpm sort "~" before the release: 0.9.0~beta.1 < 0.9.0.
+# dpkg and rpm sort "~" before the release: 0.9.0~beta.rc1 < 0.9.0.
 package_version=${version/-/\~}
 case "$arch" in
     x86_64)
