@@ -81,23 +81,54 @@ impl Dial for Tcp {
         self.0.record(Purpose::Latency, host);
         let deadline = Instant::now() + LIMIT;
         let addresses = lookup(host.to_owned(), port)?;
-        for (i, address) in addresses.iter().enumerate() {
-            if self.1.cancelled() {
-                return None;
-            }
-            // An unreachable IPv6 address must leave time for the IPv4 one.
-            let left = deadline.saturating_duration_since(Instant::now());
-            let share = left / (addresses.len() - i) as u32;
-            if share.is_zero() {
-                return None;
-            }
-            let start = Instant::now();
-            if TcpStream::connect_timeout(address, share).is_ok() {
-                return Some(start.elapsed());
-            }
-        }
-        None
+        try_addresses(&addresses, deadline, &self.1, |address, share| {
+            TcpStream::connect_timeout(address, share).is_ok()
+        })
     }
+}
+
+fn try_addresses(
+    addresses: &[SocketAddr],
+    deadline: Instant,
+    cancel: &Cancel,
+    mut connect: impl FnMut(&SocketAddr, Duration) -> bool,
+) -> Option<Duration> {
+    for (i, address) in addresses.iter().enumerate() {
+        if cancel.cancelled() {
+            return None;
+        }
+        // An unreachable IPv6 address must leave time for the IPv4 one.
+        let left = deadline.saturating_duration_since(Instant::now());
+        let share = left / (addresses.len() - i) as u32;
+        if share.is_zero() {
+            return None;
+        }
+        let start = Instant::now();
+        if connect(address, share) {
+            return Some(start.elapsed());
+        }
+    }
+    None
+}
+
+// Keep resolver preference and order within each family, even when the other
+// family only appears after the attempt limit.
+fn candidates(list: &[SocketAddr]) -> Vec<SocketAddr> {
+    let Some(first) = list.first() else {
+        return Vec::new();
+    };
+    let mut a = list.iter().filter(|addr| addr.is_ipv4() == first.is_ipv4());
+    let mut b = list.iter().filter(|addr| addr.is_ipv4() != first.is_ipv4());
+    (0..4)
+        .filter_map(|i| {
+            if i % 2 == 0 {
+                a.next().or_else(|| b.next())
+            } else {
+                b.next().or_else(|| a.next())
+            }
+        })
+        .copied()
+        .collect()
 }
 
 /// More than there are workers: a lookup that outlives its time limit keeps its slot, and the
@@ -121,7 +152,7 @@ fn resolve(
     bounded_lookup(slots, LIMIT, move || {
         (host.as_str(), port)
             .to_socket_addrs()
-            .map(|list| list.take(4).collect())
+            .map(|list| candidates(list.as_slice()))
             .unwrap_or_default()
     })
 }
@@ -232,6 +263,41 @@ impl Profiles {
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    #[test]
+    fn address_attempts_alternate_and_stay_bounded() {
+        let v4 = |n| SocketAddr::from(([192, 0, 2, n], 443));
+        let v6 = |n| SocketAddr::from(([0x2001, 0xdb8, 0, 0, 0, 0, 0, n], 443));
+        for (a, b) in [
+            ([v4(1), v4(2), v4(3), v4(4)], [v6(1), v6(2)]),
+            ([v6(1), v6(2), v6(3), v6(4)], [v4(1), v4(2)]),
+        ] {
+            let mixed = candidates(&[a.as_slice(), &b].concat());
+            assert_eq!(mixed, [a[0], b[0], a[1], b[1]]);
+            let single = candidates(&[a, a].concat());
+            assert_eq!(single, a);
+            for addresses in [mixed, single] {
+                let mut tried = Vec::new();
+                let result = try_addresses(
+                    &addresses,
+                    Instant::now() + LIMIT,
+                    &Cancel::default(),
+                    |addr, timeout| {
+                        assert!(timeout <= LIMIT);
+                        tried.push(*addr);
+                        *addr == b[0]
+                    },
+                );
+                if addresses.contains(&b[0]) {
+                    assert!(result.is_some());
+                    assert_eq!(tried, [a[0], b[0]]);
+                } else {
+                    assert!(result.is_none());
+                    assert_eq!(tried, a);
+                }
+            }
+        }
+    }
 
     #[test]
     fn closing_the_window_cancels_the_last_round() {
