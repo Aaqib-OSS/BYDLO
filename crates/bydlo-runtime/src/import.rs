@@ -73,11 +73,14 @@ pub fn parse_text(text: &str, name: Option<String>) -> Result<Parsed, Error> {
         }));
     }
     // Look for a mapping key, not a URL containing "proxies" or a file extension.
-    if config.lines().any(|line| {
-        let line = line.trim_start().trim_start_matches('{').trim_start();
-        line.split_once(':')
-            .is_some_and(|(key, _)| matches!(key.trim(), "proxies" | "\"proxies\"" | "'proxies'"))
-    }) {
+    if trimmed.starts_with('{')
+        || config.lines().any(|line| {
+            let line = line.trim_start().trim_start_matches('{').trim_start();
+            line.split_once(':').is_some_and(|(key, _)| {
+                matches!(key.trim(), "proxies" | "\"proxies\"" | "'proxies'")
+            })
+        })
+    {
         let list = clash(config).map_err(|_| Error::Links)?;
         return Ok(Parsed::Ready(Subscription {
             profiles: list.profiles,
@@ -262,4 +265,33 @@ pub fn openvpn_import(
         skipped: Vec::new(),
         clash_warnings: Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clash_flow_keys_can_appear_in_either_order() {
+        let proxies =
+            "proxies: [{type: trojan, name: A, server: a.example, port: 443, password: p}]";
+        for input in [
+            format!("{{{proxies}, mode: rule}}"),
+            format!("{{mode: rule, {proxies}}}"),
+            format!("mode: rule\n{proxies}"),
+        ] {
+            let Parsed::Ready(list) = parse_text(&input, None).unwrap() else {
+                panic!()
+            };
+            assert_eq!(list.profiles.len(), 1);
+            assert_eq!(list.profiles[0].profile.host, "a.example");
+            assert_eq!(list.clash_warnings, [Warning::ExtraSections]);
+        }
+        let Parsed::Ready(link) = parse_text("socks://proxies.example:1080#proxies", None).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(link.profiles[0].profile.host, "proxies.example");
+        assert!(parse_text("{nested: {proxies: []}}", None).is_err());
+    }
 }
