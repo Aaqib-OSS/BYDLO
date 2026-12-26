@@ -169,7 +169,7 @@ The model is defined in ADR-0007 (`docs/ARCHITECTURE.md`).
   Normal merge and GitHub auto-merge both work; no bot enables auto-merge.
 - `legacy/0.4` receives only critical fixes for the C# 0.4.x line until 0.9.0 ships: branch from it and open the
   PR into it; its `ci.yml` checks those PRs. Fixes that also matter for 0.9 get a separate issue for `main`.
-- Releases are tags on `main`: public `v0.9.0-beta.N`, then stable `v0.9.0` after about a week of testing
+- Releases are tags on `main`: public release candidates `v0.9.0-beta.rcN` (N is 1-9), then stable `v0.9.0` after about a week of testing
   without critical issues. No alpha releases, no extra milestones — keep the process as small as the product.
 - Before deleting any branch, check it for unmerged commits; preserve them as an `archive/*` tag.
   Deleting branches, closing issues in bulk and other destructive operations need explicit permission.

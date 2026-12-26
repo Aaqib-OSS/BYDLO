@@ -11,13 +11,12 @@ fun libraries(profile: String) = layout.buildDirectory.dir("generated/jniLibs/$p
 val releaseVersion = System.getenv("BYDLO_RELEASE_VERSION")
 val appVersion = releaseVersion ?: "0.9.0-dev"
 
-// 0.9.0-beta.1 is 90001 and 0.9.0 is 90099, so a stable version always updates its betas.
+// 0.9.0-beta.rc1 is 90001 and 0.9.0 is 90099, so a stable version always updates its candidates.
 fun codeOf(version: String): Int {
-    val parts = Regex("""(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?""").matchEntire(version)
+    val parts = Regex("""(\d+)\.(\d+)\.(\d+)(?:-beta\.rc([1-9]))?""").matchEntire(version)
         ?: throw GradleException("Unexpected version: $version")
-    val (major, minor, patch, beta) = parts.destructured
-    val build = if (beta.isEmpty()) 99 else beta.toInt()
-    if (beta.isNotEmpty() && build !in 1..98) throw GradleException("Beta out of range: $version")
+    val (major, minor, patch, candidate) = parts.destructured
+    val build = if (candidate.isEmpty()) 99 else candidate.toInt()
     return major.toInt() * 1_000_000 + minor.toInt() * 10_000 + patch.toInt() * 100 + build
 }
 

@@ -39,8 +39,8 @@ Version 0.9 is written from scratch and deliberately does less:
   ([ADR-0013](docs/ARCHITECTURE.md#adr-0013-движки-в-комплекте), in Russian).
 - **Windows, Linux, macOS and Android** ([what works where](docs/COMPATIBILITY.md), in Russian).
 
-The main features are in place. What remains is filling the gaps on individual platforms and manual testing. A public `0.9.0-beta` comes next, then `0.9.0` after a week
-without critical issues. See the [roadmap](docs/ROADMAP.md) (in Russian).
+The features are in place, except TalkBack support on Android. Manual testing remains. The release candidate
+`0.9.0-beta.rc1` comes next, then `0.9.0` after a week without critical issues. See the [roadmap](docs/ROADMAP.md) (in Russian).
 
 ### For 0.4 users
 
