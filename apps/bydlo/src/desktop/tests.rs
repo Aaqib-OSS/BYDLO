@@ -1078,6 +1078,8 @@ fn mock_desktop_session() {
     dialogs_keep_the_keyboard(&ui);
     missing_excluded_apps_are_shown(&ui);
     controls::every_control_answers();
+    // The language belongs to the process, and those windows were English.
+    ui.invoke_select_language(Language::Ru);
     for _ in 0..25 {
         vpn.toggle(&ui, policy, &store);
         assert_eq!(ui.menu().labels[1], "Отключить");
