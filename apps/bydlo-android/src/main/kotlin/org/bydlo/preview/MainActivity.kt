@@ -95,7 +95,7 @@ class MainActivity : NativeActivity() {
             connection.setRequestProperty("User-Agent", "BYDLO")
             val status = connection.responseCode
             val header = byteArrayOf((status shr 8).toByte(), status.toByte())
-            if (status !in 200..299) return header
+            if (status !in 200..299 || status == 206) return header
             return header + connection.inputStream.use { bounded(it, limit) }
         } finally {
             connection.disconnect()

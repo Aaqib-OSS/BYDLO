@@ -212,7 +212,7 @@ impl Transport for Https {
             .map_err(|_| RequestError::Failed)?;
         let status = response.status();
         // The body of an error is of no use.
-        let body = if status.is_success() {
+        let body = if complete_response(status.as_u16()) {
             read_body(response, limit)?
         } else {
             Vec::new()
@@ -221,8 +221,13 @@ impl Transport for Https {
     }
 }
 
-fn checked(status: u16, body: Vec<u8>, limit: usize) -> Result<Vec<u8>, RequestError> {
-    if !(200..300).contains(&status) {
+// No client requests ranges. A fragment can look like a valid shorter subscription.
+fn complete_response(status: u16) -> bool {
+    (200..300).contains(&status) && status != 206
+}
+
+pub(crate) fn checked(status: u16, body: Vec<u8>, limit: usize) -> Result<Vec<u8>, RequestError> {
+    if !complete_response(status) {
         return Err(RequestError::Status(status));
     }
     if body.len() > limit {
@@ -267,7 +272,7 @@ mod tests {
         assert_eq!(checked(200, excess, LIMIT), Err(RequestError::TooLarge));
         assert_eq!(checked(204, Vec::new(), LIMIT), Ok(Vec::new()));
         // Redirects are not followed.
-        for status in [302, 404, 503] {
+        for status in [206, 302, 404, 503] {
             assert_eq!(
                 checked(status, vec![0; 9], 1),
                 Err(RequestError::Status(status))
