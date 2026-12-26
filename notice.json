@@ -1,12 +1,12 @@
 {
-  "id": "traffic-zero-bytes-0-3",
+  "id": "beta-test-0-9-0",
   "level": "info",
-  "title": { "en": "Known issue: traffic shows 0 bytes", "ru": "Известная проблема: трафик показывает 0 байт" },
+  "title": { "en": "Help test BYDLO 0.9", "ru": "Помогите проверить BYDLO 0.9" },
   "text": {
-    "en": "We know the traffic view shows 0 bytes even when the VPN works. The connection itself is fine; the fix is included in 0.3.1.",
-    "ru": "Мы знаем, что экран трафика показывает 0 байт, даже когда VPN работает. Само подключение в порядке, исправление включено в 0.3.1."
+    "en": "BYDLO 0.9 is rewritten from scratch and now also runs on Android. This is a beta: things may break, so save your profiles first. Install it from the releases page, transfer your 0.4 profiles in the settings and report what does not work in GitHub Issues.",
+    "ru": "BYDLO 0.9 написан заново и теперь работает ещё и на Android. Это бета, возможны ошибки, поэтому сначала сохраните свои профили. Установите её со страницы релизов, перенесите профили из 0.4 в настройках и напишите в GitHub Issues, что не работает."
   },
-  "url": "https://github.com/endercodezz/BYDLO/issues/244",
-  "hideFromVersion": "0.3.1",
+  "url": "https://github.com/endercodezz/BYDLO/releases",
+  "hideFromVersion": "0.9.0",
   "expires": ""
 }

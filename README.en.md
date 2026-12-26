@@ -22,12 +22,13 @@ strategies on Windows and Linux, `tpws` on macOS, [ByeDPI](https://github.com/hu
   <img src="docs/images/en/desktop-8.png" width="265" alt="Settings tab in the light theme with language, theme and accent options">
 </p>
 
-<p align="center"><sub>BYDLO 0.9, in development. Screenshots taken in Mock Mode with simulated connections and fictional profiles.</sub></p>
+<p align="center"><sub>Screenshots taken in Mock Mode with simulated connections and fictional profiles.</sub></p>
 
 ## Project status
 
-> **BYDLO 0.9, a new version in Rust, is being developed on `main`. It is not ready to use.**
-> The working release is **0.4.4**. [Download it](https://github.com/endercodezz/BYDLO/releases)
+> **BYDLO 0.9, a new version in Rust, is in beta testing.** [Download 0.9.0-beta.rc1](https://github.com/endercodezz/BYDLO/releases/tag/v0.9.0-beta.rc1). Expect bugs and report
+> them in [Issues](https://github.com/endercodezz/BYDLO/issues).
+> The stable release is **0.4.4**. [Download it](https://github.com/endercodezz/BYDLO/releases/tag/v0.4.4)
 > or browse its source and documentation on [`legacy/0.4`](https://github.com/endercodezz/BYDLO/tree/legacy/0.4) (in Russian).
 
 Version 0.9 is written from scratch and deliberately does less:
@@ -39,8 +40,8 @@ Version 0.9 is written from scratch and deliberately does less:
   ([ADR-0013](docs/ARCHITECTURE.md#adr-0013-движки-в-комплекте), in Russian).
 - **Windows, Linux, macOS and Android** ([what works where](docs/COMPATIBILITY.md), in Russian).
 
-The features are in place, except TalkBack support on Android. Manual testing remains. The release candidate
-`0.9.0-beta.rc1` comes next, then `0.9.0` after a week without critical issues. See the [roadmap](docs/ROADMAP.md) (in Russian).
+The features are in place, except TalkBack support on Android. Version `0.9.0` follows after a week of beta testing
+without critical issues. See the [roadmap](docs/ROADMAP.md) (in Russian).
 
 ### For 0.4 users
 
@@ -50,8 +51,7 @@ Until 0.9.0 ships, 0.4.x receives critical fixes only. Installers, `.deb` packag
 
 ## Installation
 
-There are no ready-made 0.9 builds yet, though the NixOS package can already be built from source. A release will contain
-these files, plus archives for manual extraction on desktop.
+Download the file for your system from the [release page](https://github.com/endercodezz/BYDLO/releases/tag/v0.9.0-beta.rc1). It also has archives for manual extraction on desktop.
 
 | System | File |
 |---|---|
