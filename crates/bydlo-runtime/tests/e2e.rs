@@ -243,6 +243,10 @@ fn engine_name(kind: Kind) -> &'static str {
     }
 }
 
+fn is_quic(name: &str) -> bool {
+    matches!(name, "hysteria2" | "tuic")
+}
+
 fn free_port() -> std::io::Result<u16> {
     Ok(std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?
         .local_addr()?
@@ -879,7 +883,7 @@ async fn run_case(
 ) -> Result<(), String> {
     let server_port = server_port_for(case.name).map_err(|e| e.to_string())?;
     let server = start_server(singbox, data, case, "127.0.0.1", server_port)?;
-    wait_listening(server_port, matches!(case.name, "hysteria2" | "tuic")).await;
+    wait_listening(server_port, is_quic(case.name)).await;
 
     let profile = parse_link(&(case.link)(server_port)).map_err(|e| e.to_string())?;
     let proxy = free_port().map_err(|e| e.to_string())?;
@@ -1016,6 +1020,59 @@ fn check_android(singbox: &Path, dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// #1051: both engines read the configuration of every link that BYDLO imports. Nothing connects.
+/// Returns the number of links with an unexpected result.
+fn check_panel_links(singbox: &Path, xray: &Path, dir: &Path) -> Result<usize, String> {
+    let path = dir.join("panel-link.json");
+    let mut failed = 0;
+    for line in include_str!("../../bydlo-core/tests/panel-links.txt").lines() {
+        let Some((state, link)) = line.split_once(' ') else {
+            continue;
+        };
+        if state.starts_with('#') {
+            continue;
+        }
+        let link = if link.starts_with('{') {
+            format!("vmess://{}", STANDARD.encode(link))
+        } else {
+            link.to_owned()
+        };
+        let profile = parse_link(&link).map_err(|e| format!("{link}: {e}"))?;
+        let name = profile.profile.name.clone().unwrap_or_default();
+        let port = NonZeroU16::new(1080).ok_or("port")?;
+        for (kind, binary) in [(Kind::SingBox, singbox), (Kind::Xray, xray)] {
+            // An engine may not have the protocol; the core test requires at least one of them.
+            let Ok(config) = generate::generate(kind, &profile, Mode::Proxy(port), Routing::All)
+            else {
+                continue;
+            };
+            std::fs::write(&path, config.expose()).map_err(|e| e.to_string())?;
+            let mut command = Command::new(binary);
+            match kind {
+                Kind::SingBox => command.arg("check"),
+                Kind::Xray => command.args(["run", "-test"]),
+            };
+            let out = command
+                .arg("-c")
+                .arg(&path)
+                .output()
+                .map_err(|e| e.to_string())?;
+            let label = format!("{name} read by {}", engine_name(kind));
+            if out.status.success() {
+                println!("ok    {label}");
+            } else {
+                failed += 1;
+                println!(
+                    "FAIL  {label}:\n{}{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                );
+            }
+        }
+    }
+    Ok(failed)
+}
+
 async fn run(policy: SafetyPolicy) -> Result<(), String> {
     let data = bydlo_platform::data_directory().ok_or("BYDLO_DATA_DIR")?;
     let inputs = PathBuf::from(std::env::var_os("BYDLO_E2E_INPUTS").ok_or("BYDLO_E2E_INPUTS")?);
@@ -1039,6 +1096,27 @@ async fn run(policy: SafetyPolicy) -> Result<(), String> {
             }
         }
     }
+    // #1038: panels add `fp` to QUIC servers too. The fix must turn these into usual cases.
+    for case in cases().into_iter().filter(|c| tls && is_quic(c.name)) {
+        let link: fn(u16) -> String = if case.name == "tuic" {
+            |p| {
+                format!(
+                    "tuic://{UUID}:{PASSWORD}@127.0.0.1:{p}?sni={SERVER_NAME}&alpn=h3&fp=chrome"
+                )
+            }
+        } else {
+            |p| format!("hysteria2://{PASSWORD}@127.0.0.1:{p}?sni={SERVER_NAME}&fp=chrome")
+        };
+        let case = Case { link, ..case };
+        match run_case(policy, &data, (&singbox, &xray), &case, target).await {
+            Err(error) => println!("known {} with fp, #1038: {error}", case.name),
+            Ok(()) => {
+                failed += 1;
+                println!("FAIL  {} with fp works: update #1038", case.name);
+            }
+        }
+    }
+    failed += check_panel_links(&singbox, &xray, &data)?;
     if tls {
         match check_android(&singbox, &data) {
             Ok(()) => println!("ok    Android OpenVPN document"),
