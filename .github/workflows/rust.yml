@@ -44,6 +44,19 @@ jobs:
           || '["ubuntu-latest","windows-latest","ubuntu-24.04-arm","windows-11-arm"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check e2e pull request paths
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          ruby -ryaml <<'RUBY'
+          workflow = YAML.load_file('.github/workflows/e2e.yml')
+          # YAML 1.1 reads the unquoted key "on" as true.
+          paths = (workflow['on'] || workflow.fetch(true)).fetch('pull_request').fetch('paths')
+          matches = ->(file) { paths.any? { |glob| File.fnmatch?(glob, file, File::FNM_PATHNAME) } }
+          %w[crates/bydlo-core/src/openvpn.rs crates/bydlo-core/src/openvpn/sing_box.rs].each do |file|
+            abort "Missing e2e coverage for #{file}" unless matches.call(file)
+          end
+          abort "Unexpected e2e run for documentation" if matches.call('docs/COMPATIBILITY.md')
+          RUBY
       - name: Check Markdown links and anchors
         if: runner.os == 'Linux'
         run: python3 scripts/check-doc-links.py
