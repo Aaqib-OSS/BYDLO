@@ -22,7 +22,7 @@ strategies on Windows and Linux, `tpws` on macOS, [ByeDPI](https://github.com/hu
   <img src="docs/images/en/desktop-8.png" width="265" alt="Settings tab in the light theme with language, theme and accent options">
 </p>
 
-<p align="center"><sub>BYDLO 0.9, in development. Screenshots taken in Mock Mode with simulated connections and fictional profiles.</sub></p>
+<p align="center"><sub>Screenshots taken in Mock Mode with simulated connections and fictional profiles.</sub></p>
 
 ## Project status
 
