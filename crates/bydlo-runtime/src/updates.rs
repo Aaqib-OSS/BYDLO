@@ -50,12 +50,12 @@ fn check_version(
     installed: &str,
 ) -> Result<Option<Update>, RequestError> {
     let mut current = Version::parse(installed).map_err(|_| RequestError::Failed)?;
-    // Local builds precede the first public beta of the same version.
+    // Local builds precede the first release candidate of the same version.
     // SemVer would otherwise sort the literal "dev" after "beta".
     if current.pre.as_str() == "dev" {
         current.pre = semver::Prerelease::new("0").map_err(|_| RequestError::Failed)?;
     }
-    // GitHub excludes pre-releases from /latest. Beta builds need the list instead.
+    // GitHub excludes pre-releases from /latest. Release candidates need the list instead.
     let preview = !current.pre.is_empty();
     let body = client.request(
         Trigger::User(Purpose::UpdateCheck),
@@ -75,13 +75,14 @@ fn check_version(
                 return None;
             }
             let version = Version::parse(release.tag_name.strip_prefix('v')?).ok()?;
-            let beta = version
+            // SemVer compares "rc1" as text, so a second digit would sort rc10 before rc2.
+            let candidate = version
                 .pre
                 .as_str()
-                .strip_prefix("beta.")
-                .is_some_and(|n| n.parse::<u64>().is_ok());
+                .strip_prefix("beta.rc")
+                .is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']));
             let stable = version.pre.is_empty() && !release.prerelease;
-            (stable || (preview && beta)).then_some(version)
+            (stable || (preview && candidate)).then_some(version)
         })
         .max_by(Version::cmp_precedence);
     Ok(latest
@@ -135,31 +136,32 @@ mod tests {
             run(
                 "0.9.0",
                 LATEST,
-                r#"{"tag_name":"v1.0.0-beta.1","draft":false,"prerelease":false}"#
+                r#"{"tag_name":"v1.0.0-beta.rc1","draft":false,"prerelease":false}"#
             ),
             Ok(None)
         );
     }
 
     #[test]
-    fn beta_uses_numeric_order_and_graduates_to_stable() {
+    fn candidates_update_in_order_and_graduate_to_stable() {
         let list = r#"[
             {"tag_name":"v1.0.0","draft":true,"prerelease":false},
-            {"tag_name":"v0.9.0-beta.10","draft":false,"prerelease":true},
-            {"tag_name":"v0.9.0-beta.9","draft":false,"prerelease":true}
+            {"tag_name":"v0.9.0-beta.rc10","draft":false,"prerelease":true},
+            {"tag_name":"v0.9.0-beta.rc2","draft":false,"prerelease":true},
+            {"tag_name":"v0.9.0-beta.rc1","draft":false,"prerelease":true}
         ]"#;
         assert_eq!(
-            run("0.9.0-beta.9", RELEASES, list)
+            run("0.9.0-beta.rc1", RELEASES, list)
                 .unwrap()
                 .unwrap()
                 .version()
                 .to_string(),
-            "0.9.0-beta.10"
+            "0.9.0-beta.rc2"
         );
-        assert_eq!(run("0.9.0-beta.10", RELEASES, list), Ok(None));
+        assert_eq!(run("0.9.0-beta.rc2", RELEASES, list), Ok(None));
         assert!(
             run(
-                "0.9.0-beta.10",
+                "0.9.0-beta.rc2",
                 RELEASES,
                 r#"[{"tag_name":"v0.9.0","draft":false,"prerelease":false}]"#
             )
@@ -169,16 +171,16 @@ mod tests {
     }
 
     #[test]
-    fn development_builds_offer_the_first_beta_but_skip_unpublished_channels() {
+    fn development_builds_offer_the_first_candidate_but_skip_unpublished_channels() {
         let list = r#"[
-            {"tag_name":"v0.9.0-beta.1","draft":false,"prerelease":true},
+            {"tag_name":"v0.9.0-beta.rc1","draft":false,"prerelease":true},
             {"tag_name":"v0.9.0","draft":false,"prerelease":true},
             {"tag_name":"v0.9.0-rc.1","draft":false,"prerelease":true},
             {"tag_name":"invalid","draft":false,"prerelease":false}
         ]"#;
         assert_eq!(
             run("0.9.0-dev", RELEASES, list).unwrap().unwrap().page(),
-            "https://github.com/endercodezz/BYDLO/releases/tag/v0.9.0-beta.1"
+            "https://github.com/endercodezz/BYDLO/releases/tag/v0.9.0-beta.rc1"
         );
         assert_eq!(run("0.9.1-dev", RELEASES, list), Ok(None));
     }

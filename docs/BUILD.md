@@ -49,7 +49,7 @@ cargo run -p bydlo -- --mock
 | Вариант | Приложение | Назначение |
 |---|---|---|
 | `debug` | `org.bydlo.preview` | Mock-режим, без доступа к сети |
-| `device` | `org.bydlo.preview` | Настоящие подключения для [ручной проверки](TESTING.md#android-vpn-через-sing-box-677) |
+| `device` | `org.bydlo.preview` | Настоящие подключения для [ручной проверки](TESTING.md#android) |
 | `release` | `org.bydlo.android` | Релиз, только `arm64-v8a` |
 
 В `debug` и `device` — библиотеки для `arm64-v8a` и `x86_64` и отладочная подпись. CI собирает все три варианта,
@@ -95,7 +95,7 @@ export BYDLO_ANDROID_ENGINES="$PWD/.tmp/android-engines/jniLibs"
 
 ### Релизный APK
 
-`versionCode` вычисляется из версии: `0.9.0-beta.1` — 90001, `0.9.0` — 90099. Без ключа APK остаётся неподписанным:
+`versionCode` вычисляется из версии: `0.9.0-beta.rc1` — 90001, `0.9.0` — 90099. Без ключа APK остаётся неподписанным:
 именно такой файл CI собирает и проверяет в PR.
 
 Подписывает APK только [workflow релиза](../.github/workflows/offline.yml). Ключ мейнтейнер создаёт на своём компьютере:
@@ -147,8 +147,8 @@ PYTHONPATH=.tmp/brand-deps python scripts/icons.py
 
 | Workflow | Назначение |
 |---|---|
-| [`e2e.yml`](../.github/workflows/e2e.yml) | [подключения через настоящие движки](TESTING.md#проверки-подключений-в-ci-581-adr-0008) |
-| [`fuzz.yml`](../.github/workflows/fuzz.yml) | [фаззинг импорта](TESTING.md#фаззинг-импорта-760) |
+| [`e2e.yml`](../.github/workflows/e2e.yml) | [подключения через настоящие движки](TESTING.md#подключения-в-ci) |
+| [`fuzz.yml`](../.github/workflows/fuzz.yml) | [фаззинг импорта](TESTING.md#фаззинг-импорта) |
 | [`nix.yml`](../.github/workflows/nix.yml) | пакет Nix на x86_64 и aarch64 |
 | [`components.yml`](../.github/workflows/components.yml) | доступность архивов движков |
 | [`amneziawg-go.yml`](../.github/workflows/amneziawg-go.yml), [`openvpn.yml`](../.github/workflows/openvpn.yml), [`android-engines.yml`](../.github/workflows/android-engines.yml) | сборка движков из исходников |
@@ -165,7 +165,7 @@ Ruleset ветки `main` требует `Rust (ubuntu-latest)`, `Rust (windows-
 
 ## Релизы
 
-Релиз запускает тег `v0.9.0-beta.N` или `v0.9.0` на коммите из `main`. Workflow
+Релиз запускает тег `v0.9.0-beta.rcN` (N — от 1 до 9) или `v0.9.0` на коммите из `main`. Workflow
 [Desktop archives](../.github/workflows/offline.yml):
 
 1. проверяет тег и доступность архивов движков;
@@ -176,7 +176,9 @@ Ruleset ветки `main` требует `Rust (ubuntu-latest)`, `Rust (windows-
    из архива пакет NixOS;
 5. считает `SHA256SUMS`, публикует аттестацию сборки (Sigstore) и создаёт черновик релиза.
 
-Мейнтейнер проверяет черновик и публикует его вручную. Ручной запуск workflow сохраняет только артефакты GitHub Actions.
+Мейнтейнер проверяет черновик и публикует его вручную. Ручной запуск workflow сохраняет только артефакты
+GitHub Actions. Чтобы заранее собрать файлы с версией будущего релиза, укажите его тег в поле `tag`: сам тег при этом
+не создаётся, APK остаётся неподписанным.
 
 | Платформа | Файлы |
 |---|---|
@@ -222,8 +224,8 @@ Ruleset ветки `main` требует `Rust (ubuntu-latest)`, `Rust (windows-
 
 ```json
 {
-  "version": "0.9.0-beta.1",
-  "sha256": "<строка для bydlo-0.9.0-beta.1-linux-x86_64.tar.gz из SHA256SUMS>"
+  "version": "0.9.0-beta.rc1",
+  "sha256": "<строка для bydlo-0.9.0-beta.rc1-linux-x86_64.tar.gz из SHA256SUMS>"
 }
 ```
 

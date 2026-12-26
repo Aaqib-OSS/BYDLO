@@ -38,7 +38,7 @@ body:
     id: version
     attributes:
       label: Версия или коммит BYDLO
-      placeholder: 0.9.0-beta.1 или a1b2c3d
+      placeholder: 0.9.0-beta.rc1 или a1b2c3d
     validations:
       required: true
   - type: dropdown
