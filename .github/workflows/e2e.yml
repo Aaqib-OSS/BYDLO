@@ -14,6 +14,7 @@ on:
       - "crates/bydlo-core/src/openvpn/**"
       - "crates/bydlo-core/src/import.rs"
       - "crates/bydlo-core/src/zapret/**"
+      - "crates/bydlo-core/tests/panel-links.txt"
       - "crates/bydlo-runtime/src/engines/**"
       - "crates/bydlo-runtime/src/components.rs"
       - "crates/bydlo-runtime/src/helper_setup.*"

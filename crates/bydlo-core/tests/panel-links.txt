@@ -1,0 +1,77 @@
+# Links as popular panels and clients write them (#1051). Every name, address and key is fictional.
+#
+# <state> <link>
+#   ok      imported, and both the generators and the engines accept the configuration
+#   #NNNN   not supported yet: the server is skipped, and the issue explains why
+#   !NNNN   imported, but the engine refuses the configuration (checked in e2e only)
+#
+# A fixed issue makes the test fail until its lines say `ok`. A line starting with `{` is the JSON
+# of a VMess link, written in plain text here.
+
+# VLESS
+ok vless://6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11@nl.example.com:443?type=tcp&encryption=none&security=reality&pbk=B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw&fp=chrome&sni=www.example.org&sid=0123456789abcdef&spx=%2F&flow=xtls-rprx-vision#%F0%9F%87%B3%F0%9F%87%B1%20REALITY%20Vision
+ok vless://6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11@192.0.2.10:8443?encryption=none&flow=xtls-rprx-vision&security=reality&sni=www.example.org&fp=firefox&pbk=B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw&sid=01&type=tcp&headerType=none#REALITY%20IP
+ok vless://6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11@[2001:db8::10]:443?security=reality&encryption=none&pbk=B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw&headerType=none&fp=randomized&spx=%2Fnews&type=raw&flow=xtls-rprx-vision-udp443&sni=www.example.org&sid=#REALITY%20IPv6
+ok vless://6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11@de.example.com:443?type=tcp&encryption=none&security=tls&fp=chrome&alpn=h2%2Chttp%2F1.1&sni=de.example.com#TLS
+ok vless://6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11@de.example.com:443?type=ws&encryption=none&path=%2Fws&host=cdn.example.com&security=tls&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=0&sni=cdn.example.com#WebSocket%20TLS
+ok vless://6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11@de.example.com:443?type=ws&encryption=none&path=%2Fws%3Fed%3D2560&host=cdn.example.com&security=tls&sni=cdn.example.com#WebSocket%20early%20data
+ok vless://6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11@de.example.com:80?type=ws&encryption=none&path=%2F&host=de.example.com&security=none#WebSocket%20plain
+#1027 vless://6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11@nl.example.com:443?type=tcp&encryption=none&security=reality&pbk=B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw&fp=chrome&sni=www.example.org&sid=01&packetEncoding=xudp#packetEncoding
+#1027 vless://6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11@nl.example.com:443?type=tcp&encryption=none&security=reality&pbk=B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw&fp=chrome&sni=www.example.org&sid=01&pqv=AAAA#REALITY%20ML-DSA
+#1027 vless://6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11@de.example.com:443?type=tcp&encryption=none&security=tls&sni=de.example.com&ech=#Empty%20ECH
+#1019 vless://6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11@nl.example.com:443?type=xhttp&encryption=none&path=%2Fx&host=&mode=auto&security=reality&pbk=B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw&fp=chrome&sni=www.example.org&sid=01&spx=%2F#XHTTP%20REALITY
+#1019 vless://6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11@de.example.com:443?type=xhttp&encryption=none&path=%2Fx&host=cdn.example.com&mode=packet-up&extra=%7B%22xPaddingBytes%22%3A%22100-1000%22%7D&security=tls&fp=chrome&alpn=h2&sni=cdn.example.com#XHTTP%20TLS
+#1026 vless://6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11@nl.example.com:443?type=grpc&encryption=none&serviceName=api&authority=&mode=gun&security=reality&pbk=B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw&fp=chrome&sni=www.example.org&sid=01#gRPC%20REALITY
+#1026 vless://6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11@de.example.com:443?type=httpupgrade&encryption=none&path=%2Fup&host=cdn.example.com&security=tls&fp=chrome&sni=cdn.example.com#HTTPUpgrade
+#1026 vless://6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11@de.example.com:443?type=tcp&encryption=mlkem768x25519plus.native.0rtt.AAAA&security=none#VLESS%20encryption
+#1026 vless://6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11@de.example.com:443?type=kcp&encryption=none&headerType=none&seed=fake&security=none#mKCP
+
+# VMess
+ok {"v":"2","ps":"VMess WebSocket TLS","add":"de.example.com","port":"443","id":"6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11","aid":"0","scy":"auto","net":"ws","type":"none","host":"cdn.example.com","path":"/vm","tls":"tls","sni":"cdn.example.com","alpn":"","fp":""}
+ok {"v":"2","ps":"VMess TCP","add":"de.example.com","port":10086,"id":"6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11","aid":0,"scy":"auto","net":"tcp","type":"none","host":"","path":"","tls":""}
+ok {"v":"2","ps":"VMess 3x-ui","add":"de.example.com","port":443,"id":"6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11","scy":"auto","net":"tcp","type":"none","tls":"tls","sni":"de.example.com","fp":"chrome","alpn":"h2,http/1.1"}
+ok {"v":"2","ps":"VMess none","add":"de.example.com","port":80,"id":"6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11","aid":"0","net":"ws","type":"none","host":"de.example.com","path":"/","tls":"none"}
+ok {"v":"2","ps":"VMess insecure off","add":"de.example.com","port":443,"id":"6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11","aid":"0","net":"tcp","type":"none","tls":"tls","sni":"de.example.com","insecure":"0","allowInsecure":false}
+#1026 {"v":"2","ps":"VMess gRPC","add":"de.example.com","port":"443","id":"6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11","aid":"0","scy":"auto","net":"grpc","type":"gun","host":"","path":"api","tls":"tls","sni":"de.example.com","alpn":"h2","fp":"chrome"}
+#1026 {"v":"2","ps":"VMess HTTP header","add":"de.example.com","port":"80","id":"6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11","aid":"0","scy":"auto","net":"tcp","type":"http","host":"example.org","path":"/","tls":""}
+#1027 {"v":"2","ps":"VMess null","add":"de.example.com","port":443,"id":"6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11","aid":null,"net":"tcp","type":"none","tls":""}
+
+# Trojan
+ok trojan://fake-password@de.example.com:443?type=tcp&security=tls&headerType=none&fp=chrome&alpn=h2%2Chttp%2F1.1&sni=de.example.com#Trojan%20TLS
+ok trojan://fake-password@de.example.com:443?security=tls&type=ws&path=%2Ftr&host=cdn.example.com&sni=cdn.example.com&fp=chrome#Trojan%20WebSocket
+ok trojan://fake%2Fpass%3Aword@de.example.com:443#Trojan%20short
+#1027 trojan://fake-password@de.example.com:443?peer=de.example.com&allowInsecure=0#Trojan%20peer
+#1026 trojan://fake-password@de.example.com:443?type=grpc&serviceName=api&mode=gun&security=tls&fp=chrome&sni=de.example.com#Trojan%20gRPC
+#1026 trojan://fake-password@nl.example.com:443?type=tcp&security=reality&pbk=B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw&fp=chrome&sni=www.example.org&sid=01&spx=%2F#Trojan%20REALITY
+
+# Shadowsocks
+ok ss://Y2hhY2hhMjAtaWV0Zi1wb2x5MTMwNTpmYWtlLXBhc3N3b3Jk@de.example.com:8388#Shadowsocks%20SIP002
+ok ss://Y2hhY2hhMjAtaWV0Zi1wb2x5MTMwNTpmYWtlLXBhc3N3b3Jk@de.example.com:8388?type=tcp#Shadowsocks%203x-ui
+ok ss://YWVzLTI1Ni1nY206ZmFrZS1wYXNzd29yZEBkZS5leGFtcGxlLmNvbTo4Mzg4#Shadowsocks%20old%20form
+ok ss://2022-blake3-aes-256-gcm:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA%3D@de.example.com:8388#Shadowsocks%202022
+ok ss://2022-blake3-aes-256-gcm:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA%3D%3AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA%3D@de.example.com:8388#Shadowsocks%202022%20users
+#1027 ss://Y2hhY2hhMjAtaWV0Zi1wb2x5MTMwNTpmYWtlLXBhc3N3b3Jk@de.example.com:8388/?outline=1#Shadowsocks%20Outline
+#1027 ss://Y2hhY2hhMjAtaWV0Zi1wb2x5MTMwNTpmYWtlLXBhc3N3b3Jk@de.example.com:8388/?plugin=#Shadowsocks%20no%20plugin
+#1026 ss://Y2hhY2hhMjAtaWV0Zi1wb2x5MTMwNTpmYWtlLXBhc3N3b3Jk@de.example.com:8388?plugin=obfs-local%3Bobfs%3Dhttp%3Bobfs-host%3Dexample.org#Shadowsocks%20obfs
+#1026 ss://Y2hhY2hhMjAtaWV0Zi1wb2x5MTMwNTpmYWtlLXBhc3N3b3Jk@de.example.com:8388?plugin=v2ray-plugin%3Btls%3Bhost%3Dcdn.example.com#Shadowsocks%20v2ray-plugin
+
+# Hysteria 2 and TUIC
+ok hysteria2://fake-password@de.example.com:443?sni=de.example.com&insecure=0#Hysteria%202
+ok hy2://user:fake-password@de.example.com:443/?sni=de.example.com&obfs=salamander&obfs-password=fake-obfs&alpn=h3#Hysteria%202%20salamander
+!1038 hysteria2://fake-password@de.example.com:443?security=tls&fp=chrome&alpn=h3&sni=de.example.com#Hysteria%202%203x-ui
+ok tuic://6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11:fake-password@de.example.com:443?congestion_control=bbr&udp_relay_mode=native&alpn=h3&sni=de.example.com&allow_insecure=0#TUIC
+!1038 tuic://6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11:fake-password@de.example.com:443?congestion_control=bbr&alpn=h3&fp=chrome&security=tls&sni=de.example.com#TUIC%20fp
+#1026 hysteria2://fake-password@de.example.com:443?sni=de.example.com&mport=20000-30000#Hysteria%202%20mport
+#1026 hysteria2://fake-password@de.example.com:20000-30000?sni=de.example.com#Hysteria%202%20port%20range
+#1027 hysteria2://fake-password@de.example.com:443?sni=de.example.com&pinSHA256=AA%3ABB#Hysteria%202%20pin
+
+# Proxies
+ok socks://dXNlcjpmYWtlLXBhc3N3b3Jk@de.example.com:1080#SOCKS%20v2rayN
+ok socks5://user:fake-password@de.example.com:1080#SOCKS5
+ok http://user:fake-password@de.example.com:8080#HTTP
+ok https://user:fake-password@de.example.com:8443#HTTPS
+
+# Other protocols
+#1043 anytls://fake-password@de.example.com:443?sni=de.example.com&insecure=0#AnyTLS
+#1043 ssh://user:fake-password@de.example.com:22#SSH
+#1043 naive+https://user:fake-password@de.example.com:443#NaiveProxy
