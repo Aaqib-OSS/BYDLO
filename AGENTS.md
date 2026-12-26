@@ -84,7 +84,7 @@ ui/                    UI files, icons, theme tokens, translations.
 docs/                  User guides, architecture decisions, roadmap, build, testing, compatibility (Russian).
 scripts/               env + check scripts (bash and PowerShell).
 .claude/               Agent skills, hooks, settings (see .claude/README.md).
-notice.json, themes/   Read by installed 0.4 apps from `main`; keep them until 0.9.0 replaces 0.4.
+notice.json            Announcement read by installed 0.4 apps from `main`; keep it until 0.9.0 replaces 0.4.
 ```
 
 Dependency direction (ADR-0001): `apps → bydlo-runtime → bydlo-platform, bydlo-ipc → bydlo-core`.
