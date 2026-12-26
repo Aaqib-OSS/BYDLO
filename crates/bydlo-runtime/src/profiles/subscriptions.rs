@@ -817,7 +817,9 @@ proxies:
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().into());
         let keys = Keys::default();
-        let mut client = Client::new(Fake(Some(MANUAL)));
+        let mut client = Client::new(Fake(Some(
+            "socks://example.org:1080#One\nsocks://example.net:1080#Two",
+        )));
         for url in [
             "http://example.org/list",
             "https://user:private-feed-token@example.org/",
@@ -865,17 +867,18 @@ proxies:
             assert!(!format!("{error} {error:?}").contains(TOKEN));
             assert_eq!(files(), before);
         }
-        struct Refused(u16);
-        impl Transport for Refused {
-            fn get(&mut self, _: &url::Url, _: usize) -> Result<Vec<u8>, RequestError> {
-                Err(match self.0 {
-                    0 => RequestError::TooLarge,
-                    code => RequestError::Status(code),
-                })
+        assert_eq!(saved.labels().len(), 2);
+        struct Response(u16);
+        impl Transport for Response {
+            fn get(&mut self, _: &url::Url, limit: usize) -> Result<Vec<u8>, RequestError> {
+                if self.0 == 0 {
+                    return Err(RequestError::TooLarge);
+                }
+                crate::network::checked(self.0, NEW.as_bytes().to_vec(), limit)
             }
         }
-        for code in [0, 302, 404, 503] {
-            let mut client = Client::new(Refused(code));
+        for code in [0, 206, 302, 404, 503] {
+            let mut client = Client::new(Response(code));
             let result = saved.change_with(&store, &keys, Some(&mut client), Change::Refresh(0));
             match result.err().unwrap() {
                 Error::NoServers => assert_eq!(code, 0),
@@ -884,6 +887,15 @@ proxies:
             }
             assert_eq!(files(), before);
         }
+        let (updated, _) = saved
+            .change_with(
+                &store,
+                &keys,
+                Some(&mut Client::new(Response(200))),
+                Change::Refresh(0),
+            )
+            .unwrap();
+        assert_eq!(updated.labels().len(), 1);
         // A taken name is found before any request.
         let mut client = Client::new(Fake(Some(MANUAL)));
         let result = saved.change_with(&store, &keys, Some(&mut client), Change::add("A", URL));
