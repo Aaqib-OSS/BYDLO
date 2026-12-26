@@ -1,10 +1,10 @@
 {
   "id": "beta-test-0-9-0",
   "level": "info",
-  "title": { "en": "Help test BYDLO 0.9", "ru": "Помогите проверить BYDLO 0.9" },
+  "title": { "en": "BYDLO 0.9: wait for beta rc2", "ru": "BYDLO 0.9: ожидайте бету rc2" },
   "text": {
-    "en": "BYDLO 0.9 is rewritten from scratch and now also runs on Android. This is a beta: things may break, so save your profiles first. Install it from the releases page, transfer your 0.4 profiles in the settings and report what does not work in GitHub Issues.",
-    "ru": "BYDLO 0.9 написан заново и теперь работает ещё и на Android. Это бета, возможны ошибки, поэтому сначала сохраните свои профили. Установите её со страницы релизов, перенесите профили из 0.4 в настройках и напишите в GitHub Issues, что не работает."
+    "en": "The first beta of BYDLO 0.9 (rc1) has serious bugs: for example, desktop traffic bypasses the VPN by default. Stay on 0.4 and wait for 0.9.0-beta.rc2, it will appear on the releases page.",
+    "ru": "В первой бете BYDLO 0.9 (rc1) нашлись серьёзные ошибки: например, на компьютере трафик по умолчанию идёт мимо VPN. Оставайтесь на 0.4 и ожидайте 0.9.0-beta.rc2, она появится на странице релизов."
   },
   "url": "https://github.com/endercodezz/BYDLO/releases",
   "hideFromVersion": "0.9.0",

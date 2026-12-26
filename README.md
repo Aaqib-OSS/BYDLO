@@ -28,8 +28,8 @@ BYDLO — бесплатный клиент с открытым исходным
 
 ## Состояние проекта
 
-> **Идёт бета-тест BYDLO 0.9 — новой версии на Rust:** [скачать 0.9.0-beta.rc1](https://github.com/endercodezz/BYDLO/releases/tag/v0.9.0-beta.rc1). Возможны ошибки, пишите
-> о них в [Issues](https://github.com/endercodezz/BYDLO/issues).
+> **Ожидайте BYDLO 0.9.0-beta.rc2.** В первой бете новой версии на Rust, [0.9.0-beta.rc1](https://github.com/endercodezz/BYDLO/releases/tag/v0.9.0-beta.rc1), нашлись серьёзные
+> ошибки: например, на компьютере трафик по умолчанию идёт мимо VPN. Исправляем их, список — в [Issues](https://github.com/endercodezz/BYDLO/issues).
 > Стабильная версия — **0.4.4**: [скачать](https://github.com/endercodezz/BYDLO/releases/tag/v0.4.4).
 > Её исходники и документация — в ветке [`legacy/0.4`](https://github.com/endercodezz/BYDLO/tree/legacy/0.4).
 
@@ -42,8 +42,7 @@ BYDLO — бесплатный клиент с открытым исходным
   ([ADR-0013](docs/ARCHITECTURE.md#adr-0013-движки-в-комплекте)).
 - **Windows, Linux, macOS и Android** ([что где работает](docs/COMPATIBILITY.md)).
 
-Функции готовы, кроме поддержки TalkBack на Android. Версия `0.9.0` выйдет после недели бета-теста без критических
-ошибок. Подробнее — в [дорожной карте](docs/ROADMAP.md).
+Сейчас исправляем ошибки, найденные в rc1. Версия `0.9.0` выйдет после недели бета-теста без критических ошибок. Подробнее — в [дорожной карте](docs/ROADMAP.md).
 
 ### Пользователям 0.4
 

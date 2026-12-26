@@ -26,8 +26,8 @@ strategies on Windows and Linux, `tpws` on macOS, [ByeDPI](https://github.com/hu
 
 ## Project status
 
-> **BYDLO 0.9, a new version in Rust, is in beta testing.** [Download 0.9.0-beta.rc1](https://github.com/endercodezz/BYDLO/releases/tag/v0.9.0-beta.rc1). Expect bugs and report
-> them in [Issues](https://github.com/endercodezz/BYDLO/issues).
+> **Wait for BYDLO 0.9.0-beta.rc2.** The first beta of the new Rust version, [0.9.0-beta.rc1](https://github.com/endercodezz/BYDLO/releases/tag/v0.9.0-beta.rc1), has serious bugs:
+> for example, desktop traffic bypasses the VPN by default. Fixes are in progress, see [Issues](https://github.com/endercodezz/BYDLO/issues).
 > The stable release is **0.4.4**. [Download it](https://github.com/endercodezz/BYDLO/releases/tag/v0.4.4)
 > or browse its source and documentation on [`legacy/0.4`](https://github.com/endercodezz/BYDLO/tree/legacy/0.4) (in Russian).
 
@@ -40,8 +40,7 @@ Version 0.9 is written from scratch and deliberately does less:
   ([ADR-0013](docs/ARCHITECTURE.md#adr-0013-движки-в-комплекте), in Russian).
 - **Windows, Linux, macOS and Android** ([what works where](docs/COMPATIBILITY.md), in Russian).
 
-The features are in place, except TalkBack support on Android. Version `0.9.0` follows after a week of beta testing
-without critical issues. See the [roadmap](docs/ROADMAP.md) (in Russian).
+Bugs found in rc1 are being fixed now. Version `0.9.0` follows after a week of beta testing without critical issues. See the [roadmap](docs/ROADMAP.md) (in Russian).
 
 ### For 0.4 users
 
