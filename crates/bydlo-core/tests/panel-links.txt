@@ -3,7 +3,7 @@
 # <state> <link>
 #   ok      imported, and both the generators and the engines accept the configuration
 #   #NNNN   not supported yet: the server is skipped, and the issue explains why
-#   !NNNN   imported, but the engine refuses the configuration (checked in e2e only)
+#   !NNNN   imported, but no connection works yet; e2e connects to a test server to show it
 #
 # A fixed issue makes the test fail until its lines say `ok`. A line starting with `{` is the JSON
 # of a VMess link, written in plain text here.

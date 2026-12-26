@@ -243,6 +243,10 @@ fn engine_name(kind: Kind) -> &'static str {
     }
 }
 
+fn is_quic(name: &str) -> bool {
+    matches!(name, "hysteria2" | "tuic")
+}
+
 fn free_port() -> std::io::Result<u16> {
     Ok(std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?
         .local_addr()?
@@ -879,7 +883,7 @@ async fn run_case(
 ) -> Result<(), String> {
     let server_port = server_port_for(case.name).map_err(|e| e.to_string())?;
     let server = start_server(singbox, data, case, "127.0.0.1", server_port)?;
-    wait_listening(server_port, matches!(case.name, "hysteria2" | "tuic")).await;
+    wait_listening(server_port, is_quic(case.name)).await;
 
     let profile = parse_link(&(case.link)(server_port)).map_err(|e| e.to_string())?;
     let proxy = free_port().map_err(|e| e.to_string())?;
@@ -1054,19 +1058,15 @@ fn check_panel_links(singbox: &Path, xray: &Path, dir: &Path) -> Result<usize, S
                 .output()
                 .map_err(|e| e.to_string())?;
             let label = format!("{name} read by {}", engine_name(kind));
-            match (out.status.success(), state) {
-                (true, "ok") => println!("ok    {label}"),
-                (false, issue) if issue.starts_with('!') => {
-                    println!("known {label}: #{}", &issue[1..]);
-                }
-                (accepted, _) => {
-                    failed += 1;
-                    println!(
-                        "FAIL  {label}: listed as {state}, accepted: {accepted}\n{}{}",
-                        String::from_utf8_lossy(&out.stdout),
-                        String::from_utf8_lossy(&out.stderr)
-                    );
-                }
+            if out.status.success() {
+                println!("ok    {label}");
+            } else {
+                failed += 1;
+                println!(
+                    "FAIL  {label}:\n{}{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                );
             }
         }
     }
@@ -1093,6 +1093,26 @@ async fn run(policy: SafetyPolicy) -> Result<(), String> {
             Err(error) => {
                 failed += 1;
                 println!("FAIL  {label}: {error}");
+            }
+        }
+    }
+    // #1038: panels add `fp` to QUIC servers too. The fix must turn these into usual cases.
+    for case in cases().into_iter().filter(|c| tls && is_quic(c.name)) {
+        let link: fn(u16) -> String = if case.name == "tuic" {
+            |p| {
+                format!(
+                    "tuic://{UUID}:{PASSWORD}@127.0.0.1:{p}?sni={SERVER_NAME}&alpn=h3&fp=chrome"
+                )
+            }
+        } else {
+            |p| format!("hysteria2://{PASSWORD}@127.0.0.1:{p}?sni={SERVER_NAME}&fp=chrome")
+        };
+        let case = Case { link, ..case };
+        match run_case(policy, &data, (&singbox, &xray), &case, target).await {
+            Err(error) => println!("known {} with fp, #1038: {error}", case.name),
+            Ok(()) => {
+                failed += 1;
+                println!("FAIL  {} with fp works: update #1038", case.name);
             }
         }
     }
