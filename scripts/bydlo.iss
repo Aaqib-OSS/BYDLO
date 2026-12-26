@@ -63,8 +63,8 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 [CustomMessages]
 ru.HelperTask=Установить службу BYDLO Helper (режим «Всё устройство», AmneziaWG, OpenVPN, Zapret)
 en.HelperTask=Install the BYDLO Helper service (device mode, AmneziaWG, OpenVPN, Zapret)
-ru.HelperFailed=Не удалось установить службу BYDLO Helper. BYDLO работает в режиме «Прокси»; службу можно установить позже командой из docs/TESTING.md.
-en.HelperFailed=Could not install the BYDLO Helper service. BYDLO works in proxy mode; the service can be installed later with the command from docs/TESTING.md.
+ru.HelperFailed=Не удалось установить службу BYDLO Helper. BYDLO работает в режиме «Прокси»; чтобы установить службу, запустите установщик ещё раз.
+en.HelperFailed=Could not install the BYDLO Helper service. BYDLO works in proxy mode; to install the service, run this installer again.
 ru.HelperBusy=Не удалось остановить службу BYDLO Helper. Отключитесь в BYDLO и повторите. Если не поможет, перезагрузите компьютер.
 en.HelperBusy=Could not stop the BYDLO Helper service. Disconnect in BYDLO and try again. If that does not help, restart the computer.
 ru.Launch=Запустить BYDLO

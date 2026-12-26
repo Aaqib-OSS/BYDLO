@@ -49,7 +49,7 @@ cargo run -p bydlo -- --mock
 | Вариант | Приложение | Назначение |
 |---|---|---|
 | `debug` | `org.bydlo.preview` | Mock-режим, без доступа к сети |
-| `device` | `org.bydlo.preview` | Настоящие подключения для [ручной проверки](TESTING.md#android-vpn-через-sing-box-677) |
+| `device` | `org.bydlo.preview` | Настоящие подключения для [ручной проверки](TESTING.md#android) |
 | `release` | `org.bydlo.android` | Релиз, только `arm64-v8a` |
 
 В `debug` и `device` — библиотеки для `arm64-v8a` и `x86_64` и отладочная подпись. CI собирает все три варианта,
@@ -147,8 +147,8 @@ PYTHONPATH=.tmp/brand-deps python scripts/icons.py
 
 | Workflow | Назначение |
 |---|---|
-| [`e2e.yml`](../.github/workflows/e2e.yml) | [подключения через настоящие движки](TESTING.md#проверки-подключений-в-ci-581-adr-0008) |
-| [`fuzz.yml`](../.github/workflows/fuzz.yml) | [фаззинг импорта](TESTING.md#фаззинг-импорта-760) |
+| [`e2e.yml`](../.github/workflows/e2e.yml) | [подключения через настоящие движки](TESTING.md#подключения-в-ci) |
+| [`fuzz.yml`](../.github/workflows/fuzz.yml) | [фаззинг импорта](TESTING.md#фаззинг-импорта) |
 | [`nix.yml`](../.github/workflows/nix.yml) | пакет Nix на x86_64 и aarch64 |
 | [`components.yml`](../.github/workflows/components.yml) | доступность архивов движков |
 | [`amneziawg-go.yml`](../.github/workflows/amneziawg-go.yml), [`openvpn.yml`](../.github/workflows/openvpn.yml), [`android-engines.yml`](../.github/workflows/android-engines.yml) | сборка движков из исходников |
