@@ -640,6 +640,10 @@ fn mock_desktop_session() {
     };
     ui.configure(&imported).unwrap();
     assert_eq!(ui.get_status(), "Disconnected");
+    let system_proxy = ui.get_system_proxy();
+    let device_mode = ui.get_device_mode();
+    ui.set_system_proxy(false);
+    ui.set_device_mode(false);
     ui.set_phase(Phase::Connected);
     ui.set_check_pending(true);
     assert_eq!(ui.get_status(), "Checking connection…");
@@ -647,7 +651,16 @@ fn mock_desktop_session() {
     ui.set_check_failed(true);
     assert_eq!(ui.get_status(), "No response. Try another server.");
     ui.set_check_failed(false);
+    assert_eq!(ui.get_status(), "Local proxy only");
+    ui.set_split_openvpn(true);
+    ui.set_check_pending(true);
+    assert_eq!(ui.get_status(), "Checking connection…");
+    ui.set_check_pending(false);
+    assert_eq!(ui.get_status(), "Partial VPN");
+    ui.set_split_openvpn(false);
     ui.set_phase(Phase::Idle);
+    ui.set_system_proxy(system_proxy);
+    ui.set_device_mode(device_mode);
     for theme in [1, 2] {
         ui.set_theme(theme);
         for android in [false, true] {

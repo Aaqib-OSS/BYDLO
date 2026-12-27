@@ -929,12 +929,14 @@ export component Desktop inherits Window {
     /// "Connect at launch" waits for the network. Choosing another profile ends the wait.
     in property <bool> network-waiting;
     private property <bool> can-select: !pending-switch && (phase == Phase.idle || (network-waiting && phase == Phase.connecting) || (phase == Phase.connected && !system-vpn && !(android && zap)));
-    out property <string> status: phase == Phase.connected && local-only && !split-openvpn ? @tr("Local proxy only") :
+    private property <string> check-status: phase != Phase.connected ? "" :
+        check-pending ? @tr("Checking connection…") :
+        check-failed ? @tr("No response. Try another server.") : "";
+    out property <string> status: check-status != "" ? check-status :
         phase == Phase.connecting && network-waiting ? @tr("Waiting for the network…") :
         phase == Phase.connecting ? @tr("Connecting…") :
         phase == Phase.connected && split-openvpn ? @tr("Partial VPN") :
-        phase == Phase.connected && check-pending ? @tr("Checking connection…") :
-        phase == Phase.connected && check-failed ? @tr("No response. Try another server.") :
+        phase == Phase.connected && local-only ? @tr("Local proxy only") :
         phase == Phase.connected ? (device-active ? @tr("Connected · whole device") : @tr("Connected")) :
         phase == Phase.stopping ? @tr("Stopping…") : @tr("Disconnected");
     out property <bool> offer-paste: profiles.length == 0 && phase == Phase.idle;
@@ -1199,8 +1201,7 @@ export component Desktop inherits Window {
                         status: root.reconnecting && root.phase == Phase.connecting && !root.network-waiting ? @tr("Reconnecting…") :
                             root.loading && root.profiles.length == 0 ? @tr("Updating profiles…") :
                             root.failed ? @tr("Connection error") :
-                            root.phase == Phase.connected && root.check-pending ? @tr("Checking connection…") :
-                            root.phase == Phase.connected && root.check-failed ? @tr("No response. Try another server.") :
+                            root.check-status != "" ? root.check-status :
                             root.phase == Phase.stopping ? @tr("Please wait") :
                             root.phase == Phase.connected && !root.split-openvpn && !root.local-only ? @tr("Connected") : root.status;
                         ink: root.status-color;
