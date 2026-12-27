@@ -551,32 +551,6 @@ mod tests {
     }
 
     #[test]
-    fn unnamed_subscription_keeps_the_active_server_during_manual_refresh() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::at(dir.path().into());
-        let keys = Keys::default();
-        let mut client = Client::new(Fake(Some(NEW)));
-        let (original, _) = Profiles::default()
-            .change_with(&store, &keys, Some(&mut client), Change::add("", URL))
-            .unwrap();
-        assert_eq!(original.source_name(0), "example.org");
-        let mut other = Client::new(Fake(Some(MANUAL)));
-        assert!(matches!(
-            original.change_with(&store, &keys, Some(&mut other), Change::RefreshActive(0, 0)),
-            Err(Error::Storage(ProfileError::Active))
-        ));
-        let (_, index) = original
-            .change_with(
-                &store,
-                &keys,
-                Some(&mut client),
-                Change::RefreshActive(0, 0),
-            )
-            .unwrap();
-        assert_eq!(index, 0);
-    }
-
-    #[test]
     fn refresh_accepts_wireguard() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().into());
@@ -848,6 +822,32 @@ mod tests {
         // Turning the setting off forgets the plan.
         assert!(!schedule.due(&off, start + PERIOD));
         assert!(!schedule.due(&on, start + PERIOD));
+    }
+
+    #[test]
+    fn unnamed_subscription_keeps_the_active_server_during_manual_refresh() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().into());
+        let keys = Keys::default();
+        let mut client = Client::new(Fake(Some(NEW)));
+        let (original, _) = Profiles::default()
+            .change_with(&store, &keys, Some(&mut client), Change::add("", URL))
+            .unwrap();
+        assert_eq!(original.source_name(0), "example.org");
+        let mut other = Client::new(Fake(Some(MANUAL)));
+        assert!(matches!(
+            original.change_with(&store, &keys, Some(&mut other), Change::RefreshActive(0, 0)),
+            Err(Error::Storage(ProfileError::Active))
+        ));
+        let (_, index) = original
+            .change_with(
+                &store,
+                &keys,
+                Some(&mut client),
+                Change::RefreshActive(0, 0),
+            )
+            .unwrap();
+        assert_eq!(index, 0);
     }
 
     #[test]
