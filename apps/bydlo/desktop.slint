@@ -574,7 +574,7 @@ export component Desktop inherits Window {
     in-out property <bool> tray-explained;
     in-out property <bool> confirm-exit;
     out property <string> tray-explanation: @tr("BYDLO stays in the tray. Choose Quit there to stop it.");
-    private property <bool> local-only: !android && !device-active && (!system-proxy || !system-proxy-available);
+    private property <bool> local-only: !mock && !android && !device-active && (!system-proxy || !system-proxy-available);
     private property <bool> tool-conflict: android || device-active || (zap-tpws && system-proxy);
     private property <int> next-server: -1;
     private property <int> next-revision;
@@ -2129,7 +2129,7 @@ export component Desktop inherits Window {
                 }
             }
         }
-        if root.page == 0 && root.profiles.length > 1 && !root.system-vpn && !(root.android && root.zap) : Text {
+        if !root.mock && root.page == 0 && root.profiles.length > 1 && !root.system-vpn && !(root.android && root.zap) : Text {
             text: @tr("Switching servers may briefly send traffic outside the VPN.");
             color: root.muted; wrap: word-wrap; font-size: 13px; horizontal-alignment: center;
         }
