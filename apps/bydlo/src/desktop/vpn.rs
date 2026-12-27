@@ -14,6 +14,64 @@ use slint::ComponentHandle;
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 use tokio::runtime::Runtime;
 
+pub(super) fn failure_notice(error: Error) -> Notice {
+    match error {
+        Error::Missing(_) => Notice::EngineMissing,
+        Error::Integrity(_) => Notice::ComponentIntegrity,
+        Error::Safety(_) => Notice::SafetyLock,
+        Error::Proxy | Error::Journal => Notice::ProxyRecoveryRequired,
+        Error::ProxyUnsupported => Notice::ProxyUnsupported,
+        Error::DriverRequired => Notice::DriverRequired,
+        Error::Unsupported => Notice::ProtocolUnsupported,
+        Error::AmneziaWgMissing => Notice::AwgMissing,
+        Error::OpenVpnMissing => Notice::OpenvpnMissing,
+        Error::StrictReversePath => Notice::StrictReversePath,
+        Error::Authentication => Notice::LoginRefused,
+        Error::Unreachable => Notice::ServerSilent,
+        Error::Tls => Notice::TlsFailed,
+        Error::NetworkConflict => Notice::NetworkConflict,
+        Error::Adapter => Notice::AdapterFailed,
+        Error::HelperRequired => Notice::HelperRequired,
+        Error::Config(ConfigError::Option) => Notice::UnsupportedOptions,
+        Error::Config(ConfigError::PlainVless) => Notice::XrayPlainVless,
+        Error::PortUnavailable => Notice::PortBusy,
+        Error::Version => Notice::VersionMismatch,
+        Error::OwnMissing => Notice::OwnEngineMissing,
+        Error::OwnUnsuitable => Notice::OwnEngineUnsuitable,
+        Error::Elevated => Notice::Elevated,
+        Error::HelperUnavailable => Notice::HelperOffline,
+        Error::Busy => Notice::ServiceBusy,
+        Error::StartTimeout => Notice::EngineTimeout,
+        Error::StopTimeout => Notice::StopTimeout,
+        Error::Process => Notice::EngineFailed,
+        Error::Exited => Notice::EngineExited,
+        Error::Config(_) => Notice::ProtocolUnsupported,
+        Error::CustomTun => Notice::CustomDevice,
+    }
+}
+
+#[test]
+fn startup_failures_have_specific_notices() {
+    for error in [
+        Error::Busy,
+        Error::HelperUnavailable,
+        Error::HelperRequired,
+        Error::StartTimeout,
+        Error::StopTimeout,
+        Error::Exited,
+        Error::Process,
+        Error::Authentication,
+        Error::Version,
+        Error::Journal,
+    ] {
+        assert_ne!(failure_notice(error), Notice::ConnectionFailed);
+    }
+    assert_ne!(
+        failure_notice(Error::HelperUnavailable),
+        failure_notice(Error::HelperRequired)
+    );
+}
+
 pub(super) fn bind(
     ui: &Desktop,
     policy: SafetyPolicy,
@@ -209,37 +267,19 @@ impl Vpn {
             ui.set_network_waiting(false);
             ui.set_split_openvpn(false);
             self.previous = None;
+            ui.set_reconnecting(false);
             ui.set_phase(Phase::Idle);
             ui.set_dns_warning(Notice::None);
             let error = match result {
                 Ok(Ok(())) => return,
-                Ok(Err(Error::Missing(_))) => Notice::EngineMissing,
-                Ok(Err(Error::Integrity(_))) => Notice::ComponentIntegrity,
-                Ok(Err(Error::Safety(_))) => Notice::SafetyLock,
-                Ok(Err(Error::Proxy | Error::Journal)) => Notice::ProxyRecoveryRequired,
-                Ok(Err(Error::ProxyUnsupported)) => Notice::ProxyUnsupported,
-                Ok(Err(Error::DriverRequired)) => Notice::DriverRequired,
-                Ok(Err(Error::Unsupported)) => Notice::ProtocolUnsupported,
-                Ok(Err(Error::AmneziaWgMissing)) => Notice::AwgMissing,
-                Ok(Err(Error::OpenVpnMissing)) => Notice::OpenvpnMissing,
-                Ok(Err(Error::StrictReversePath)) => Notice::StrictReversePath,
-                Ok(Err(Error::Authentication)) => Notice::LoginRefused,
-                Ok(Err(Error::Unreachable)) => Notice::ServerSilent,
-                Ok(Err(Error::Tls)) => Notice::TlsFailed,
-                Ok(Err(Error::NetworkConflict)) => Notice::NetworkConflict,
-                Ok(Err(Error::Adapter)) => Notice::AdapterFailed,
-                Ok(Err(Error::HelperRequired | Error::HelperUnavailable)) => Notice::HelperRequired,
-                Ok(Err(Error::Config(ConfigError::Option))) => Notice::UnsupportedOptions,
-                Ok(Err(Error::Config(ConfigError::PlainVless))) => Notice::XrayPlainVless,
-                Ok(Err(Error::PortUnavailable)) => Notice::PortBusy,
-                Ok(Err(Error::Version)) => Notice::VersionMismatch,
-                Ok(Err(Error::OwnMissing)) => Notice::OwnEngineMissing,
-                Ok(Err(Error::OwnUnsuitable)) => Notice::OwnEngineUnsuitable,
-                Ok(Err(Error::Elevated)) => Notice::Elevated,
-                _ => Notice::ConnectionFailed,
+                Ok(Err(error)) => failure_notice(error),
+                Err(_) => Notice::EngineFailed,
             };
             ui.set_notice(error);
         } else {
+            if ui.get_phase() == Phase::Connected && session.state() != State::Running {
+                ui.set_reconnecting(true);
+            }
             ui.set_network_waiting(session.waiting());
             let phase = match session.state() {
                 State::Running => Phase::Connected,
@@ -247,6 +287,9 @@ impl Vpn {
                 _ => Phase::Connecting,
             };
             if phase != ui.get_phase() {
+                if phase == Phase::Connected {
+                    ui.set_reconnecting(false);
+                }
                 ui.set_split_openvpn(session.split_openvpn);
                 ui.set_phase(phase);
                 ui.set_dns_warning(if phase != Phase::Connected || !session.dns_unchanged() {

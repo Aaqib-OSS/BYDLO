@@ -54,7 +54,73 @@ pub enum RequestError {
     #[error("the answer is too large")]
     TooLarge,
 }
+/// Pin just the generated proxy endpoint. Keep certificate and WebSocket names intact.
+pub(crate) fn pin_endpoint(
+    config: &Secret<String>,
+    host: &str,
+    ip: std::net::IpAddr,
+) -> Option<Secret<String>> {
+    use serde_json::{Value, json};
+    let mut doc: Value = serde_json::from_str(config.expose()).ok()?;
+    let out = doc["outbounds"]
+        .as_array_mut()?
+        .iter_mut()
+        .find(|out| out["tag"] == "proxy")?;
+    for path in [
+        "/server",
+        "/settings/vnext/0/address",
+        "/settings/servers/0/address",
+    ] {
+        if let Some(value) = out.pointer_mut(path)
+            && value.as_str() == Some(host)
+        {
+            *value = json!(ip);
+            for (path, key) in [
+                ("/tls", "server_name"),
+                ("/streamSettings/tlsSettings", "serverName"),
+                ("/streamSettings/realitySettings", "serverName"),
+                ("/streamSettings/wsSettings", "host"),
+            ] {
+                if let Some(obj) = out.pointer_mut(path).and_then(Value::as_object_mut) {
+                    obj.entry(key).or_insert_with(|| json!(host));
+                }
+            }
+            if out["transport"]["type"] == "ws" && out["transport"]["headers"]["Host"].is_null() {
+                out["transport"]["headers"]["Host"] = json!(host);
+            }
+            return Some(Secret::new(doc.to_string()));
+        }
+    }
+    None
+}
+
+#[test]
+fn pin_keeps_tls_identity() {
+    use serde_json::json;
+    for out in [
+        json!({"tag":"proxy","server":"vpn.example","tls":{"enabled":true}}),
+        json!({"tag":"proxy","settings":{"vnext":[{"address":"vpn.example"}]},"streamSettings":{"tlsSettings":{"serverName":"other.example"}}}),
+    ] {
+        let input = Secret::new(json!({"outbounds":[out]}).to_string());
+        let pinned = pin_endpoint(&input, "vpn.example", "192.0.2.1".parse().unwrap()).unwrap();
+        assert!(pinned.expose().contains("192.0.2.1"));
+        assert!(pinned.expose().contains(if out.get("tls").is_some() {
+            "vpn.example"
+        } else {
+            "other.example"
+        }));
+    }
+}
+
 pub trait Transport {
+    /// Perform one subscription request. A redirect carries a private Location.
+    fn subscription(
+        &mut self,
+        url: &Url,
+        limit: usize,
+    ) -> Result<Result<Vec<u8>, String>, RequestError> {
+        self.get(url, limit).map(Ok)
+    }
     fn get(&mut self, url: &Url, limit: usize) -> Result<Vec<u8>, RequestError>;
 }
 
@@ -151,7 +217,29 @@ impl<T: Transport> Client<T> {
         }
         url.set_fragment(None);
         self.record(purpose, &url)?;
-        self.transport.get(&url, limit).map(Secret::new)
+        if purpose != Purpose::Subscription {
+            return self.transport.get(&url, limit).map(Secret::new);
+        }
+        for hop in 0..=3 {
+            match self.transport.subscription(&url, limit)? {
+                Ok(data) => return Ok(Secret::new(data)),
+                Err(location)
+                    if hop < 3 && !location.trim().is_empty() && location.len() <= 8192 =>
+                {
+                    url = url.join(&location).map_err(|_| RequestError::InvalidUrl)?;
+                    if url.scheme() != "https"
+                        || !url.username().is_empty()
+                        || url.password().is_some()
+                    {
+                        return Err(RequestError::InvalidUrl);
+                    }
+                    url.set_fragment(None);
+                    self.record(purpose, &url)?;
+                }
+                Err(_) => return Err(RequestError::Failed),
+            }
+        }
+        Err(RequestError::Failed)
     }
     fn record(&mut self, purpose: Purpose, url: &Url) -> Result<(), RequestError> {
         self.journal
@@ -166,6 +254,25 @@ pub struct Https {
     #[cfg(not(target_os = "android"))]
     client: reqwest::blocking::Client,
 }
+#[cfg(any(test, target_os = "android"))]
+pub(crate) fn android_peer(policy: SafetyPolicy, host: &str) -> Option<std::net::IpAddr> {
+    use std::net::ToSocketAddrs;
+    policy
+        .with_process()
+        .ensure_allowed(crate::safety::GuardedAction::StartEngine)
+        .ok()?;
+    #[cfg(target_os = "android")]
+    Client::online(policy)
+        .ok()?
+        .request_log()
+        .record(Purpose::PeerLookup, host);
+    (host, 0)
+        .to_socket_addrs()
+        .ok()?
+        .next()
+        .map(|addr| addr.ip())
+}
+
 impl Client<Https> {
     pub fn online(policy: SafetyPolicy) -> Result<Self, RequestError> {
         let policy = policy.with_process();
@@ -194,6 +301,42 @@ impl Client<Https> {
     }
 }
 impl Transport for Https {
+    fn subscription(
+        &mut self,
+        url: &Url,
+        limit: usize,
+    ) -> Result<Result<Vec<u8>, String>, RequestError> {
+        #[cfg(target_os = "android")]
+        let (status, body) = bydlo_platform::android::https_get(url.as_str(), limit)
+            .map_err(|_| RequestError::Failed)?;
+        #[cfg(not(target_os = "android"))]
+        let (status, body) = {
+            let response = self
+                .client
+                .get(url.clone())
+                .timeout(Duration::from_secs(60))
+                .send()
+                .map_err(|_| RequestError::Failed)?;
+            let status = response.status().as_u16();
+            let body = if complete_response(status) {
+                read_body(response, limit)?
+            } else {
+                response
+                    .headers()
+                    .get("location")
+                    .map(|v| v.as_bytes().to_vec())
+                    .unwrap_or_default()
+            };
+            (status, body)
+        };
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            return String::from_utf8(body)
+                .map(Err)
+                .map_err(|_| RequestError::InvalidUrl);
+        }
+        checked(status, body, limit).map(Ok)
+    }
+
     #[cfg(target_os = "android")]
     fn get(&mut self, url: &Url, limit: usize) -> Result<Vec<u8>, RequestError> {
         let (status, body) = bydlo_platform::android::https_get(url.as_str(), limit)
@@ -278,5 +421,49 @@ mod tests {
                 Err(RequestError::Status(status))
             );
         }
+    }
+}
+
+#[test]
+fn subscription_redirects_log_only_accepted_hosts() {
+    struct Redirect(&'static str);
+    impl Transport for Redirect {
+        fn get(&mut self, _: &Url, _: usize) -> Result<Vec<u8>, RequestError> {
+            unreachable!()
+        }
+        fn subscription(
+            &mut self,
+            url: &Url,
+            _: usize,
+        ) -> Result<Result<Vec<u8>, String>, RequestError> {
+            if url.host_str() == Some("next.example") {
+                assert_eq!(url.fragment(), None);
+                Ok(Ok(vec![1]))
+            } else {
+                Ok(Err(self.0.into()))
+            }
+        }
+    }
+    for (location, count, ok) in [
+        ("https://next.example/key#secret", 2, true),
+        ("http://next.example", 1, false),
+        ("https://user@next.example", 1, false),
+        ("/loop", 4, false),
+    ] {
+        let mut client = Client::new(Redirect(location));
+        let result = client.request(
+            Trigger::User(Purpose::Subscription),
+            &Settings::default(),
+            "https://start.example/private",
+            1024,
+        );
+        assert_eq!(result.is_ok(), ok);
+        assert_eq!(client.journal().len(), count);
+        assert!(
+            client
+                .journal()
+                .iter()
+                .all(|e| matches!(e.host.as_str(), "start.example" | "next.example"))
+        );
     }
 }

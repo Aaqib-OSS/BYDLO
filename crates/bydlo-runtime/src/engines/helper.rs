@@ -577,6 +577,18 @@ impl ZapretSession {
             Response::Refused {
                 reason: bydlo_ipc::Refusal::Journal,
             } => return Err(Error::Journal),
+            Response::Refused {
+                reason: bydlo_ipc::Refusal::Component,
+            } => return Err(Error::OwnMissing),
+            Response::Refused {
+                reason: bydlo_ipc::Refusal::InvalidConfig,
+            } => return Err(generate::Error::Option.into()),
+            Response::Refused {
+                reason: bydlo_ipc::Refusal::Driver,
+            } => return Err(Error::DriverRequired),
+            Response::Refused {
+                reason: bydlo_ipc::Refusal::VersionMismatch,
+            } => return Err(Error::Version),
             _ => return Err(Error::Process),
         }
         let (stop, rx) = oneshot::channel();

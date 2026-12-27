@@ -15,6 +15,7 @@ pub mod subscriptions;
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Source {
     pub(crate) name: String,
+    pub(crate) start: usize,
     pub(crate) members: Vec<String>,
 }
 
@@ -343,6 +344,9 @@ impl Profiles {
                 }
             }
             result.profiles.1.retain_mut(|feed| {
+                if feed.start > index {
+                    feed.start -= 1;
+                }
                 feed.members.retain(|member| member != &removed.id);
                 !feed.members.is_empty()
             });
@@ -472,7 +476,10 @@ impl Profiles {
             store.save_locked(&state)?;
             items.extend(new);
             items.extend(incoming.into_iter().flat_map(|feed| feed.profiles));
-            feeds.extend(sources);
+            feeds.extend(sources.into_iter().map(|mut feed| {
+                feed.start += index;
+                feed
+            }));
         }
         Ok((
             Self(items.into_iter().map(Arc::new).collect(), feeds),
@@ -529,6 +536,14 @@ impl Profiles {
             .iter()
             .map(|p| &p.profile)
             .eq(self.0.iter().map(|p| &p.profile))
+    }
+
+    /// Subscription of a row in storage order, or the empty string for manual imports.
+    pub fn source_name(&self, index: usize) -> &str {
+        self.1
+            .iter()
+            .find(|f| (f.start..f.start + f.members.len()).contains(&index))
+            .map_or("", |f| f.name.as_str())
     }
 
     pub fn subscription_names(&self) -> impl Iterator<Item = &str> {

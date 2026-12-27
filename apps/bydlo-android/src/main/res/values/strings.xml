@@ -13,4 +13,5 @@
     <string name="document_busy">A document is already being imported. Try again later.</string>
     <string name="document_saved">File saved.</string>
     <string name="document_not_saved">Export failed. The file may be incomplete. Do not use it as a backup.</string>
+    <string name="tile_open">Open BYDLO and select a VPN profile.</string>
 </resources>

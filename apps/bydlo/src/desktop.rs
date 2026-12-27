@@ -219,6 +219,14 @@ pub(super) fn run(
     let zap = tools::zapret(&ui, wake.clone());
     vpn::bind(&ui, policy, vpn.clone(), store.clone(), wake.clone());
     window_actions(&ui);
+    if prefs.is_some() && !ui.get_mock() && !ui.get_safe() {
+        if ui.get_start_telegram() {
+            ui.invoke_telegram();
+        }
+        if ui.get_start_zap() && ui.get_zap_supported() && !ui.get_connect_at_start() {
+            ui.invoke_zapret();
+        }
+    }
 
     // Another start of the application, or on macOS a click on its icon.
     let asked = Arc::new(AtomicBool::new(false));

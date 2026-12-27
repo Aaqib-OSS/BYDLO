@@ -193,6 +193,13 @@ impl Desktop {
         self.set_loading(false);
         let notice = match result {
             Ok(update) => {
+                self.set_added_count(
+                    update
+                        .profiles
+                        .labels()
+                        .len()
+                        .saturating_sub(vpn.profiles.labels().len()) as i32,
+                );
                 self.show_import_report(&update.report);
                 if let Some(index) = update.index {
                     self.show_profiles(&update.profiles, index);
@@ -243,7 +250,13 @@ impl Import {
         } else {
             picker
         };
-        Ok(picker.pick_file().map(|path| Self::File(path, source == 2)))
+        Ok(picker.pick_files().map(|mut paths| {
+            if paths.len() == 1 {
+                Self::File(paths.remove(0), source == 2)
+            } else {
+                Self::Files(paths)
+            }
+        }))
     }
 
     /// Read text sources once and recognize tunnel files before link parsing.
@@ -334,10 +347,11 @@ impl ProfileUpdate {
         active: Option<usize>,
     ) -> Result<Self, Notice> {
         let data = source.parse()?;
+        let before = profiles.labels().len();
         let added = import::add(profiles, store, data, active).map_err(profile_error)?;
         let notice = if added.report != import::ImportReport::default() {
             Notice::ImportReport
-        } else if active.is_some() {
+        } else if active.is_some() || added.profiles.labels().len() > before + 1 {
             Notice::ProfilesAdded
         } else {
             Notice::None

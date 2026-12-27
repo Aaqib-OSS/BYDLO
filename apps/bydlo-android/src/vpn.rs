@@ -204,6 +204,7 @@ fn notice(error: Error) -> Notice {
     match error {
         Error::ExcludedApp => Notice::ExcludedApp,
         Error::Permission => Notice::VpnPermission,
+        Error::PeerDns => Notice::PeerDns,
         Error::Engine(engines::Error::Safety(_)) => Notice::SafetyLock,
         Error::Engine(engines::Error::Config(bydlo_runtime::import::ConfigError::Option)) => {
             Notice::UnsupportedOptions
@@ -240,6 +241,29 @@ extern "system" fn Java_org_bydlo_preview_Native_restore<'l>(
         Ok(vpn::service_storage(env, &service)?.is_some_and(|(dir, keys)| vpn::restore(dir, keys)))
     })
     .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_bydlo_preview_Native_tileConnect<'l>(
+    mut env: EnvUnowned<'l>,
+    _this: JObject<'l>,
+    service: JObject<'l>,
+) -> jboolean {
+    env.with_env(|env| -> jni::errors::Result<_> {
+        Ok(vpn::service_storage(env, &service)?
+            .is_some_and(|(dir, keys)| vpn::tile_connect(dir, keys)))
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_bydlo_preview_Native_tileState<'l>(
+    _: EnvUnowned<'l>,
+    _: JObject<'l>,
+) -> jint {
+    if managed() { 4 } else { vpn::tile_state() }
 }
 
 /// Interface settings, or null if no connection waits for the interface.

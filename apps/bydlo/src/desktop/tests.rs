@@ -791,7 +791,10 @@ fn mock_desktop_session() {
     };
     assert_eq!(
         format_request(&ui, &request),
-        "01:02:03 UTC · Задержка · example.org"
+        format!(
+            "{} · Задержка · example.org",
+            chrono::DateTime::<chrono::Local>::from(request.time).format("%T")
+        )
     );
     assert_eq!(ui.menu().labels, ["Открыть", "Подключить", "Выйти"]);
     ui.invoke_select_language(Language::En);
@@ -799,7 +802,10 @@ fn mock_desktop_session() {
     assert_eq!(ui.prefs().language, Some(AppLanguage::En));
     assert_eq!(
         format_request(&ui, &request),
-        "01:02:03 UTC · Latency · example.org"
+        format!(
+            "{} · Latency · example.org",
+            chrono::DateTime::<chrono::Local>::from(request.time).format("%T")
+        )
     );
     assert_eq!(ui.menu().labels, ["Open", "Connect", "Quit"]);
     ui.set_connection_lost(true);

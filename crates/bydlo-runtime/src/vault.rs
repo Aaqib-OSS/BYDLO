@@ -323,6 +323,10 @@ impl<K: KeyStore> Vault<K> {
                 visit(&feed.name, &feed.address);
                 feeds.push(crate::profiles::Source {
                     name: feed.name.clone(),
+                    start: saved
+                        .iter()
+                        .position(|p| Some(&p.id) == feed.members.first())
+                        .ok_or(VaultError::Invalid)?,
                     members: feed.members.clone(),
                 });
             }
@@ -433,6 +437,7 @@ impl<K: KeyStore> Vault<K> {
                 members: members.clone(),
             });
             sources.push(crate::profiles::Source {
+                start: saved.len() - members.len(),
                 name: name.into(),
                 members,
             });

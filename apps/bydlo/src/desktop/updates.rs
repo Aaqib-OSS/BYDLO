@@ -54,11 +54,7 @@ pub(super) fn bind(ui: &Desktop, client: Option<Client<Https>>) -> impl FnMut(&D
 }
 
 pub(super) fn format_request(ui: &Desktop, request: &Request) -> String {
-    let seconds = request
-        .time
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+    let time = chrono::DateTime::<chrono::Local>::from(request.time);
     let purpose = match request.purpose {
         Purpose::Subscription => ui.get_log_subscription(),
         Purpose::UpdateCheck => ui.get_log_update_check(),
@@ -68,13 +64,7 @@ pub(super) fn format_request(ui: &Desktop, request: &Request) -> String {
         Purpose::PeerLookup => ui.get_log_peer_lookup(),
         Purpose::Telegram => ui.get_log_telegram(),
     };
-    format!(
-        "{:02}:{:02}:{:02} UTC · {purpose} · {}",
-        seconds / 3600 % 24,
-        seconds / 60 % 60,
-        seconds % 60,
-        request.host
-    )
+    format!("{} · {purpose} · {}", time.format("%T"), request.host)
 }
 
 fn journal(mut language: Language, log: RequestLog) -> impl FnMut(&Desktop) {

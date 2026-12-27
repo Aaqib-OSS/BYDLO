@@ -84,6 +84,18 @@ pub struct Settings {
     pub reduce_motion: bool,
     pub tray: bool,
     pub retry: bool,
+    #[serde(default)]
+    pub zap_strategy: i32,
+    #[serde(default)]
+    pub zap_game: i32,
+    #[serde(default)]
+    pub zap_include: String,
+    #[serde(default)]
+    pub zap_exclude: String,
+    #[serde(default)]
+    pub start_telegram: bool,
+    #[serde(default)]
+    pub start_zap: bool,
     pub bypass: bool,
     pub system_proxy: bool,
     /// "Whole device" (TUN through the helper) for sing-box and Xray profiles (#702).
@@ -520,7 +532,18 @@ impl Store {
                     return if self.dir.join("desktop.json").try_exists()? {
                         Ok(Snapshot::Upgrade(State::default()))
                     } else {
-                        Ok(Snapshot::Ready(Loaded::Current(State::default())))
+                        Ok(Snapshot::Ready(Loaded::Current(State {
+                            settings: Settings {
+                                retry: true,
+                                language: sys_locale::get_locale()
+                                    .and_then(|code| {
+                                        Language::from_code(code.split(['-', '_']).next()?)
+                                    })
+                                    .filter(|language| *language == Language::En),
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        })))
                     };
                 }
             }

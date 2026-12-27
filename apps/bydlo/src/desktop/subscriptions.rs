@@ -114,10 +114,15 @@ impl Subscriptions {
                 ui.set_notice(Notice::None);
             }
             ui.set_feed_result(Notice::None);
+            let connected = ui.get_phase() == Phase::Connected;
+            if connected && (remove || ui.get_selected() < 0) {
+                return;
+            }
             let chosen = index < 0;
             let change = match usize::try_from(index) {
                 Err(_) => Change::add(&name, &url),
                 Ok(index) if remove => Change::Remove(index),
+                Ok(index) if connected => Change::RefreshActive(index, ui.get_selected() as usize),
                 Ok(index) => Change::Refresh(index),
             };
             this.change(&ui, change, chosen);
@@ -125,6 +130,7 @@ impl Subscriptions {
     }
 
     fn change(&self, ui: &Desktop, change: Change, chosen: bool) {
+        let connected = ui.get_phase() == Phase::Connected;
         let profiles = (self.current)();
         let (store, mut client) = (self.store.clone(), self.client.clone());
         let replace = self.replace.clone();
@@ -139,7 +145,7 @@ impl Subscriptions {
                         ui.show_import_report(&changed.report);
                         let previous = usize::try_from(ui.get_selected()).ok();
                         ui.show_profiles(&changed.profiles, changed.index);
-                        if !chosen {
+                        if !chosen || connected {
                             let next =
                                 previous.and_then(|i| changed.positions.get(i).copied().flatten());
                             ui.set_selected(next.map_or(-1, |i| i as i32));

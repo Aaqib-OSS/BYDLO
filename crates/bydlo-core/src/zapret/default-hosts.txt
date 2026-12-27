@@ -13,6 +13,7 @@ cdn-telegram.org
 cdn.telegram.org
 cdngc.net
 cdngs.net
+cdninstagram.com
 cfargotunnel.com
 cfl.re
 cloudflare-dns.com
@@ -72,6 +73,8 @@ discordsez.com
 edgecastcdn.net
 encore.scdn.co
 every1dns.net
+facebook.com
+fbcdn.net
 ffzap.com
 footprint.net
 fragment.com
@@ -86,6 +89,7 @@ graph.org
 gstatic.com
 hwcdn.net
 i.scdn.co
+instagram.com
 isbgpsafeyet.com
 jnn-pa.googleapis.com
 lichess.org
@@ -108,6 +112,7 @@ s3.amazonaws.com
 scdn.co
 secure.footprint.net
 secure.llnwd.net
+signal.org
 signin.aws.amazon.com
 sndcdn.com
 soundcloud.com
@@ -144,6 +149,8 @@ vesta.web.telegram.org
 videodelivery.net
 warp.plus
 web.telegram.org
+whatsapp.com
+whatsapp.net
 wide-youtube.l.google.com
 workers.dev
 www.cloudflare.com
