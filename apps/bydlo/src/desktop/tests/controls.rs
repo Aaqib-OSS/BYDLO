@@ -493,6 +493,71 @@ const STATES: &[State] = &[
 ];
 
 pub(super) fn every_control_answers() {
+    let state = |name| STATES.iter().find(|state| state.name == name).unwrap();
+    let (ui, calls, _) = window(state("changed proxy"));
+    ui.show_telegram(bydlo_runtime::tg_ws::Form {
+        listen: "192.168.1.20".into(),
+        ..Default::default()
+    });
+    ui.set_tg_listen("".into());
+    ui.invoke_toggle_telegram_form();
+    assert!(ui.get_tg_pending());
+    ui.invoke_edit_telegram();
+    assert!(ui.get_tg_listen().is_empty() && ui.get_tg_expanded());
+    ui.invoke_toggle_telegram_form();
+    ui.invoke_discard_telegram();
+    assert_eq!(ui.get_tg_listen(), "192.168.1.20");
+    assert!(!ui.get_tg_expanded());
+    ui.invoke_toggle_telegram_form();
+    ui.set_tg_listen("".into());
+    ui.invoke_toggle_telegram_form();
+    ui.invoke_submit_telegram();
+    assert!(
+        calls
+            .borrow()
+            .iter()
+            .any(|s| s.starts_with("on_save_telegram"))
+    );
+    ui.show_telegram(Default::default());
+    settle();
+    assert!(!ui.get_tg_expanded());
+    assert!(ui.get_tg_saved().listen.is_empty());
+    ui.hide().unwrap();
+    for (width, height) in [(320., 640.), (360., 640.), (320., 360.), (360., 360.)] {
+        let (ui, _, _) = window(state("export"));
+        ui.set_android(true);
+        ui.global::<super::super::generated::Metrics>()
+            .set_touch(true);
+        ui.window().set_size(slint::LogicalSize::new(width, height));
+        for (language, labels) in [
+            (Language::Ru, ["Отмена", "Поделиться…", "Экспорт…"]),
+            (Language::En, ["Cancel", "Share…", "Export…"]),
+        ] {
+            ui.apply_language(language).unwrap();
+            settle();
+            let rects = labels.map(|label| {
+                let button = controls(&ui)
+                    .into_iter()
+                    .find(|e| e.accessible_label().is_some_and(|s| s == label))
+                    .unwrap_or_else(|| panic!("{label}"));
+                let (p, size) = (button.absolute_position(), button.size());
+                assert!(
+                    p.x >= 0.
+                        && p.y >= 0.
+                        && p.x + size.width <= width
+                        && p.y + size.height <= height,
+                    "{label} {p:?} {size:?}"
+                );
+                (p.x, p.y, p.x + size.width, p.y + size.height)
+            });
+            assert!(
+                rects[1].3 <= rects[0].1 && rects[1].3 <= rects[2].1 && rects[0].2 <= rects[2].0
+            );
+        }
+        ui.global::<super::super::generated::Metrics>()
+            .set_touch(false);
+        ui.hide().unwrap();
+    }
     let mut problems = Vec::new();
     let mut called = BTreeSet::new();
     let mut callbacks = Vec::new();

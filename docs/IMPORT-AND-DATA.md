@@ -97,6 +97,7 @@ HTTP-прокси передаёт только TCP, сервер SOCKS може
 ## WireGuard и AmneziaWG
 
 Файл `.conf` или ссылка `wireguard://` становятся профилем AmneziaWG, даже если это обычный WireGuard.
+Ссылки WireGuard также читаются из обычных списков, подписок Base64 и QR-кодов. Для ключа vpn:// экспортируйте из AmneziaVPN файл .conf.
 
 - В файле нужны одна секция `[Interface]` с `PrivateKey` и `Address` и хотя бы одна `[Peer]` с `PublicKey`, `AllowedIPs`
   и `Endpoint`.

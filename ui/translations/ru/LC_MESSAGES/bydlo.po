@@ -1444,8 +1444,8 @@ msgid "TCP latency"
 msgstr "TCP-задержка"
 
 msgctxt "Desktop"
-msgid "Time of a TCP connection to the server. It does not prove that the VPN works. Hysteria 2, TUIC and other UDP protocols cannot be checked."
-msgstr "Время TCP-подключения к серверу. Оно не доказывает, что VPN работает. Hysteria 2, TUIC и другие протоколы на UDP так проверить нельзя."
+msgid "TCP time only. OpenVPN uses the first server. UDP is unsupported. If DNS is busy, servers are marked as not checked. Try again later."
+msgstr "Только время TCP-подключения. Для OpenVPN проверяется первый сервер. UDP не поддерживается. Если DNS занят, появится «не проверено». Повторите позже."
 
 msgctxt "Desktop"
 msgid "Link or QR code…"
@@ -1646,3 +1646,24 @@ msgstr "Не удалось создать сетевой интерфейс VPN
 msgctxt "Desktop"
 msgid "Disconnected: another program keeps changing the routes or DNS. Turn off its network control or use Proxy mode."
 msgstr "VPN отключён: другая программа меняет маршруты или DNS. Отключите в ней управление сетью или выберите режим «Прокси»."
+
+msgid "not checked"
+msgstr "не проверено"
+
+msgid "Discard changes"
+msgstr "Отменить правки"
+
+msgid "Keep editing"
+msgstr "Продолжить редактирование"
+
+msgid "Save or discard your changes before starting the proxy."
+msgstr "Чтобы запустить прокси, сохраните или отмените правки."
+
+msgid "Only the theme and accent can be imported."
+msgstr "Можно перенести только тему и акцент."
+
+msgid "BYDLO cannot read vpn:// keys. Export a .conf file from AmneziaVPN and open it here."
+msgstr "BYDLO не поддерживает ключи vpn://. Экспортируйте файл .conf из AmneziaVPN и откройте его здесь."
+
+msgid "The file holds access keys. Keep the password separate."
+msgstr "В файле есть ключи доступа. Храните пароль отдельно."

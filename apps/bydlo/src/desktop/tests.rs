@@ -247,12 +247,23 @@ fn a_failed_subscription_can_be_corrected(ui: &Desktop) {
         assert_eq!(calls.take(), [sent]);
         assert!(ui.get_subscriptions_open());
         let notice = ui.subscription_error(error);
-        ui.set_notice(notice);
+        ui.set_feed_result(notice);
         assert!(shows(ui, text), "{text}");
+    }
+    for warning in [Notice::PreferencesSaveFailed, Notice::ProxyRecoveryRequired] {
+        ui.set_notice(warning);
+        ui.set_feed_result(ui.subscription_error(Error::Invalid));
+        assert!(ui.get_feed_text().contains("название не занято"));
+        assert_eq!(
+            field("Название новой подписки").accessible_value().unwrap(),
+            "Дом"
+        );
+        assert_eq!(ui.get_notice(), warning);
     }
     // Cancelling clears the message and the fields.
     press(ui, "Отмена");
-    assert_eq!(ui.get_notice(), Notice::None);
+    assert_eq!(ui.get_notice(), Notice::ProxyRecoveryRequired);
+    ui.set_notice(Notice::None);
     slint::platform::update_timers_and_animations();
     let closed = ElementHandle::find_by_accessible_label(ui, "Ссылка HTTPS").next();
     assert!(closed.is_none());
@@ -574,6 +585,24 @@ fn mock_desktop_session() {
     };
     ui.configure(&imported).unwrap();
     assert_eq!(ui.get_status(), "Disconnected");
+    assert!(!ui.invoke_can_apply_transfer(true));
+    ui.set_transfer_has_appearance(true);
+    assert!(!ui.invoke_can_apply_transfer(false));
+    assert!(ui.invoke_can_apply_transfer(true));
+    ui.set_transfer_has_appearance(false);
+    for warning in [Notice::DnsUnchanged, Notice::DnsUnprotected] {
+        ui.set_phase(Phase::Connected);
+        ui.set_dns_warning(warning);
+        ui.set_notice(Notice::LinkCopied);
+        ui.set_page(1);
+        assert!(ui.get_dns_text().contains("DNS"));
+        ui.set_notice(Notice::None);
+        ui.set_page(0);
+        assert!(!ui.get_dns_text().is_empty());
+        ui.set_phase(Phase::Idle);
+        assert!(ui.get_dns_text().is_empty());
+        ui.set_dns_warning(Notice::None);
+    }
     assert_eq!(ui.prefs(), imported);
     let metrics = ui.global::<super::generated::Metrics>();
     assert_eq!(metrics.get_motion_scale(), 0.0);
@@ -600,6 +629,20 @@ fn mock_desktop_session() {
     ui.set_profiles(rows("VLESS"));
     ui.set_device_mode_available(true);
     assert!(!ui.get_device_active());
+    for width in [360., 820.] {
+        ui.window().set_size(slint::LogicalSize::new(width, 700.));
+        for phase in [Phase::Idle, Phase::Connecting, Phase::Connected] {
+            ui.set_phase(phase);
+            ui.set_device_mode(false);
+            assert!(
+                ui.get_proxy_caption()
+                    .contains(ui.get_local_proxy().as_str())
+            );
+            ui.set_device_mode(true);
+            assert!(ui.get_proxy_caption().is_empty());
+        }
+    }
+    ui.set_phase(Phase::Idle);
     ui.set_device_mode(true);
     assert!(ui.get_device_active());
     assert!(ui.prefs().device_mode);
@@ -1107,6 +1150,9 @@ fn mock_desktop_session() {
     let results = |ui: &Desktop| slint::Model::iter(&ui.get_latency()).collect::<Vec<_>>();
     assert_eq!(results(&ui)[..4], [42, -1, -2, 0]);
     snapshot(&ui, 45, 820., 580.);
+    ui.show_latency(Progress::Row(3, Latency::NotChecked));
+    assert_eq!(results(&ui)[3], -3);
+    assert!(!ui.invoke_latency_text(-3).is_empty());
     ui.invoke_check_latency();
     assert!(!ui.get_checking());
     ui.show_profiles(&vpn.profiles, 0);

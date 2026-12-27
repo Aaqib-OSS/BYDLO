@@ -194,8 +194,10 @@ impl Desktop {
         let notice = match result {
             Ok(update) => {
                 self.show_import_report(&update.report);
-                self.show_profiles(&update.profiles, update.index);
-                vpn.profiles = update.profiles;
+                if let Some(index) = update.index {
+                    self.show_profiles(&update.profiles, index);
+                    vpn.profiles = update.profiles;
+                }
                 update.notice
             }
             Err(notice) => notice,
@@ -272,6 +274,7 @@ impl Import {
         match import::parse_text(&text, name) {
             Ok(Parsed::Ready(data)) => Ok(Step::Import(Self::Ready(data))),
             Ok(Parsed::Login(config, name)) => Ok(Step::Login((config, name))),
+            Err(import::Error::AmneziaKey) => Err(Notice::AmneziaKey),
             Err(import::Error::Links) => Err(invalid),
             Err(import::Error::AmneziaWg) => Err(Notice::AwgRejected),
             Err(import::Error::UnsupportedOptions) => Err(Notice::UnsupportedOptions),
@@ -317,7 +320,7 @@ impl Import {
 pub(super) struct ProfileUpdate {
     report: import::ImportReport,
     profiles: Profiles,
-    index: usize,
+    index: Option<usize>,
     /// The user added the profile at `index`, so it is the new choice.
     chosen: bool,
     notice: Notice,
@@ -343,7 +346,7 @@ impl ProfileUpdate {
             report: added.report,
             profiles: added.profiles,
             index: added.index,
-            chosen: active.is_none(),
+            chosen: active.is_none() && added.index.is_some(),
             notice,
         })
     }
@@ -383,7 +386,7 @@ pub(super) fn update_profiles(
             let update = ProfileUpdate {
                 report: Default::default(),
                 profiles,
-                index: remembered.unwrap_or(0),
+                index: Some(remembered.unwrap_or(0)),
                 chosen: false,
                 notice: Notice::None,
             };
