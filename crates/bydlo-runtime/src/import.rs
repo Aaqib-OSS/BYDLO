@@ -194,6 +194,7 @@ impl ImportReport {
 /// Outcome of [`add`].
 #[allow(missing_debug_implementations)]
 pub struct Added {
+    pub added: usize,
     pub profiles: Profiles,
     /// The profile to select: the first new one, or the active one. None for a report without changes.
     pub index: Option<usize>,
@@ -222,6 +223,7 @@ pub fn add(
         Err(ProfileError::Duplicate) if report.incomplete() => {
             report.duplicates = count;
             return Ok(Added {
+                added: 0,
                 profiles,
                 index: None,
                 report,
@@ -231,6 +233,7 @@ pub fn add(
     };
     report.duplicates = count.saturating_sub(profiles.labels().len() - first);
     Ok(Added {
+        added: profiles.labels().len() - first,
         report,
         index: Some(active.unwrap_or(first)),
         profiles,

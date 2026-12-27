@@ -147,7 +147,7 @@ jobs:
         run: |
           source scripts/env.sh
           src=apps/bydlo-android/src/main/kotlin/org/bydlo/preview
-          kotlinc "$src/Download.kt" "$src/DocumentWrite.kt" "$src/ProxyWorkers.kt" scripts/android/DocumentAndServiceTest.kt -include-runtime -d .tmp/android-unit.jar
+          kotlinc "$src/Download.kt" "$src/DocumentWrite.kt" "$src/ProxyWorkers.kt" "$src/TileStatus.kt" scripts/android/DocumentAndServiceTest.kt -include-runtime -d .tmp/android-unit.jar
           java -jar .tmp/android-unit.jar
       - name: Set up Android targets and build tools
         run: |

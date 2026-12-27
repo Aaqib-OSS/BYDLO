@@ -620,8 +620,8 @@ msgid "macOS uses PAC, automatic proxy discovery or proxy authentication. Turn o
 msgstr "В macOS включён PAC, автообнаружение прокси или авторизация. Чтобы сохранить эти настройки, выключите системный прокси в BYDLO."
 
 msgctxt "Desktop"
-msgid "The macOS system proxy needs the BYDLO helper. Install it or turn off the system proxy in Settings."
-msgstr "Для системного прокси macOS нужен helper BYDLO. Установите его или выключите системный прокси в настройках."
+msgid "Install BYDLO Helper or turn off the system proxy in Settings to use only the local proxy."
+msgstr "Установите BYDLO Helper или выключите системный прокси в настройках, чтобы использовать только локальный прокси."
 
 msgctxt "Desktop"
 msgid "The helper changes HTTP and HTTPS proxy settings for all users of the primary network service."
@@ -1317,8 +1317,8 @@ msgid "Profile deleted. Reopen the app to finish removing its secrets."
 msgstr "Профиль удалён. Перезапустите приложение, чтобы завершить удаление секретов."
 
 msgctxt "Desktop"
-msgid "Deleting the last profile of a subscription also removes that subscription."
-msgstr "При удалении последнего профиля подписки удалится и сама подписка."
+msgid "This is the last server in “{}”. The subscription will also be removed."
+msgstr "Это последний сервер в подписке «{}». Подписка тоже удалится."
 
 msgctxt "Desktop"
 msgid "Delete profile?"
@@ -1447,6 +1447,14 @@ msgstr "Переподключение…"
 msgctxt "Desktop"
 msgid "DNS could not resolve the WireGuard server. Check Endpoint and your network."
 msgstr "Не удалось определить адрес сервера WireGuard через DNS. Проверьте Endpoint и сеть."
+
+msgctxt "Desktop"
+msgid "No servers found"
+msgstr "Ничего не найдено"
+
+msgctxt "Desktop"
+msgid "Clear search"
+msgstr "Очистить поиск"
 
 msgctxt "Desktop"
 msgid "Search servers"

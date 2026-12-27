@@ -148,6 +148,7 @@ impl Importer {
                 ui.set_loading(false);
                 match result {
                     Ok(added) => {
+                        ui.set_added_count(added.added as i32);
                         let Some(index) = added.index else {
                             ui.show_import_report(&added.report);
                             ui.set_notice(Notice::ImportReport);
@@ -161,8 +162,10 @@ impl Importer {
                         if added.report != import::ImportReport::default() {
                             ui.show_import_report(&added.report);
                             ui.set_notice(Notice::ImportReport);
-                        } else if active.is_some() {
+                        } else if active.is_some() || added.added > 1 {
                             ui.set_notice(Notice::ProfilesAdded);
+                        } else {
+                            ui.set_notice(Notice::None);
                         }
                     }
                     Err(error) => ui.set_notice(profile_error(error)),

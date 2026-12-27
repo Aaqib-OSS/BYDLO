@@ -194,13 +194,7 @@ impl Desktop {
         self.set_loading(false);
         let notice = match result {
             Ok(update) => {
-                self.set_added_count(
-                    update
-                        .profiles
-                        .labels()
-                        .len()
-                        .saturating_sub(vpn.profiles.labels().len()) as i32,
-                );
+                self.set_added_count(update.added as i32);
                 self.show_import_report(&update.report);
                 if let Some(index) = update.index {
                     self.show_profiles(&update.profiles, index);
@@ -350,6 +344,7 @@ impl Import {
 }
 
 pub(super) struct ProfileUpdate {
+    added: usize,
     report: import::ImportReport,
     profiles: Profiles,
     index: Option<usize>,
@@ -366,16 +361,16 @@ impl ProfileUpdate {
         active: Option<usize>,
     ) -> Result<Self, Notice> {
         let data = source.parse()?;
-        let before = profiles.labels().len();
         let added = import::add(profiles, store, data, active).map_err(profile_error)?;
         let notice = if added.report != import::ImportReport::default() {
             Notice::ImportReport
-        } else if active.is_some() || added.profiles.labels().len() > before + 1 {
+        } else if active.is_some() || added.added > 1 {
             Notice::ProfilesAdded
         } else {
             Notice::None
         };
         Ok(Self {
+            added: added.added,
             report: added.report,
             profiles: added.profiles,
             index: added.index,
@@ -422,6 +417,7 @@ pub(super) fn update_profiles(
             let profiles = Profiles::load(&store).map_err(profile_error)?;
             let remembered = profiles.selected(&store);
             let update = ProfileUpdate {
+                added: 0,
                 report: Default::default(),
                 profiles,
                 index: Some(remembered.unwrap_or(0)),
@@ -497,6 +493,7 @@ mod tests {
             |paths| ProfileUpdate::prepare(Profiles::default(), None, Import::Files(paths), None);
         let update = import(vec![home.clone(), work.clone()]).unwrap();
         assert_eq!(update.notice, Notice::ProfilesAdded);
+        assert_eq!(update.added, 2);
         let mixed = import(vec![bad.clone(), home, photo.clone(), work, backup]).unwrap();
         assert_eq!(mixed.notice, Notice::ImportReport);
         assert_eq!(mixed.report.invalid, 3);

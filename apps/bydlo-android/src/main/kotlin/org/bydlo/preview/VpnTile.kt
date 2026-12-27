@@ -11,10 +11,10 @@ class VpnTile : TileService() {
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private val refresh = object : Runnable {
         override fun run() {
-            val current = if (BuildConfig.MOCK) 0 else Native.tileState()
+            val current = TileStatus(if (BuildConfig.MOCK) 0 else Native.tileState())
             qsTile?.apply {
-                state = if (current == 2) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-                label = if (current == 1) getString(R.string.vpn_connecting) else "BYDLO"
+                state = if (current.active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+                label = if (current.connecting) getString(R.string.vpn_connecting) else "BYDLO"
                 updateTile()
             }
             handler.postDelayed(this, 500)
@@ -38,8 +38,9 @@ class VpnTile : TileService() {
     }
 
     private fun toggle() {
-        val state = if (BuildConfig.MOCK) 3 else Native.tileState()
-        if (state == 4) return open(Intent(android.provider.Settings.ACTION_VPN_SETTINGS))
+        val tile = TileStatus(if (BuildConfig.MOCK) 3 else Native.tileState())
+        val state = tile.phase
+        if (tile.managed) return open(Intent(android.provider.Settings.ACTION_VPN_SETTINGS))
         if (state == 3 || android.net.VpnService.prepare(this) != null) {
             return open(Intent(this, MainActivity::class.java))
         }

@@ -567,6 +567,107 @@ fn fields_and_lists_are_named(ui: &Desktop) {
     ui.set_device_mode(device);
 }
 
+fn review_regressions() {
+    use bydlo_runtime::{profiles::Profiles, transfer::Applied};
+    let ui = Desktop::new().unwrap();
+    ui.bind_profile_order();
+    ui.set_loading(false);
+    ui.set_selected(2);
+    let rows = |protocol: &str, last: &str| {
+        Rc::new(slint::VecModel::from(
+            (0..11)
+                .map(|i| ProfileRow {
+                    name: if i == 10 { last.into() } else { "Same".into() },
+                    protocol: protocol.into(),
+                })
+                .collect::<Vec<_>>(),
+        ))
+        .into()
+    };
+    ui.set_profiles(rows("VLESS", "Unique"));
+    ui.set_profile_sources(
+        Rc::new(slint::VecModel::from(
+            ["A", "B", "B", ""].map(slint::SharedString::from).to_vec(),
+        ))
+        .into(),
+    );
+    ui.set_query("Unique".into());
+    assert!(!ui.get_no_matches());
+    ui.set_profiles(rows("VLESS", "Updated"));
+    assert!(ui.get_no_matches());
+    ui.set_loading(true);
+    assert!(!ui.get_no_matches());
+    ui.set_loading(false);
+    ui.invoke_clear_search();
+    assert!(!ui.get_no_matches());
+    assert_eq!(ui.get_selected(), 2);
+    ui.set_system_proxy_available(true);
+    ui.set_device_mode_available(true);
+    ui.set_system_proxy_needs_helper(true);
+    for language in [Language::Ru, Language::En] {
+        ui.apply_language(language).unwrap();
+        assert_ne!(ui.invoke_edit_label(0), ui.invoke_edit_label(1));
+        assert!(ui.invoke_edit_label(0).contains("A · Same"));
+        assert!(ui.invoke_removal_warning(0).contains('A'));
+        for i in [1, 2, 3] {
+            assert!(ui.invoke_removal_warning(i).is_empty());
+        }
+        ui.set_windows(false);
+        ui.set_system_proxy(true);
+        ui.set_device_mode(false);
+        ui.set_notice(Notice::HelperRequired);
+        let local = if language == Language::Ru {
+            "локальный прокси"
+        } else {
+            "local proxy"
+        };
+        assert!(ui.get_notice_text().contains(local));
+        ui.set_device_mode(true);
+        assert!(!ui.get_notice_text().contains(local));
+        assert!(!ui.get_can_edit_system_proxy());
+        ui.set_device_mode(false);
+        ui.set_windows(true);
+        ui.set_system_proxy_needs_helper(false);
+        assert!(!ui.get_notice_text().contains(local));
+        ui.set_system_proxy_needs_helper(true);
+        ui.set_device_mode(true);
+        for protocol in ["sing-box JSON", "Xray JSON"] {
+            ui.set_profiles(rows(protocol, "Updated"));
+            assert!(ui.get_can_edit_system_proxy());
+            ui.set_system_proxy(false);
+            assert!(ui.get_device_mode());
+            ui.set_phase(Phase::Connected);
+            assert!(!ui.get_can_edit_system_proxy());
+            ui.set_phase(Phase::Idle);
+        }
+        ui.set_profiles(rows("VLESS", "Updated"));
+    }
+    for android in [false, true] {
+        ui.set_android(android);
+        ui.set_phase(Phase::Connected);
+        ui.set_selected(0);
+        let mut profiles = Profiles::default();
+        for (first, added) in [(0, 3), (3, 1)] {
+            let text = (first..first + added)
+                .map(|i| format!("socks://server{i}.example:1080"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            profiles
+                .append(bydlo_runtime::import::parse_subscription(&text).unwrap())
+                .unwrap();
+            let result = Applied {
+                profiles: profiles.clone(),
+                first,
+                added,
+            };
+            ui.finish_transfer(&result, added, &Default::default(), None, Some(0));
+            assert_eq!(ui.get_selected(), 0);
+            assert_eq!(ui.get_added_count(), added as i32);
+            assert_eq!(ui.get_notice_text().contains('3'), added == 3);
+        }
+    }
+}
+
 #[test]
 fn mock_desktop_session() {
     use i_slint_backend_testing::{TestingBackend, TestingBackendOptions};
@@ -578,6 +679,7 @@ fn mock_desktop_session() {
     .unwrap();
     let runtime = Runtime::new().unwrap();
     let _guard = runtime.enter();
+    review_regressions();
     let policy = SafetyPolicy::from_sources(|_| None, ["--mock"]);
     let ui = Desktop::new().unwrap();
     ui.bind_profile_order();

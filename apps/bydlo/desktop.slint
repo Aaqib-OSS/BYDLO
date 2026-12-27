@@ -576,6 +576,7 @@ export component Desktop inherits Window {
     callback setup-helper(bool);
     /// Windows user proxy, or a Linux desktop with a known proxy store (GNOME family, KDE).
     in property <bool> system-proxy-available;
+    out property <bool> can-edit-system-proxy: system-proxy-available && phase == Phase.idle && !device-active;
     in property <bool> system-proxy-needs-helper;
     /// A DPI bypass exists here: Zapret on Windows and Linux, tpws on macOS, ByeDPI on Android.
     in property <bool> zap-supported;
@@ -634,7 +635,23 @@ export component Desktop inherits Window {
     in property <[ProfileRow]> profiles;
     in property <[string]> profile-sources;
     pure callback visible-profiles([ProfileRow], [string], [int], string, bool) -> [int];
-    private property <string> query;
+    in-out property <string> query;
+    out property <bool> no-matches: !loading && profiles.length > 10 && query != "" && visible-ids.length == 0;
+    public function clear-search() { root.query = ""; }
+    public pure function profile-title(i: int) -> string {
+        if i < 0 || i >= profiles.length { return ""; }
+        return (i < profile-sources.length && profile-sources[i] != "" ? profile-sources[i] + " · " : "") + profiles[i].name;
+    }
+    public pure function edit-label(i: int) -> string {
+        return @tr("Edit profile {}", profile-title(i));
+    }
+    public pure function removal-warning(i: int) -> string {
+        if i < 0 || i >= profile-sources.length || profile-sources[i] == "" { return ""; }
+        // Each subscription occupies one contiguous group in storage order.
+        if i > 0 && profile-sources[i - 1] == profile-sources[i] { return ""; }
+        if i + 1 < profile-sources.length && profile-sources[i + 1] == profile-sources[i] { return ""; }
+        return @tr("This is the last server in “{}”. The subscription will also be removed.", profile-sources[i]);
+    }
     private property <bool> fastest;
     private property <bool> filtered: (profiles.length > 10 && query != "") || (fastest && latency.length > 0);
     private property <[int]> visible-ids: visible-profiles(profiles, profile-sources, latency, profiles.length > 10 ? query : "", fastest);
@@ -947,7 +964,7 @@ export component Desktop inherits Window {
     in property <Notice> dns-warning;
     out property <string> dns-text: phase == Phase.connected ? message(dns-warning) : "";
     out property <string> feed-text: message(feed-result);
-    private property <string> notice-text: message(notice);
+    out property <string> notice-text: message(notice);
     pure function message(notice: Notice) -> string {
         if notice == Notice.subscription-failed { return @tr("Check the subscription: the address starts with https://, and no other subscription has this name."); }
         if notice == Notice.subscription-offline { return @tr("Could not reach the subscription server. Check the connection and the address, then try again."); }
@@ -1045,10 +1062,10 @@ export component Desktop inherits Window {
         if notice == Notice.tool-component { return @tr("The tool or its driver is missing or damaged. Reinstall BYDLO."); }
         if notice == Notice.tool-driver { return @tr("The packet driver is unavailable. Restart Windows and check the installation."); }
         if notice == Notice.tool-launch { return @tr("Could not start packet processing. Check driver or firewall permissions and restart the service."); }
-        if notice == Notice.helper-required && (windows || system-proxy-needs-helper) { return @tr("Run the installer again and select BYDLO Helper service."); }
-        if notice == Notice.helper-required && system-proxy-needs-helper && system-proxy && !device-only {
-            return @tr("The macOS system proxy needs the BYDLO helper. Install it or turn off the system proxy in Settings.");
+        if notice == Notice.helper-required && !windows && system-proxy-needs-helper && system-proxy && !device-active {
+            return @tr("Install BYDLO Helper or turn off the system proxy in Settings to use only the local proxy.");
         }
+        if notice == Notice.helper-required && (windows || system-proxy-needs-helper) { return @tr("Run the installer again and select BYDLO Helper service."); }
         if notice == Notice.helper-required && appimage { return @tr("Whole-device mode, AmneziaWG, OpenVPN and Zapret need the BYDLO Helper service. Install it in Settings."); }
         if notice == Notice.version-mismatch && appimage && helper-installed { return @tr("The BYDLO Helper service is from another BYDLO version. Update it in Settings."); }
         if notice == Notice.helper-installed { return @tr("BYDLO Helper service installed."); }
@@ -1334,13 +1351,19 @@ export component Desktop inherits Window {
                             label: root.fastest ? @tr("Original order") : @tr("Sort by latency");
                             ink: root.highlight; activate => { root.fastest = !root.fastest; }
                         }
+                        if root.no-matches : Text {
+                            text: @tr("No servers found"); color: root.muted; wrap: word-wrap;
+                        }
+                        if root.no-matches : Action {
+                            label: @tr("Clear search"); ink: root.highlight;
+                            activate => { root.clear-search(); }
+                        }
                         if root.profiles.length > 0 : ListView {
                             private property <int> current: root.filtered ? root.visible-position(root.visible-ids, root.selected) : root.selected;
                             init => { self.ensure-row-visible(self.current, ScrollBehavior.instant); }
                             changed current => { self.ensure-row-visible(self.current, ScrollBehavior.smooth); }
                             vertical-stretch: 1;
                             for i in root.visible-ids : profile-entry := HorizontalLayout {
-                                property <string> source: i < root.profile-sources.length ? root.profile-sources[i] : "";
                                 height: root.wide ? 64px : 48px;
                                 Command {
                                     horizontal-stretch: 1;
@@ -1348,7 +1371,7 @@ export component Desktop inherits Window {
                                     enabled: root.can-select && !root.loading && root.editing < 0;
                                     background: root.selected == i ? root.ink.with-alpha(0.07) :
                                         self.hovered ? root.ink.with-alpha(0.05) : transparent;
-                                    label: root.profiles[i].name + ", " + root.profiles[i].protocol
+                                    label: root.profile-title(i) + ", " + root.profiles[i].protocol
                                         + (i < root.latency.length && root.latency[i] != 0 ? ", " + root.latency-text(root.latency[i]) : "");
                                     accessible-item-selectable: root.can-select;
                                     accessible-item-selected: root.selected == i;
@@ -1358,7 +1381,7 @@ export component Desktop inherits Window {
                                     HorizontalLayout {
                                         padding-left: 12px; padding-right: 12px; spacing: 12px;
                                         Text {
-                                            text: (profile-entry.source != "" ? profile-entry.source + " · " : "") + root.profiles[i].name; font-size: 16px; overflow: elide;
+                                            text: root.profile-title(i); font-size: 16px; overflow: elide;
                                             font-weight: root.selected == i ? 600 : 400;
                                             color: root.ink; horizontal-stretch: 1; vertical-alignment: center;
                                         }
@@ -1382,7 +1405,7 @@ export component Desktop inherits Window {
                                     width: max(40px, Metrics.target);
                                     ink: root.muted;
                                     enabled: root.can-drop-file && (!root.android || root.transfer-available);
-                                    label: @tr("Edit profile {}", root.profiles[i].name);
+                                    label: root.edit-label(i);
                                     activate => {
                                         root.draft-name = root.profiles[i].name;
                                         root.confirm-delete = false;
@@ -1915,7 +1938,7 @@ export component Desktop inherits Window {
                     }
                     if root.system-proxy-available : SwitchRow {
                         label: @tr("System proxy");
-                        ink: root.ink; accent: root.accent-color; checked <=> root.system-proxy; enabled: root.phase == Phase.idle && !(root.device-mode && root.device-mode-available);
+                        ink: root.ink; accent: root.accent-color; checked <=> root.system-proxy; enabled: root.can-edit-system-proxy;
                     }
                     if root.system-proxy-needs-helper : Text {
                         text: @tr("The helper changes HTTP and HTTPS proxy settings for all users of the primary network service.");
@@ -2286,11 +2309,11 @@ export component Desktop inherits Window {
             accessible-label: @tr("Profile name");
         }
         if root.confirm-delete : Text {
-            text: @tr("“{}” and its saved credentials will be removed from this device.", root.profiles[root.editing].name);
+            text: @tr("“{}” and its saved credentials will be removed from this device.", root.profile-title(root.editing));
             color: root.ink; wrap: word-wrap;
         }
-        if root.confirm-delete && root.subscription-names.length > 0 : Text {
-            text: @tr("Deleting the last profile of a subscription also removes that subscription.");
+        if root.confirm-delete && root.removal-warning(root.editing) != "" : Text {
+            text: root.removal-warning(root.editing);
             color: root.muted; wrap: word-wrap;
         }
         if root.editing-active : Text {

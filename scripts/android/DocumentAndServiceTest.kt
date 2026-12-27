@@ -5,6 +5,14 @@ import java.io.IOException
 import java.io.OutputStream
 
 fun main() {
+    for (managed in listOf(false, true)) {
+        for (phase in listOf(0, 1, 2, 1, 0)) {
+            val tile = TileStatus(phase or (if (managed) 4 else 0))
+            check(tile.active == (phase == 2))
+            check(tile.connecting == (phase == 1))
+            check(tile.managed == managed)
+        }
+    }
     val elapsed = java.util.concurrent.atomic.AtomicLong()
     val drip = object : java.io.InputStream() {
         override fun read(): Int = error("bulk only")
@@ -25,6 +33,12 @@ fun main() {
             byteArrayOf(1)
         }
     }.exceptionOrNull() is java.net.SocketTimeoutException)
+
+    // Connection probes now have their own eight-second deadline in Rust.
+    check(timedDownload(elapsed::get) {
+        elapsed.addAndGet(9_000_000_000L)
+        byteArrayOf(1)
+    }.size == 1)
 
     val original = byteArrayOf(1, 2)
     val file = byteArrayOf(3, 4)

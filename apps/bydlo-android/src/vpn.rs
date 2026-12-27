@@ -88,14 +88,30 @@ pub(crate) fn bind(ui: &Desktop, profiles: Option<Rc<RefCell<Profiles>>>) -> Pol
             && vpn::session() == session
         {
             let weak = ui.as_weak();
+            let started = std::time::Instant::now();
             ui.set_check_pending(true);
+            let timeout = ui.as_weak();
+            slint::Timer::single_shot(bydlo_runtime::network::CHECK_LIMIT, move || {
+                if let Some(ui) = timeout.upgrade()
+                    && ui.get_check_pending()
+                    && vpn::session() == session
+                    && vpn::status() == status
+                {
+                    ui.set_check_pending(false);
+                    ui.set_check_failed(true);
+                }
+            });
             let worker = std::thread::Builder::new().spawn(move || {
                 if vpn::session() != session || vpn::status() != status {
                     return;
                 }
-                let ok = vpn::request_port().is_some_and(bydlo_runtime::network::check_android);
+                let ok = vpn::request_port()
+                    .is_some_and(|port| bydlo_runtime::network::check_android(port, started));
                 let _ = weak.upgrade_in_event_loop(move |ui| {
-                    if vpn::session() == session && vpn::status() == status {
+                    if ui.get_check_pending()
+                        && vpn::session() == session
+                        && vpn::status() == status
+                    {
                         ui.set_check_pending(false);
                         ui.set_check_failed(!ok);
                     }
@@ -295,7 +311,8 @@ extern "system" fn Java_org_bydlo_preview_Native_tileState<'l>(
     _: EnvUnowned<'l>,
     _: JObject<'l>,
 ) -> jint {
-    if managed() { 4 } else { vpn::tile_state() }
+    // Low bits describe the session. Bit 2 selects the system settings action.
+    vpn::tile_state() | (i32::from(managed()) << 2)
 }
 
 /// Interface settings, or null if no connection waits for the interface.
