@@ -164,7 +164,7 @@ impl Subscriptions {
 
     fn change(&self, ui: &Desktop, change: Change, chosen: bool, gate: Download) {
         let profiles = (self.current)();
-        let connected = ui.get_phase() == Phase::Connected;
+        let connected = ui.get_phase() == Phase::Connected && !matches!(&change, Change::Remove(_));
         #[cfg(target_os = "android")]
         let proxy = connected.then(|| bydlo_runtime::vpn::request_port().ok_or(Error::Offline));
         #[cfg(not(target_os = "android"))]

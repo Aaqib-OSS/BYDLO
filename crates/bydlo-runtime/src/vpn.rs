@@ -83,6 +83,7 @@ struct Plan {
     peers: Option<Secret<String>>,
     bootstrap: Option<String>,
     request_port: Option<u16>,
+    request_key: Option<Secret<String>>,
 }
 
 fn resolve_peers(
@@ -128,6 +129,7 @@ fn wireguard(profile: &ImportedProfile) -> Result<Plan, engines::Error> {
         kind: LibraryKind::AmneziaWg,
         bootstrap: None,
         request_port: None,
+        request_key: None,
         peers: pending.then(|| Secret::new(text.expose().clone())),
         config: if pending {
             Secret::new(String::new())
@@ -174,6 +176,7 @@ fn plan(
     } else {
         Mode::Tun
     };
+    let mut request_key = None;
     let mut request_port = match mode {
         Mode::Proxy(port) => Some(port.get()),
         Mode::Tun => None,
@@ -213,7 +216,13 @@ fn plan(
                             getrandom::u32().map_err(|_| engines::Error::PortUnavailable)?;
                         let port = 49152 + (random % 16384) as u16;
                         request_port = Some(port);
-                        generate::android_requests(engine, &config, port)?
+                        let mut bytes = zeroize::Zeroizing::new([0u8; 16]);
+                        getrandom::fill(&mut *bytes)
+                            .map_err(|_| engines::Error::PortUnavailable)?;
+                        let key = Secret::new(format!("{:032x}", u128::from_ne_bytes(*bytes)));
+                        let protected = generate::android_requests(engine, &config, port, &key)?;
+                        request_key = Some(key);
+                        protected
                     };
                     result = Ok((kind, config));
                     break;
@@ -226,6 +235,7 @@ fn plan(
     Ok(Plan {
         kind,
         request_port,
+        request_key,
         config,
         peers: None,
         bootstrap: crate::network::bootstrap_host(
@@ -251,6 +261,7 @@ fn byedpi_plan(strategy: Strategy, routing: Routing<'_>) -> Result<Plan, engines
         kind: LibraryKind::ByeDpi,
         bootstrap: None,
         request_port: None,
+        request_key: None,
         config: byedpi::config(strategy, routing)?,
         // The notification must not call it a VPN connection.
         interface: Some(format!("title ByeDPI\n{}", byedpi::interface(dns))),
@@ -376,6 +387,19 @@ impl<N: Native> Tunnel<N> {
             return None;
         }
         shared.plan.as_ref()?.request_port
+    }
+
+    fn request_proxy(&self, port: u16) -> Option<reqwest::Proxy> {
+        let shared = lock(&self.shared);
+        let plan = shared.plan.as_ref()?;
+        if !matches!(shared.status, Status::Connected { .. }) || plan.request_port != Some(port) {
+            return None;
+        }
+        let proxy = reqwest::Proxy::https(format!("http://127.0.0.1:{port}")).ok()?;
+        Some(match &plan.request_key {
+            Some(key) => proxy.basic_auth("app", key.expose()),
+            None => proxy,
+        })
     }
 
     fn session(&self) -> i64 {
@@ -525,6 +549,7 @@ impl<N: Native> Tunnel<N> {
             kind: LibraryKind::AmneziaWg,
             bootstrap: None,
             request_port: None,
+            request_key: None,
             interface: plan.interface.clone(),
             config,
             peers: Some(Secret::new(text.expose().clone())),
@@ -730,6 +755,8 @@ impl<N: Native> Tunnel<N> {
 #[cfg(target_os = "android")]
 pub(crate) use process::profiles_changed;
 #[cfg(target_os = "android")]
+pub(crate) use process::request_proxy;
+#[cfg(target_os = "android")]
 pub use process::{
     active, begin, byedpi, cancel_start, close_window, connect, disconnect, end, lost,
     missing_apps, open_settings, report, request_port, restore, retry, run, run_proxy, session,
@@ -759,6 +786,10 @@ mod process {
     /// Loopback HTTP entry of the running engine, including generated TUN profiles.
     pub fn request_port() -> Option<u16> {
         tunnel().request_port()
+    }
+
+    pub(crate) fn request_proxy(port: u16) -> Option<reqwest::Proxy> {
+        tunnel().request_proxy(port)
     }
 
     pub fn status() -> Status {
@@ -1567,7 +1598,15 @@ mod tests {
             let port = tunnel.request_port().unwrap();
             let library = LIBRARY.with(Arc::clone);
             let doc: serde_json::Value = serde_json::from_str(&lock(&library.document)).unwrap();
+            assert!(tunnel.request_proxy(port).is_some());
+            assert!(tunnel.request_proxy(0).is_none());
             let entry = &doc["inbounds"][1];
+            let key = if xray {
+                &entry["settings"]["accounts"][0]["pass"]
+            } else {
+                &entry["users"][0]["password"]
+            };
+            assert_eq!(key.as_str().unwrap().len(), 32);
             assert_eq!(entry["listen"], "127.0.0.1");
             assert_eq!(entry[if xray { "port" } else { "listen_port" }], port);
             let rule = &doc[if xray { "routing" } else { "route" }]["rules"][0];

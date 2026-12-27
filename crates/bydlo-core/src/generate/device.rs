@@ -282,16 +282,17 @@ pub fn android_requests(
     engine: Engine,
     config: &Secret<String>,
     port: u16,
+    key: &Secret<String>,
 ) -> Result<Secret<String>> {
     let mut doc: Value = serde_json::from_str(config.expose()).map_err(|_| Error::Schema)?;
     let (inbound, section, rule) = match engine {
         Engine::SingBox => (
-            json!({"type":"http","tag":"app","listen":"127.0.0.1","listen_port":port}),
+            json!({"type":"http","tag":"app","listen":"127.0.0.1","listen_port":port,"users":[{"username":"app","password":key.expose()}]}),
             "route",
             json!({"inbound":["app"],"action":"route","outbound":"proxy"}),
         ),
         Engine::Xray => (
-            json!({"protocol":"http","tag":"app","listen":"127.0.0.1","port":port,"settings":{}}),
+            json!({"protocol":"http","tag":"app","listen":"127.0.0.1","port":port,"settings":{"accounts":[{"user":"app","pass":key.expose()}]}}),
             "routing",
             json!({"type":"field","inboundTag":["app"],"outboundTag":"proxy"}),
         ),

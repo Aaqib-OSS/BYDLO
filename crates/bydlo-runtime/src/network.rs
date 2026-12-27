@@ -11,7 +11,6 @@ use std::{
     sync::{Arc, Mutex},
     time::SystemTime,
 };
-#[cfg(not(target_os = "android"))]
 use std::{io::Read, time::Duration};
 use thiserror::Error;
 use url::Url;
@@ -289,7 +288,7 @@ impl<T: Transport> Client<T> {
 #[non_exhaustive]
 pub struct Https {
     #[cfg(target_os = "android")]
-    proxy: Option<u16>,
+    proxy: Option<reqwest::blocking::Client>,
     #[cfg(not(target_os = "android"))]
     client: reqwest::blocking::Client,
 }
@@ -310,6 +309,69 @@ pub(crate) fn android_peer(policy: SafetyPolicy, host: &str) -> Option<std::net:
         .ok()?
         .next()
         .map(|addr| addr.ip())
+}
+
+#[cfg(target_os = "android")]
+fn android_client(port: u16) -> Result<reqwest::blocking::Client, RequestError> {
+    let route = crate::vpn::request_proxy(port).ok_or(RequestError::Failed)?;
+    let roots = crate::tg_ws::android::certificates().map_err(|_| RequestError::Failed)?;
+    let builder = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .proxy(route)
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(concat!("BYDLO/", env!("CARGO_PKG_VERSION")))
+        .tls_built_in_root_certs(false);
+    roots
+        .iter()
+        .filter_map(|c| reqwest::Certificate::from_der(c).ok())
+        .fold(builder, |b, c| b.add_root_certificate(c))
+        .build()
+        .map_err(|_| RequestError::Failed)
+}
+
+// An unavailable engine must never turn a routed request into a direct one.
+#[cfg(any(test, target_os = "android"))]
+fn android_request<T, R>(
+    route: Option<&T>,
+    active: bool,
+    direct: impl FnOnce() -> Result<R, RequestError>,
+    routed: impl FnOnce(&T) -> Result<R, RequestError>,
+) -> Result<R, RequestError> {
+    match route {
+        Some(proxy) => routed(proxy),
+        None if active => Err(RequestError::Failed),
+        None => direct(),
+    }
+}
+
+#[test]
+fn android_checks_and_subscriptions_never_retry_a_failed_route_directly() {
+    for (direct, engine) in [(204, 503), (503, 204)] {
+        let probe = android_request(Some(&engine), true, || Ok(direct), |status| Ok(*status));
+        assert_eq!(probe, Ok(engine));
+        let feed = android_request(
+            Some(&engine),
+            true,
+            || Ok(direct),
+            |status| {
+                if *status == 204 {
+                    Ok(*status)
+                } else {
+                    Err(RequestError::Failed)
+                }
+            },
+        );
+        assert_eq!(feed.is_ok(), engine == 204);
+    }
+    assert_eq!(
+        android_request(None::<&u16>, true, || Ok(204), |_| Ok(204)),
+        Err(RequestError::Failed)
+    );
+    assert_eq!(
+        android_request(None::<&u16>, false, || Ok(204), |_| Ok(503)),
+        Ok(204)
+    );
 }
 
 impl Client<Https> {
@@ -333,7 +395,7 @@ impl Client<Https> {
         }
         #[cfg(target_os = "android")]
         {
-            self.transport.proxy = Some(port);
+            self.transport.proxy = Some(android_client(port)?);
         }
         Ok(())
     }
@@ -369,20 +431,28 @@ impl Client<Https> {
 /// Called only on a background worker following a manual Android connection.
 #[cfg(target_os = "android")]
 pub fn check_android(proxy: u16) -> bool {
-    let Ok(client) = Client::online(SafetyPolicy::from_process()) else {
+    let Ok(mut client) = Client::online(SafetyPolicy::from_process()) else {
         return false;
     };
     client
         .journal
         .record(Purpose::ConnectionCheck, "cp.cloudflare.com");
-    matches!(
-        bydlo_platform::android::https_get(
-            "https://cp.cloudflare.com/generate_204",
-            0,
-            Some(proxy)
-        ),
-        Ok((204, _))
-    )
+    if client.use_local_proxy(proxy).is_err() {
+        return false;
+    }
+    android_request(
+        client.transport.proxy.as_ref(),
+        true,
+        || Err(RequestError::Failed),
+        |route| {
+            route
+                .get("https://cp.cloudflare.com/generate_204")
+                .timeout(Duration::from_secs(8))
+                .send()
+                .map(|response| response.status().as_u16())
+                .map_err(|_| RequestError::Failed)
+        },
+    ) == Ok(204)
 }
 
 /// One explicit desktop connection check, through the mixed loopback port or active TUN.
@@ -418,34 +488,57 @@ pub(crate) async fn check_connection(
         .is_ok_and(|r| r.status().as_u16() == 204)
 }
 
+fn subscription_response(
+    client: &reqwest::blocking::Client,
+    url: &Url,
+    limit: usize,
+) -> Result<(u16, Vec<u8>), RequestError> {
+    let response = client
+        .get(url.clone())
+        .timeout(Duration::from_secs(60))
+        .send()
+        .map_err(|_| RequestError::Failed)?;
+    let status = response.status().as_u16();
+    let body = if complete_response(status) {
+        read_body(response, limit)?
+    } else {
+        response
+            .headers()
+            .get("location")
+            .map(|v| v.as_bytes().to_vec())
+            .unwrap_or_default()
+    };
+    Ok((status, body))
+}
+
 impl Transport for Https {
     fn subscription(
         &mut self,
         url: &Url,
         limit: usize,
     ) -> Result<Result<Vec<u8>, String>, RequestError> {
-        #[cfg(target_os = "android")]
-        let (status, body) = bydlo_platform::android::https_get(url.as_str(), limit, self.proxy)
-            .map_err(|_| RequestError::Failed)?;
         #[cfg(not(target_os = "android"))]
+        let (status, body) = subscription_response(&self.client, url, limit)?;
+        #[cfg(target_os = "android")]
         let (status, body) = {
-            let response = self
-                .client
-                .get(url.clone())
-                .timeout(Duration::from_secs(60))
-                .send()
-                .map_err(|_| RequestError::Failed)?;
-            let status = response.status().as_u16();
-            let body = if complete_response(status) {
-                read_body(response, limit)?
+            use crate::vpn::{self, Status};
+            // Scheduled refreshes have no window-supplied port. Resolve it here too.
+            let active = !matches!(vpn::status(), Status::Idle | Status::Failed(_))
+                && vpn::byedpi().is_none();
+            let live = if active && self.proxy.is_none() {
+                vpn::request_port().map(android_client).transpose()?
             } else {
-                response
-                    .headers()
-                    .get("location")
-                    .map(|v| v.as_bytes().to_vec())
-                    .unwrap_or_default()
+                None
             };
-            (status, body)
+            android_request(
+                self.proxy.as_ref().or(live.as_ref()),
+                active,
+                || {
+                    bydlo_platform::android::https_get(url.as_str(), limit, None)
+                        .map_err(|_| RequestError::Failed)
+                },
+                |client| subscription_response(client, url, limit),
+            )?
         };
         if matches!(status, 301 | 302 | 303 | 307 | 308) {
             return String::from_utf8(body)
@@ -457,7 +550,7 @@ impl Transport for Https {
 
     #[cfg(target_os = "android")]
     fn get(&mut self, url: &Url, limit: usize) -> Result<Vec<u8>, RequestError> {
-        let (status, body) = bydlo_platform::android::https_get(url.as_str(), limit, self.proxy)
+        let (status, body) = bydlo_platform::android::https_get(url.as_str(), limit, None)
             .map_err(|_| RequestError::Failed)?;
         checked(status, body, limit)
     }
@@ -498,7 +591,6 @@ pub(crate) fn checked(status: u16, body: Vec<u8>, limit: usize) -> Result<Vec<u8
 }
 
 /// At most one byte more than `limit`.
-#[cfg(not(target_os = "android"))]
 fn read_body(response: impl Read, limit: usize) -> Result<Vec<u8>, RequestError> {
     // Read one extra byte to reject oversized bodies even without Content-Length.
     let mut bytes = Vec::new();

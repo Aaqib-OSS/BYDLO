@@ -1,7 +1,7 @@
 //! Local Telegram MTProxy to WebSocket adapter for issue #565.
 //! Based on Flowseal tg-ws-proxy v1.12.0, MIT (see THIRD_PARTY_NOTICES.md).
 #[cfg(target_os = "android")]
-mod android;
+pub(crate) mod android;
 mod config;
 mod http2;
 mod protocol;
