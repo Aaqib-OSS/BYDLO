@@ -143,7 +143,7 @@ impl Profiles {
     }
 
     #[cfg(test)]
-    fn change_with<T: Transport>(
+    pub(crate) fn change_with<T: Transport>(
         &self,
         store: &Store,
         keys: impl KeyStore,

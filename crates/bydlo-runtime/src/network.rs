@@ -54,6 +54,43 @@ pub enum RequestError {
     #[error("the answer is too large")]
     TooLarge,
 }
+/// Use the network resolver before routing changes. Desktop mixed proxies already
+/// use the system resolver, and tunnel files and custom documents own their endpoints.
+pub(crate) fn bootstrap_host(
+    profile: &bydlo_core::profile::Profile,
+    device: bool,
+    android: bool,
+) -> Option<&str> {
+    use bydlo_core::profile::Protocol;
+    ((device || android)
+        && !matches!(
+            profile.protocol,
+            Protocol::Custom { .. } | Protocol::OpenVpn | Protocol::AmneziaWg
+        )
+        && profile.host.parse::<std::net::IpAddr>().is_err())
+    .then_some(profile.host.as_str())
+}
+
+#[test]
+fn endpoint_resolution_precedes_device_routing() {
+    let mut profile = bydlo_core::import::parse_link("socks://tunnel.example:1080")
+        .unwrap()
+        .profile;
+    for android in [false, true] {
+        assert_eq!(
+            bootstrap_host(&profile, true, android),
+            Some("tunnel.example")
+        );
+        assert_eq!(
+            bootstrap_host(&profile, false, android),
+            android.then_some("tunnel.example")
+        );
+    }
+    profile.host = "192.0.2.1".into();
+    assert_eq!(bootstrap_host(&profile, true, true), None);
+    assert_eq!(bootstrap_host(&profile, true, false), None);
+}
+
 /// Pin just the generated proxy endpoint. Keep certificate and WebSocket names intact.
 pub(crate) fn pin_endpoint(
     config: &Secret<String>,
@@ -329,6 +366,21 @@ impl Client<Https> {
         Ok(client)
     }
 }
+/// Called only on a background worker following a manual Android connection.
+#[cfg(target_os = "android")]
+pub fn check_android(proxy: Option<u16>) -> bool {
+    let Ok(client) = Client::online(SafetyPolicy::from_process()) else {
+        return false;
+    };
+    client
+        .journal
+        .record(Purpose::ConnectionCheck, "cp.cloudflare.com");
+    matches!(
+        bydlo_platform::android::https_get("https://cp.cloudflare.com/generate_204", 0, proxy),
+        Ok((204, _))
+    )
+}
+
 /// One explicit desktop connection check, through the mixed loopback port or active TUN.
 #[cfg(not(target_os = "android"))]
 pub(crate) async fn check_connection(

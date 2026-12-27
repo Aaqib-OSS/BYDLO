@@ -236,3 +236,18 @@ impl MockEngine {
         }
     }
 }
+
+#[test]
+fn a_long_outage_caps_the_delay_without_exhausting_retries() {
+    let mut retry = Attempts::new(RECONNECT_ATTEMPTS, RECONNECT_DELAY);
+    for _ in 0..512 {
+        assert!(
+            retry
+                .next()
+                .is_some_and(|delay| delay <= Duration::from_secs(60))
+        );
+    }
+    assert_eq!(retry.next(), Some(Duration::from_secs(60)));
+    retry.worked_for(RECONNECT_STABLE);
+    assert_eq!(retry.next(), Some(RECONNECT_DELAY));
+}

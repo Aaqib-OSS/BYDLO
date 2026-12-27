@@ -135,11 +135,15 @@ pub fn parse_text(text: &str, name: Option<String>) -> Result<Parsed, Error> {
         .map_err(Error::OpenVpn)
 }
 
-/// Only positions and fixed reasons can cross the UI boundary.
+/// Only positions, filtered display fragments and fixed reasons reach the UI.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ImportReport {
     pub invalid: usize,
-    pub reasons: Vec<(usize, &'static str)>,
+    pub reasons: Vec<(
+        usize,
+        &'static str,
+        Option<bydlo_core::import::DisplayLabel>,
+    )>,
     pub duplicates: usize,
     pub ignored_options: usize,
     pub extra_sections: bool,
@@ -164,6 +168,7 @@ impl ImportReport {
                             ImportError::Endpoint => "endpoint",
                             _ => "invalid",
                         },
+                        line.label.clone(),
                     )
                 })
                 .collect(),
@@ -254,6 +259,7 @@ pub fn merge<E>(
             Err(error) => {
                 first = first.or(Some(error));
                 all.skipped.push(SkippedLine {
+                    label: None,
                     number: index + 1,
                     error: ImportError::Link,
                 });
@@ -300,6 +306,40 @@ pub fn openvpn_import(
         skipped: Vec::new(),
         clash_warnings: Vec::new(),
     })
+}
+
+#[test]
+fn report_shows_only_safe_fragments_and_fixed_reasons() {
+    let sub = parse_subscription(concat!(
+        "socks://example.net:1080?panelHint=ok#Good\n",
+        "trojan://private-key@example.net:443?allowInsecure=1#Berlin%202\n",
+        "trojan://private-key@example.net:443?allowInsecure=1#private-key\n",
+        "trojan://private-key@example.net:443?allowInsecure=1#vpn.example.org\n",
+        "trojan://private-key@example.net:443?allowInsecure=1#https%3A%2F%2Fexample.net%2Fsecret"
+    ))
+    .unwrap();
+    let report = ImportReport::of(&sub);
+    assert_eq!(sub.profiles.len(), 1);
+    assert_eq!(report.ignored_options, 1);
+    assert_eq!(report.reasons.len(), 4);
+    assert_eq!(report.reasons[0].2.as_ref().unwrap().text(), "Berlin 2");
+    assert!(
+        report
+            .reasons
+            .iter()
+            .all(|(_, reason, _)| *reason == "insecure")
+    );
+    assert!(
+        report
+            .reasons
+            .iter()
+            .skip(1)
+            .all(|(_, _, name)| name.is_none())
+    );
+    let log = format!("{report:?}");
+    for sensitive in ["example.net", "private-key", "Berlin", "secret", "://"] {
+        assert!(!log.contains(sensitive));
+    }
 }
 
 #[cfg(test)]

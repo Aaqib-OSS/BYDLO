@@ -558,7 +558,7 @@ impl Desktop {
         self.set_import_invalid(report.invalid as i32);
         let ru = self.get_language() == super::generated::Language::Ru;
         let mut details = Vec::new();
-        for (number, reason) in report.reasons.iter().take(5) {
+        for (number, reason, label) in &report.reasons {
             let text = match (*reason, ru) {
                 ("insecure", true) => "отключена проверка сертификата",
                 ("insecure", false) => "certificate checks disabled",
@@ -569,9 +569,12 @@ impl Desktop {
                 ("invalid", true) => "неверная запись",
                 (other, _) => other,
             };
-            details.push(format!("#{number} — {text}"));
+            let name = label
+                .as_ref()
+                .map_or_else(String::new, |value| format!(" {}", value.text()));
+            details.push(format!("#{number}{name} — {text}"));
         }
-        self.set_import_reasons(details.join(", ").into());
+        self.set_import_reasons(details.join("\n").into());
         self.set_import_duplicates(report.duplicates as i32);
         self.set_import_options(report.ignored_options as i32);
         self.set_import_sections(report.extra_sections);

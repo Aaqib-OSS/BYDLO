@@ -604,6 +604,17 @@ impl Profiles {
         bydlo_core::share::link(self.0.get(index)?)
     }
 
+    /// Only generated proxy profiles have a predictable route for the connection probe.
+    pub fn supports_check(&self, index: usize) -> bool {
+        use bydlo_core::profile::Protocol;
+        self.0.get(index).is_some_and(|entry| {
+            !matches!(
+                entry.profile.protocol,
+                Protocol::Custom { .. } | Protocol::OpenVpn | Protocol::AmneziaWg
+            )
+        })
+    }
+
     /// Keep credentials and free-form transport settings out of UI labels.
     pub fn labels(&self) -> impl ExactSizeIterator<Item = (String, &'static str)> + '_ {
         self.0.iter().map(|entry| {

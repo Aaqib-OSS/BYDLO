@@ -426,12 +426,58 @@ pub fn parse_link(input: &str) -> Result<ImportedProfile> {
     })
 }
 
+/// Only a short display fragment can leave the import pipeline. Never log the label.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DisplayLabel(String);
+impl std::fmt::Debug for DisplayLabel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("[label]")
+    }
+}
+impl DisplayLabel {
+    pub fn text(&self) -> &str {
+        &self.0
+    }
+
+    fn parse(line: &str) -> Option<Self> {
+        let (body, fragment) = line.trim().split_once('#')?;
+        if !body.contains("://") || fragment.len() > 256 {
+            return None;
+        }
+        let name = decode(fragment).ok()?;
+        let name = name.trim();
+        if name.is_empty()
+            || name.chars().count() > 36
+            || !name.chars().any(char::is_alphabetic)
+            || !name.chars().all(|c| {
+                c.is_alphabetic()
+                    || c.is_ascii_digit()
+                    || matches!(c, ' ' | '(' | ')' | '-' | '🇦'..='🇿')
+            })
+            || name.split_whitespace().any(|w| w.chars().count() > 16)
+            || name.chars().filter(char::is_ascii_digit).count() > 3
+        {
+            return None;
+        }
+        let decoded = decode(body).ok()?;
+        if decoded.contains(name)
+            || decoded
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|part| part.len() >= 4 && name.contains(part))
+        {
+            return None;
+        }
+        Some(Self(name.into()))
+    }
+}
+
 /// A failed link without its potentially sensitive input.
 #[derive(Debug, PartialEq, Eq)]
 pub struct SkippedLine {
     /// One-based position in the decoded body, including blank lines.
     pub number: usize,
     pub error: ImportError,
+    pub label: Option<DisplayLabel>,
 }
 
 /// Successful imports contain at least one profile. Both lists preserve input order.
@@ -476,6 +522,7 @@ pub fn parse_subscription(input: &str) -> Result<Subscription> {
                     && !crate::generate::supports_link(&profile) =>
             {
                 skipped.push(SkippedLine {
+                    label: DisplayLabel::parse(line),
                     number: i + 1,
                     error: if profile.options.expose().iter().any(|(key, value)| {
                         matches!(
@@ -501,6 +548,7 @@ pub fn parse_subscription(input: &str) -> Result<Subscription> {
                 profiles.push(profile);
             }
             Err(error) => skipped.push(SkippedLine {
+                label: DisplayLabel::parse(line),
                 number: i + 1,
                 error,
             }),

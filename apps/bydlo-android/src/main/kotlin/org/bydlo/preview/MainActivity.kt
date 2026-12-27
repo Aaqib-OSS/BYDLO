@@ -101,8 +101,9 @@ class MainActivity : NativeActivity() {
         try {
             connection.instanceFollowRedirects = false
             connection.useCaches = false
-            connection.connectTimeout = 60_000
-            connection.readTimeout = 60_000
+            val timeout = if (limit == 0) 4_000 else 60_000
+            connection.connectTimeout = timeout
+            connection.readTimeout = timeout
             connection.setRequestProperty("User-Agent", "BYDLO")
             val status = connection.responseCode
             val header = byteArrayOf((status shr 8).toByte(), status.toByte())

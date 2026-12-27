@@ -640,6 +640,14 @@ fn mock_desktop_session() {
     };
     ui.configure(&imported).unwrap();
     assert_eq!(ui.get_status(), "Disconnected");
+    ui.set_phase(Phase::Connected);
+    ui.set_check_pending(true);
+    assert_eq!(ui.get_status(), "Checking connection…");
+    ui.set_check_pending(false);
+    ui.set_check_failed(true);
+    assert_eq!(ui.get_status(), "No response. Try another server.");
+    ui.set_check_failed(false);
+    ui.set_phase(Phase::Idle);
     for theme in [1, 2] {
         ui.set_theme(theme);
         for android in [false, true] {

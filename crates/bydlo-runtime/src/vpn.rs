@@ -212,11 +212,12 @@ fn plan(
         kind,
         config,
         peers: None,
-        bootstrap: (cfg!(target_os = "android")
-            && own.is_none()
-            && *protocol != Protocol::OpenVpn
-            && profile.profile.host.parse::<std::net::IpAddr>().is_err())
-        .then(|| profile.profile.host.clone()),
+        bootstrap: crate::network::bootstrap_host(
+            &profile.profile,
+            false,
+            cfg!(target_os = "android"),
+        )
+        .map(str::to_owned),
         interface: (!proxy).then(|| {
             // An OpenVPN profile keeps its own DNS servers.
             generate::android_vpn(dns.filter(|_| *protocol != Protocol::OpenVpn))
