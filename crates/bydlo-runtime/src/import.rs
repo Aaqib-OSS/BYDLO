@@ -231,9 +231,10 @@ pub fn add(
         }
         other => other?,
     };
-    report.duplicates = count.saturating_sub(profiles.labels().len() - first);
+    let added = profiles.labels().len() - first;
+    report.duplicates = count.saturating_sub(added);
     Ok(Added {
-        added: profiles.labels().len() - first,
+        added,
         report,
         index: Some(active.unwrap_or(first)),
         profiles,

@@ -13,6 +13,11 @@ fun main() {
             check(tile.managed == managed)
         }
     }
+    // Always-on waits in Kotlin while the native engine is already stopped.
+    check(TileStatus(6).active)
+    check(TileStatus(4, waitingForRetry = true).connecting)
+    check(!TileStatus(0, waitingForRetry = true).connecting)
+    check(!TileStatus(6, waitingForRetry = true).connecting)
     val elapsed = java.util.concurrent.atomic.AtomicLong()
     val drip = object : java.io.InputStream() {
         override fun read(): Int = error("bulk only")
