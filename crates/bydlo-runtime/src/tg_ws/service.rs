@@ -124,11 +124,11 @@ impl Service {
         }
     }
 
-    fn status(&self) -> (Status, bool, bool) {
+    fn status(&self) -> (Status, u8, bool) {
         let slot = self.slot();
         (
             slot.status,
-            slot.flags.client_failed(),
+            slot.flags.client_warning(),
             slot.flags.domains_failed(),
         )
     }
@@ -190,7 +190,7 @@ mod process {
     }
 
     /// The state, a failed client connection, and a failed download of the domain list.
-    pub fn status() -> (Status, bool, bool) {
+    pub fn status() -> (Status, u8, bool) {
         SERVICE.status()
     }
 
@@ -254,13 +254,13 @@ mod tests {
                 assert!(!worker.is_finished());
                 std::thread::sleep(Duration::from_millis(5));
             }
-            assert_eq!(service.status(), (Status::Running, true, false));
+            assert_eq!(service.status(), (Status::Running, 4, false));
             assert!(service.link(|link| link == "fake"));
             service.stop(None);
             assert!(!service.link(|_| true));
             worker.join().unwrap();
         });
-        assert_eq!(service.status(), (Status::Stopped, false, false));
+        assert_eq!(service.status(), (Status::Stopped, 0, false));
         assert!(service.slot().link.is_none());
         // It can start again.
         pending(&service);
@@ -289,7 +289,7 @@ mod tests {
             assert_eq!(service.status().0, Status::Stopping);
             Ok(fake(false))
         });
-        assert_eq!(service.status(), (Status::Stopped, false, false));
+        assert_eq!(service.status(), (Status::Stopped, 0, false));
         // Nothing to stop.
         service.stop(None);
         assert_eq!(service.status().0, Status::Stopped);

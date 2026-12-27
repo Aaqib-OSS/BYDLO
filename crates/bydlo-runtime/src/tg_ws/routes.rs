@@ -22,6 +22,7 @@ pub(super) enum Route {
 impl Route {
     fn failure(&self, dc: i16, source: Error) -> Error {
         let transport = match self {
+            Self::Web { cf: true, .. } => "Relay",
             Self::Web { tls: true, .. } => "WSS",
             Self::Web { .. } => "WS",
             Self::Http(_) => "HTTP/2",

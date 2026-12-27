@@ -14,7 +14,7 @@ use std::{
     net::Ipv4Addr,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
     },
 };
 use tokio::{
@@ -225,7 +225,7 @@ pub fn regenerate(store: &Store, policy: SafetyPolicy) -> Result<(), ToolError> 
 #[cfg(any(target_os = "android", test))]
 #[derive(Clone)]
 pub(super) struct Flags {
-    client: Option<Arc<AtomicBool>>,
+    client: Option<Arc<AtomicU8>>,
     domains: Option<Arc<AtomicBool>>,
 }
 
@@ -235,8 +235,10 @@ impl Flags {
         client: None,
         domains: None,
     };
-    pub(super) fn client_failed(&self) -> bool {
-        set(&self.client)
+    pub(super) fn client_warning(&self) -> u8 {
+        self.client
+            .as_ref()
+            .map_or(0, |f| f.load(Ordering::Relaxed))
     }
     pub(super) fn domains_failed(&self) -> bool {
         set(&self.domains)
@@ -249,15 +251,21 @@ fn set(flag: &Option<Arc<AtomicBool>>) -> bool {
 }
 
 /// A warning stays only while the problem does. Returns whether a warning changed.
-fn note(event: &Event, client: &AtomicBool, domains: &AtomicBool) -> bool {
-    let (flag, failed) = match event {
-        Event::Failed(Error::Domains) => (domains, true),
-        Event::Domains => (domains, false),
-        Event::Failed(_) => (client, true),
-        Event::Connected => (client, false),
+fn note(event: &Event, client: &AtomicU8, domains: &AtomicBool) -> bool {
+    let warning = match event {
+        Event::Failed(Error::Domains) => return !domains.swap(true, Ordering::Relaxed),
+        Event::Domains => return domains.swap(false, Ordering::Relaxed),
+        Event::Failed(Error::Handshake) => 1,
+        Event::Failed(Error::Route {
+            transport: "Relay" | "HTTP/2",
+            ..
+        }) => 2,
+        Event::Failed(Error::Route { .. } | Error::Backoff(_) | Error::Upstream) => 3,
+        Event::Failed(_) => 4,
+        Event::Connected => 0,
         Event::Ended(_) => return false,
     };
-    flag.swap(failed, Ordering::Relaxed) != failed
+    client.swap(warning, Ordering::Relaxed) != warning
 }
 
 #[allow(missing_debug_implementations)] // Contains the Telegram URI.
@@ -267,7 +275,7 @@ pub struct Telegram {
     /// Closed when the proxy ends.
     changes: watch::Receiver<()>,
     link: Secret<Zeroizing<String>>,
-    client_error: Arc<AtomicBool>,
+    client_error: Arc<AtomicU8>,
     domains_error: Arc<AtomicBool>,
 }
 
@@ -296,7 +304,7 @@ impl Telegram {
         }
         let link = proxy.link().map_err(start_error)?;
         let (stop, rx) = oneshot::channel();
-        let client_error = Arc::new(AtomicBool::new(false));
+        let client_error = Arc::new(AtomicU8::new(0));
         let domains_error = Arc::new(AtomicBool::new(false));
         let (failed, no_domains) = (client_error.clone(), domains_error.clone());
         let (changed, changes) = watch::channel(());
@@ -348,7 +356,8 @@ impl Telegram {
         self.changes.clone()
     }
 
-    pub fn client_failed(&self) -> bool {
+    /// UI warning: 0 none, 1 handshake, 2 relay, 3 Telegram, 4 other.
+    pub fn client_warning(&self) -> u8 {
         self.client_error.load(Ordering::Relaxed)
     }
 
@@ -599,11 +608,11 @@ pub(super) mod tests {
 
     #[test]
     fn a_success_clears_only_its_own_warning() {
-        let (client, domains) = (AtomicBool::new(false), AtomicBool::new(false));
+        let (client, domains) = (AtomicU8::new(0), AtomicBool::new(false));
         let after = |event: Event| {
             note(&event, &client, &domains);
             (
-                client.load(Ordering::Relaxed),
+                client.load(Ordering::Relaxed) != 0,
                 domains.load(Ordering::Relaxed),
             )
         };
@@ -616,6 +625,19 @@ pub(super) mod tests {
         assert_eq!(after(Event::Failed(Error::Upstream)), (true, true));
         assert_eq!(after(Event::Ended(Error::Socket)), (true, true));
         assert_eq!(after(Event::Domains), (true, false));
+        assert_eq!(client.load(Ordering::Relaxed), 3);
+        assert!(note(&Event::Failed(Error::Handshake), &client, &domains));
+        assert_eq!(client.load(Ordering::Relaxed), 1);
+        assert!(note(
+            &Event::Failed(Error::Route {
+                dc: 2,
+                transport: "Relay",
+                source: Box::new(Error::Timeout)
+            }),
+            &client,
+            &domains
+        ));
+        assert_eq!(client.load(Ordering::Relaxed), 2);
     }
 
     pub(in crate::tg_ws) fn fake(crash: bool) -> Telegram {
@@ -633,7 +655,7 @@ pub(super) mod tests {
                 Ok(())
             }),
             link: Secret::new(Zeroizing::new(String::from("fake"))),
-            client_error: Arc::new(AtomicBool::new(true)),
+            client_error: Arc::new(AtomicU8::new(4)),
             domains_error: Arc::default(),
         }
     }
@@ -648,7 +670,7 @@ pub(super) mod tests {
         assert_eq!(failed.finish(false).await, Err(ToolError::Stopped));
         assert!(slot.is_none());
         let restarted = fake(false);
-        assert!(restarted.client_failed() && restarted.link().is_some());
+        assert!(restarted.client_warning() == 4 && restarted.link().is_some());
         assert_eq!(restarted.finish(true).await, Ok(()));
     }
 }

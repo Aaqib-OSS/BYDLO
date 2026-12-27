@@ -84,7 +84,7 @@ pub(crate) fn bind(ui: &Desktop, profiles: Option<Rc<RefCell<Profiles>>>) -> Pol
         if matches!(status, Status::Connected { .. })
             && !byedpi
             && !managed()
-            && let Some((session, proxy)) = check.take()
+            && let Some(session) = check.take()
             && vpn::session() == session
         {
             let weak = ui.as_weak();
@@ -93,7 +93,7 @@ pub(crate) fn bind(ui: &Desktop, profiles: Option<Rc<RefCell<Profiles>>>) -> Pol
                 if vpn::session() != session || vpn::status() != status {
                     return;
                 }
-                let ok = bydlo_runtime::network::check_android(proxy);
+                let ok = vpn::request_port().is_some_and(bydlo_runtime::network::check_android);
                 let _ = weak.upgrade_in_event_loop(move |ui| {
                     if vpn::session() == session && vpn::status() == status {
                         ui.set_check_pending(false);
@@ -150,11 +150,8 @@ pub(crate) fn bind(ui: &Desktop, profiles: Option<Rc<RefCell<Profiles>>>) -> Pol
         let options = prefs.android.unwrap_or_default();
         let routing = Routing::Custom(&rules);
         let eligible = profiles.borrow().supports_check(index);
-        let port = options
-            .proxy
-            .then(|| bydlo_runtime::storage::local_proxy(options.proxy_port, true).port());
         vpn::connect(&profiles.borrow(), index, routing, &options, retry);
-        requested.set(eligible.then(|| (vpn::session(), port)));
+        requested.set(eligible.then(vpn::session));
         // Apply the transition before another tap can select a different server.
         shown.set(None);
         sync_status(&ui);

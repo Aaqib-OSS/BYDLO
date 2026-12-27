@@ -82,6 +82,7 @@ struct Plan {
     // Retain names so every new interface gets fresh addresses.
     peers: Option<Secret<String>>,
     bootstrap: Option<String>,
+    request_port: Option<u16>,
 }
 
 fn resolve_peers(
@@ -126,6 +127,7 @@ fn wireguard(profile: &ImportedProfile) -> Result<Plan, engines::Error> {
     Ok(Plan {
         kind: LibraryKind::AmneziaWg,
         bootstrap: None,
+        request_port: None,
         peers: pending.then(|| Secret::new(text.expose().clone())),
         config: if pending {
             Secret::new(String::new())
@@ -172,6 +174,10 @@ fn plan(
     } else {
         Mode::Tun
     };
+    let mut request_port = match mode {
+        Mode::Proxy(port) => Some(port.get()),
+        Mode::Tun => None,
+    };
     let (kind, config) = if *protocol == Protocol::OpenVpn {
         if options.disable_sing_box {
             return Err(engines::Error::Unsupported);
@@ -200,6 +206,15 @@ fn plan(
                         Engine::SingBox => generate::android_tun(input.expose())?,
                         Engine::Xray => generate::android_xray(input.expose())?,
                     };
+                    let config = if proxy {
+                        config
+                    } else {
+                        let random =
+                            getrandom::u32().map_err(|_| engines::Error::PortUnavailable)?;
+                        let port = 49152 + (random % 16384) as u16;
+                        request_port = Some(port);
+                        generate::android_requests(engine, &config, port)?
+                    };
                     result = Ok((kind, config));
                     break;
                 }
@@ -210,6 +225,7 @@ fn plan(
     };
     Ok(Plan {
         kind,
+        request_port,
         config,
         peers: None,
         bootstrap: crate::network::bootstrap_host(
@@ -234,6 +250,7 @@ fn byedpi_plan(strategy: Strategy, routing: Routing<'_>) -> Result<Plan, engines
         peers: None,
         kind: LibraryKind::ByeDpi,
         bootstrap: None,
+        request_port: None,
         config: byedpi::config(strategy, routing)?,
         // The notification must not call it a VPN connection.
         interface: Some(format!("title ByeDPI\n{}", byedpi::interface(dns))),
@@ -295,6 +312,7 @@ struct Shared {
     last_error: Option<Error>,
     /// The configuration of the connection. It stays for a reconnection and ends with it.
     plan: Option<Arc<Plan>>,
+    pinned: Option<Secret<String>>,
     /// The connection waits for its interface.
     waiting: bool,
     attempts: engines::Attempts,
@@ -340,6 +358,7 @@ impl<N: Native> Tunnel<N> {
                 status: Status::Idle,
                 last_error: None,
                 plan: None,
+                pinned: None,
                 waiting: false,
                 attempts: engines::Attempts::new(0, engines::RECONNECT_DELAY),
                 connected: false,
@@ -349,6 +368,14 @@ impl<N: Native> Tunnel<N> {
                 manual: None,
             }),
         }
+    }
+
+    fn request_port(&self) -> Option<u16> {
+        let shared = lock(&self.shared);
+        if !matches!(shared.status, Status::Connected { .. }) {
+            return None;
+        }
+        shared.plan.as_ref()?.request_port
     }
 
     fn session(&self) -> i64 {
@@ -416,6 +443,7 @@ impl<N: Native> Tunnel<N> {
             Ok(config) => {
                 let device = config.interface.is_some();
                 shared.proxy = !device;
+                shared.pinned = None;
                 shared.plan = Some(Arc::new(config));
                 shared.waiting = true;
                 let limit = if retry {
@@ -454,6 +482,10 @@ impl<N: Native> Tunnel<N> {
     }
 
     fn begin(&self) -> Option<String> {
+        self.begin_with(|host| crate::network::android_peer(self.policy, host))
+    }
+
+    fn begin_with(&self, lookup: impl Fn(&str) -> Option<std::net::IpAddr>) -> Option<String> {
         self.policy
             .ensure_allowed(GuardedAction::PrivilegedOperation)
             .ok()?;
@@ -464,30 +496,21 @@ impl<N: Native> Tunnel<N> {
                 shared.plan.clone().filter(|_| shared.waiting)?,
             )
         };
-        if let Some(host) = &plan.bootstrap
-            && plan.interface.is_some()
-            && let Some(ip) = crate::network::android_peer(self.policy, host)
-            && let Some(config) = crate::network::pin_endpoint(&plan.config, host, ip)
-        {
+        // Only this attempt consumes the pinned document. Keep the named plan for retry.
+        let Some(text) = &plan.peers else {
+            let interface = plan.interface.clone()?;
+            let pinned = plan
+                .bootstrap
+                .as_deref()
+                .and_then(|host| crate::network::pin_endpoint(&plan.config, host, lookup(host)?));
             let mut shared = lock(&self.shared);
             if shared.session != session || !shared.waiting {
                 return None;
             }
-            shared.plan = Some(Arc::new(Plan {
-                kind: plan.kind,
-                config,
-                interface: plan.interface.clone(),
-                peers: None,
-                bootstrap: plan.bootstrap.clone(),
-            }));
-        }
-        let Some(text) = &plan.peers else {
-            return plan.interface.clone();
+            shared.pinned = pinned;
+            return Some(interface);
         };
-        // Called by the service worker before establish(), without the UI lock.
-        let config = resolve_peers(text.expose(), |host| {
-            crate::network::android_peer(self.policy, host)
-        });
+        let config = resolve_peers(text.expose(), lookup);
         let mut shared = lock(&self.shared);
         if shared.session != session || !shared.waiting {
             return None;
@@ -501,6 +524,7 @@ impl<N: Native> Tunnel<N> {
         shared.plan = Some(Arc::new(Plan {
             kind: LibraryKind::AmneziaWg,
             bootstrap: None,
+            request_port: None,
             interface: plan.interface.clone(),
             config,
             peers: Some(Secret::new(text.expose().clone())),
@@ -516,7 +540,7 @@ impl<N: Native> Tunnel<N> {
 
     fn run_in(&self, session: i64, tun: Option<i32>) -> bool {
         let mut engine = lock(&self.engine);
-        let (config, cancelled) = {
+        let (config, cancelled, attempt) = {
             let mut shared = lock(&self.shared);
             let waiting = shared.session == session && shared.waiting;
             let plan = shared
@@ -531,7 +555,7 @@ impl<N: Native> Tunnel<N> {
                 shared.fail(Error::PeerDns);
                 return false;
             }
-            (plan, shared.cancelled.clone())
+            (plan, shared.cancelled.clone(), shared.pinned.take())
         };
         let pinned = config
             .bootstrap
@@ -543,7 +567,10 @@ impl<N: Native> Tunnel<N> {
             });
         let result = engine.start_cancellable(
             config.kind,
-            pinned.as_ref().unwrap_or(&config.config),
+            attempt
+                .as_ref()
+                .or(pinned.as_ref())
+                .unwrap_or(&config.config),
             tun,
             cancelled,
         );
@@ -705,8 +732,8 @@ pub(crate) use process::profiles_changed;
 #[cfg(target_os = "android")]
 pub use process::{
     active, begin, byedpi, cancel_start, close_window, connect, disconnect, end, lost,
-    missing_apps, open_settings, report, restore, retry, run, run_proxy, session, start_byedpi,
-    status, stop_proxy, tile_connect, tile_state, watch,
+    missing_apps, open_settings, report, request_port, restore, retry, run, run_proxy, session,
+    start_byedpi, status, stop_proxy, tile_connect, tile_state, watch,
 };
 
 #[cfg(target_os = "android")]
@@ -727,6 +754,11 @@ mod process {
             let policy = SafetyPolicy::from_process();
             Tunnel::new(policy, LibraryEngine::new(policy))
         })
+    }
+
+    /// Loopback HTTP entry of the running engine, including generated TUN profiles.
+    pub fn request_port() -> Option<u16> {
+        tunnel().request_port()
     }
 
     pub fn status() -> Status {
@@ -977,6 +1009,7 @@ mod tests {
         tun: AtomicI32,
         code: AtomicI32,
         starts: AtomicU32,
+        document: Mutex<String>,
         sink: Mutex<Option<Sink>>,
         block_start: AtomicBool,
     }
@@ -999,6 +1032,7 @@ mod tests {
                 assert!(config.contains("example.org"));
                 assert!(matches!(tun, -1 | 7));
             }
+            *lock(&self.document) = config.to_owned();
             self.kind.store(engine, SeqCst);
             self.tun.store(tun, SeqCst);
             self.starts.fetch_add(1, SeqCst);
@@ -1513,6 +1547,59 @@ mod tests {
         lock(&library.sink).as_ref().unwrap()("stopped");
         tunnel.watch(tunnel.session());
         assert!(lock(&library.sink).is_none());
+    }
+
+    #[test]
+    fn device_requests_use_the_live_proxy_outbound() {
+        for xray in [false, true] {
+            let tunnel = tunnel("");
+            let profile = bydlo_core::import::parse_link("socks://example.org:1234").unwrap();
+            let options = AndroidOptions {
+                disable_sing_box: xray,
+                ..Default::default()
+            };
+            tunnel
+                .prepare(&profile, Routing::All, &options, true)
+                .unwrap();
+            assert_eq!(tunnel.request_port(), None);
+            assert!(tunnel.begin().is_some());
+            assert!(tunnel.run(Some(7)));
+            let port = tunnel.request_port().unwrap();
+            let library = LIBRARY.with(Arc::clone);
+            let doc: serde_json::Value = serde_json::from_str(&lock(&library.document)).unwrap();
+            let entry = &doc["inbounds"][1];
+            assert_eq!(entry["listen"], "127.0.0.1");
+            assert_eq!(entry[if xray { "port" } else { "listen_port" }], port);
+            let rule = &doc[if xray { "routing" } else { "route" }]["rules"][0];
+            assert_eq!(rule[if xray { "outboundTag" } else { "outbound" }], "proxy");
+            crash(&tunnel);
+            assert_eq!(tunnel.request_port(), None);
+        }
+    }
+
+    #[test]
+    fn retry_pins_the_new_address_from_the_original_named_plan() {
+        let tunnel = tunnel("");
+        let library = LIBRARY.with(Arc::clone);
+        retrying(&tunnel, false);
+        {
+            let mut shared = lock(&tunnel.shared);
+            let plan = Arc::get_mut(shared.plan.as_mut().unwrap()).unwrap();
+            plan.bootstrap = Some("example.org".into());
+            plan.config = Secret::new(r#"{"outbounds":[{"tag":"proxy","server":"example.org","tls":{},"transport":{"type":"ws"}}]}"#.into());
+        }
+        for ip in ["192.0.2.1", "192.0.2.2"] {
+            assert!(tunnel.begin_with(|_| ip.parse().ok()).is_some());
+            assert!(tunnel.run(Some(7)));
+            let doc: serde_json::Value = serde_json::from_str(&lock(&library.document)).unwrap();
+            let out = &doc["outbounds"][0];
+            assert_eq!(out["server"], ip);
+            assert_eq!(out["tls"]["server_name"], "example.org");
+            assert_eq!(out["transport"]["headers"]["Host"], "example.org");
+            crash(&tunnel);
+            assert!(tunnel.retry(tunnel.session()).is_some());
+        }
+        tunnel.end(None);
     }
 
     #[test]

@@ -16,6 +16,58 @@ pub mod mac_proxy;
 #[cfg(not(target_os = "android"))]
 pub mod notification;
 
+/// Passive hint for shortening reconnect delays. Never send a reachability probe.
+#[cfg(windows)]
+pub fn network_available() -> Option<bool> {
+    use windows::Networking::Connectivity::{NetworkConnectivityLevel, NetworkInformation};
+    // A disconnected system returns a null profile, represented as Err by windows-rs.
+    let Ok(profile) = NetworkInformation::GetInternetConnectionProfile() else {
+        return Some(false);
+    };
+    let level = profile.GetNetworkConnectivityLevel().ok()?;
+    Some(level != NetworkConnectivityLevel::None)
+}
+
+/// Look for a running, non-loopback interface with a usable IPv4 address.
+#[cfg(all(unix, not(target_os = "android")))]
+#[allow(unsafe_code)]
+pub fn network_available() -> Option<bool> {
+    let mut head = std::ptr::null_mut();
+    // SAFETY: getifaddrs owns the linked list until freeifaddrs. The address is
+    // read only after checking its pointer and AF_INET discriminator. No pointer escapes.
+    unsafe {
+        if libc::getifaddrs(&mut head) != 0 {
+            return None;
+        }
+        let mut current = head;
+        let mut found = false;
+        while let Some(entry) = current.as_ref() {
+            current = entry.ifa_next;
+            let required = libc::IFF_UP | libc::IFF_RUNNING;
+            let flags = entry.ifa_flags as i32;
+            if flags & required != required || flags & libc::IFF_LOOPBACK != 0 {
+                continue;
+            }
+            if let Some(addr) = entry.ifa_addr.as_ref()
+                && i32::from(addr.sa_family) == libc::AF_INET
+            {
+                let ip = std::net::Ipv4Addr::from(
+                    (*entry.ifa_addr.cast::<libc::sockaddr_in>())
+                        .sin_addr
+                        .s_addr
+                        .to_ne_bytes(),
+                );
+                if !ip.is_unspecified() && !ip.is_link_local() && !ip.is_loopback() {
+                    found = true;
+                    break;
+                }
+            }
+        }
+        libc::freeifaddrs(head);
+        Some(found)
+    }
+}
+
 const DESKTOP_ID: &str = "org.bydlo.desktop";
 
 #[cfg(any(target_os = "macos", all(test, not(target_os = "android"))))]

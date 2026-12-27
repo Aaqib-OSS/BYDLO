@@ -368,7 +368,7 @@ impl Client<Https> {
 }
 /// Called only on a background worker following a manual Android connection.
 #[cfg(target_os = "android")]
-pub fn check_android(proxy: Option<u16>) -> bool {
+pub fn check_android(proxy: u16) -> bool {
     let Ok(client) = Client::online(SafetyPolicy::from_process()) else {
         return false;
     };
@@ -376,7 +376,11 @@ pub fn check_android(proxy: Option<u16>) -> bool {
         .journal
         .record(Purpose::ConnectionCheck, "cp.cloudflare.com");
     matches!(
-        bydlo_platform::android::https_get("https://cp.cloudflare.com/generate_204", 0, proxy),
+        bydlo_platform::android::https_get(
+            "https://cp.cloudflare.com/generate_204",
+            0,
+            Some(proxy)
+        ),
         Ok((204, _))
     )
 }

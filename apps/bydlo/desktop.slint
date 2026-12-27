@@ -729,7 +729,7 @@ export component Desktop inherits Window {
             root.tg-expanded = false;
         }
     }
-    in property <bool> tg-client-failed;
+    in property <int> tg-client-warning;
     in property <bool> tg-domains-failed;
     out property <bool> tg-expanded;
     out property <bool> tg-pending;
@@ -1096,7 +1096,7 @@ export component Desktop inherits Window {
         if notice == Notice.network-conflict { return @tr("Disconnected: another program keeps changing the routes or DNS. Turn off its network control or use Proxy mode."); }
         if notice == Notice.dns-missing { return @tr("No DNS in the WireGuard or AmneziaWG profile. System DNS queries may bypass the VPN. Check DNS in the profile."); }
         if notice == Notice.auth-pending { return @tr("OpenVPN requires interactive login. Automatic retries stopped."); }
-        if notice == Notice.dns-unchanged { return @tr("Connected, but the system DNS is unchanged: another program manages /etc/resolv.conf. DNS queries may bypass the VPN."); }
+        if notice == Notice.dns-unchanged { return @tr("VPN DNS is unavailable. System DNS is still in use. DNS queries may bypass the VPN."); }
         if notice == Notice.dns-unprotected { return @tr("Connected, but Windows did not accept the rules that keep DNS inside the VPN. DNS queries may bypass it."); }
         if notice == Notice.version-mismatch { return @tr("The helper or a component does not match this BYDLO version. Reinstall BYDLO and the helper."); }
         return "";
@@ -1472,8 +1472,11 @@ export component Desktop inherits Window {
                         text: @tr("The proxy keeps running after you close the window. Stop it here or in the notification.");
                         color: root.muted; wrap: word-wrap; font-size: 13px;
                     }
-                    if root.tg-client-failed : Text {
-                        text: @tr("A client connection failed. The proxy is still running.");
+                    if root.tg-client-warning != 0 : Text {
+                        text: root.tg-client-warning == 1 ? @tr("Telegram handshake failed. Open the current proxy link in Telegram to update the key.") :
+                            root.tg-client-warning == 2 ? @tr("A fallback node failed. Check the CF domains and Worker settings.") :
+                            root.tg-client-warning == 3 ? @tr("Could not reach Telegram. Check your connection and fallback settings.") :
+                            @tr("A client connection failed. The proxy is still running.");
                         color: root.muted; wrap: word-wrap;
                     }
                     if root.tg-domains-failed : Text {

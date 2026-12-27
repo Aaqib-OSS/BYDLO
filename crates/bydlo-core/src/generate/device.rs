@@ -276,6 +276,37 @@ pub fn android_xray(input: &str) -> Result<Secret<String>> {
     Ok(Secret::new(doc.to_string()))
 }
 
+/// Android excludes our own UID from the TUN. Give its HTTPS requests a loopback
+/// entry into the same engine, with an explicit route to the profile's outbound.
+pub fn android_requests(
+    engine: Engine,
+    config: &Secret<String>,
+    port: u16,
+) -> Result<Secret<String>> {
+    let mut doc: Value = serde_json::from_str(config.expose()).map_err(|_| Error::Schema)?;
+    let (inbound, section, rule) = match engine {
+        Engine::SingBox => (
+            json!({"type":"http","tag":"app","listen":"127.0.0.1","listen_port":port}),
+            "route",
+            json!({"inbound":["app"],"action":"route","outbound":"proxy"}),
+        ),
+        Engine::Xray => (
+            json!({"protocol":"http","tag":"app","listen":"127.0.0.1","port":port,"settings":{}}),
+            "routing",
+            json!({"type":"field","inboundTag":["app"],"outboundTag":"proxy"}),
+        ),
+    };
+    doc["inbounds"]
+        .as_array_mut()
+        .ok_or(Error::Schema)?
+        .push(inbound);
+    doc[section]["rules"]
+        .as_array_mut()
+        .ok_or(Error::Schema)?
+        .insert(0, rule);
+    Ok(Secret::new(doc.to_string()))
+}
+
 /// The document of the local proxy on Android. sing-box reads the system DNS servers from
 /// `/etc/resolv.conf`, which Android does not have, so it gets a server by address (#994).
 /// Xray asks the system itself.
