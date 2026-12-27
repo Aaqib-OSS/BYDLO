@@ -100,3 +100,5 @@ SOFTWARE.
 Компоненты 0.4.x и их лицензии перечислены в
 [`THIRD_PARTY_NOTICES.md` ветки `legacy/0.4`](https://github.com/endercodezz/BYDLO/blob/legacy/0.4/THIRD_PARTY_NOTICES.md).
 Этот файл входит в каждый релиз 0.4.
+
+Список cf-domains.txt взят из [.github/cfproxy-domains.txt Flowseal v1.12.0](https://github.com/Flowseal/tg-ws-proxy/blob/3fc8b9ee984fc36f52d59b2323735dc8d681864d/.github/cfproxy-domains.txt) по приведённой выше лицензии MIT.

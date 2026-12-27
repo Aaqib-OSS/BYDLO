@@ -145,6 +145,7 @@ pub struct TelegramOptions {
     pub cf_domains: Vec<String>,
     /// Permission to download the CF domain list.
     pub refresh_domains: bool,
+    pub disable_builtin: bool,
     pub no_tcp: bool,
 }
 impl TelegramOptions {

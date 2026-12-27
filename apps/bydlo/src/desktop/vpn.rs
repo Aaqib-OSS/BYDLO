@@ -246,6 +246,12 @@ impl Vpn {
                 State::Stopping => Phase::Stopping,
                 _ => Phase::Connecting,
             };
+            ui.set_check_pending(
+                phase == Phase::Connected && session.reachability.borrow().is_none(),
+            );
+            ui.set_check_failed(
+                phase == Phase::Connected && *session.reachability.borrow() == Some(false),
+            );
             if phase != ui.get_phase() {
                 ui.set_split_openvpn(session.split_openvpn);
                 ui.set_phase(phase);

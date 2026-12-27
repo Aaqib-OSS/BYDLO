@@ -193,7 +193,8 @@ impl Profiles {
         let (stop, shutdown) = oneshot::channel();
         let (first_start, connected) = oneshot::channel();
         let (shown, traffic_shown) = watch::channel(true);
-        let (engine, meter) = engines::session_with_options(policy, proxy, log, traffic_shown);
+        let (engine, meter) =
+            engines::session_with_options(policy, proxy, log.clone(), traffic_shown);
         let state = engine.state();
         let events = engine.logs();
         let startup = if at_launch {
@@ -204,6 +205,17 @@ impl Profiles {
         let waiting = startup.waiting.clone();
         let rules = prefs.rules(options.tun);
         let port = crate::storage::local_proxy(prefs.network.proxy_port, false).port();
+        let check = !at_launch
+            && !policy.is_safe_dev()
+            && policy.engine_mode() != crate::safety::EngineMode::Mock
+            && !matches!(
+                profile.profile.protocol,
+                bydlo_core::profile::Protocol::Custom { .. }
+                    | bydlo_core::profile::Protocol::OpenVpn
+                    | bydlo_core::profile::Protocol::AmneziaWg
+            );
+        let (health, reachability) = watch::channel(if check { None } else { Some(true) });
+        let mut observed = state.clone();
         let task = tokio::spawn(async move {
             // The helper gets only bundled engines.
             let own = if options.tun {
@@ -226,7 +238,7 @@ impl Profiles {
                 selection: options.engine,
                 own,
             };
-            engines::run_tracked(
+            let run = engines::run_tracked(
                 engine,
                 &connection,
                 if prefs.retry {
@@ -238,10 +250,25 @@ impl Profiles {
                 shutdown,
                 Some(first_start),
                 startup,
-            )
-            .await
+            );
+            let monitor = async move {
+                while observed.changed().await.is_ok() {
+                    let state = *observed.borrow_and_update();
+                    health.send_replace(None);
+                    if matches!(state, engines::State::Running) {
+                        tokio::select! {
+                            biased;
+                            changed=observed.changed()=>{ if changed.is_err(){break;} observed.mark_changed(); }
+                            ok=crate::network::check_connection(policy,&log,(!options.tun).then_some(port))=>{health.send_replace(Some(ok));}
+                        }
+                    }
+                }
+                std::future::pending::<()>().await;
+            };
+            tokio::select! { result=run=>result, ()=monitor, if check=>unreachable!() }
         });
         Some(Session {
+            reachability,
             split_openvpn,
             events,
             meter,
@@ -291,6 +318,8 @@ impl Options {
 
 #[derive(Debug)]
 pub struct Session {
+    /// None while checking, false on probe failure. The engine is independent of this result.
+    pub reachability: watch::Receiver<Option<bool>>,
     pub split_openvpn: bool,
     events: tokio::sync::broadcast::Receiver<bydlo_core::redaction::Event>,
     meter: watch::Receiver<crate::network::counters::Meter>,
@@ -607,6 +636,7 @@ mod tests {
         let (stop, _shutdown) = oneshot::channel();
         let (first_start, connected) = oneshot::channel();
         let mut session = Session {
+            reachability: watch::channel(Some(true)).1,
             split_openvpn: false,
             waiting: Default::default(),
             events: tokio::sync::broadcast::channel(1).1,

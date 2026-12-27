@@ -34,6 +34,7 @@ impl Desktop {
             workers: form.workers.into(),
             domains: form.domains.into(),
             refresh: form.refresh,
+            disable_builtin: form.disable_builtin,
             tcp: form.tcp,
         });
         self.invoke_reset_telegram();
@@ -52,6 +53,7 @@ impl Desktop {
                 workers: form.workers.into(),
                 domains: form.domains.into(),
                 refresh: form.refresh,
+                disable_builtin: form.disable_builtin,
                 tcp: form.tcp,
             };
             let store = data.clone();

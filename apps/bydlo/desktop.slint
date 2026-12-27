@@ -141,6 +141,7 @@ export struct TelegramForm {
     workers: string,
     domains: string,
     refresh: bool,
+    disable-builtin: bool,
     tcp: bool,
 }
 
@@ -635,10 +636,11 @@ export component Desktop inherits Window {
     in-out property <string> tg-workers;
     in-out property <string> tg-domains;
     in-out property <bool> tg-refresh;
+    in-out property <bool> tg-disable-builtin;
     in-out property <bool> tg-tcp;
     private property <bool> tg-dirty: tg-port != tg-saved.port || tg-listen != tg-saved.listen || tg-node != tg-saved.node
         || tg-tls != tg-saved.tls || tg-workers != tg-saved.workers || tg-domains != tg-saved.domains
-        || tg-refresh != tg-saved.refresh || tg-tcp != tg-saved.tcp;
+        || tg-disable-builtin != tg-saved.disable-builtin || tg-refresh != tg-saved.refresh || tg-tcp != tg-saved.tcp;
     public function reset-telegram() {
         root.tg-port = root.tg-saved.port;
         root.tg-listen = root.tg-saved.listen;
@@ -647,6 +649,7 @@ export component Desktop inherits Window {
         root.tg-workers = root.tg-saved.workers;
         root.tg-domains = root.tg-saved.domains;
         root.tg-refresh = root.tg-saved.refresh;
+        root.tg-disable-builtin = root.tg-saved.disable-builtin;
         root.tg-tcp = root.tg-saved.tcp;
         if root.tg-pending {
             root.tg-pending = false;
@@ -673,7 +676,7 @@ export component Desktop inherits Window {
     public function submit-telegram() {
         root.save-telegram({
             port: root.tg-port, listen: root.tg-listen, node: root.tg-node, tls: root.tg-tls,
-            workers: root.tg-workers, domains: root.tg-domains, refresh: root.tg-refresh, tcp: root.tg-tcp,
+            workers: root.tg-workers, domains: root.tg-domains, refresh: root.tg-refresh, disable-builtin: root.tg-disable-builtin, tcp: root.tg-tcp,
         });
     }
     private property <bool> tg-confirm;
@@ -750,6 +753,11 @@ export component Desktop inherits Window {
     in property <bool> transfer-available;
     in property <bool> migration-pending;
     in-out property <MigrationStep> migration-step;
+    in property <string> migration-details;
+    out property <string> migration-locked: @tr("Keyring locked");
+    out property <string> migration-secret: @tr("Missing credentials");
+    out property <string> migration-invalid: @tr("Invalid profile data");
+    out property <string> migration-unsupported: @tr("Unsupported profile options");
     in property <int> migrated-count;
     in property <int> existing-count;
     in property <int> skipped-count;
@@ -838,9 +846,13 @@ export component Desktop inherits Window {
     private property <[image]> symbols: [@image-url("../../ui/icons/vpn.svg"), @image-url("../../ui/icons/tools.svg"), @image-url("../../ui/icons/settings.svg")];
     /// "Connect at launch" waits for the network. Choosing another profile ends the wait.
     in property <bool> network-waiting;
+    in property <bool> check-pending;
+    in property <bool> check-failed;
     private property <bool> can-select: phase == Phase.idle || (network-waiting && phase == Phase.connecting);
     out property <string> status: phase == Phase.connecting && network-waiting ? @tr("Waiting for the network…") :
         phase == Phase.connecting ? @tr("Connecting…") :
+        phase == Phase.connected && check-pending ? @tr("Checking connection…") :
+        phase == Phase.connected && check-failed ? @tr("No response. Try another server.") :
         phase == Phase.connected && split-openvpn ? @tr("Partial VPN") :
         phase == Phase.connected ? (device-active ? @tr("Connected · whole device") : @tr("Connected")) :
         phase == Phase.stopping ? @tr("Stopping…") : @tr("Disconnected");
@@ -1080,7 +1092,7 @@ export component Desktop inherits Window {
                         status: root.loading && root.profiles.length == 0 ? @tr("Updating profiles…") :
                             root.failed ? @tr("Connection error") :
                             root.phase == Phase.stopping ? @tr("Please wait") :
-                            root.phase == Phase.connected && !root.split-openvpn ? @tr("Connected") : root.status;
+                            root.phase == Phase.connected && !root.check-pending && !root.check-failed && !root.split-openvpn ? @tr("Connected") : root.status;
                         ink: root.status-color;
                         canvas: root.canvas;
                         empty: root.offer-paste;
@@ -1405,6 +1417,10 @@ export component Desktop inherits Window {
                             label: @tr("CF domains (comma-separated)"); hint: "example.net"; text <=> root.tg-domains;
                             details: @tr("Intermediate nodes behind Cloudflare. Your own list replaces the downloaded one.");
                             ink: root.ink; muted: root.muted; enabled: !root.tool-busy;
+                        }
+                        SwitchRow {
+                            label: @tr("Disable built-in CF relays selected by Flowseal");
+                            ink: root.ink; accent: root.accent-color; checked <=> root.tg-disable-builtin; enabled: !root.tool-busy;
                         }
                         SwitchRow {
                             label: @tr("Download the CF domain list from GitHub");
@@ -2343,7 +2359,7 @@ export component Desktop inherits Window {
                     ? @tr("Copy supported profiles with their passwords and keys? The language is copied if unset. BYDLO 0.4 data stays unchanged.")
                 : root.migration-step == MigrationStep.failed
                     ? @tr("Could not copy profiles. Check the files and unlock the keyring before retrying.")
-                : root.migration-summary;
+                : root.migration-summary + (root.migration-details != "" ? "\n" + root.migration-details : "");
             color: root.ink; wrap: word-wrap; font-size: 14px;
         }
         if root.migration-step == MigrationStep.retry && !root.transfer-busy : Text {

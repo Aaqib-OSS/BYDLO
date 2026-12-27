@@ -1691,3 +1691,31 @@ msgstr "Проверьте имена пакетов в списке прило�
 msgctxt "Desktop"
 msgid "Save app exclusions"
 msgstr "Сохранить исключения приложений"
+
+msgctxt "Desktop"
+msgid "Disable built-in CF relays selected by Flowseal"
+msgstr "Не использовать встроенные узлы CF из списка Flowseal"
+
+msgctxt "Desktop"
+msgid "Checking connection…"
+msgstr "Проверка соединения…"
+
+msgctxt "Desktop"
+msgid "No response. Try another server."
+msgstr "Нет ответа. Попробуйте другой сервер."
+
+msgctxt "Desktop"
+msgid "Keyring locked"
+msgstr "Хранилище заблокировано"
+
+msgctxt "Desktop"
+msgid "Missing credentials"
+msgstr "Нет данных для входа"
+
+msgctxt "Desktop"
+msgid "Invalid profile data"
+msgstr "Повреждены данные профиля"
+
+msgctxt "Desktop"
+msgid "Unsupported profile options"
+msgstr "Параметры профиля не поддерживаются"

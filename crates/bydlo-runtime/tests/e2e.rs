@@ -910,6 +910,28 @@ async fn run_case(
             xray_debug(xray, data, &profile, target).await;
         }
     }
+    if case.name == "vless" && result.is_ok() {
+        let wrong = (case.link)(server_port).replace(UUID, "11111111-2222-4333-8444-555555555555");
+        let bad = parse_link(&wrong).map_err(|e| e.to_string())?;
+        let port = free_port().map_err(|e| e.to_string())?;
+        let mut other = engines::session(policy);
+        other
+            .start(&Connection {
+                data,
+                profile: &bad,
+                mode: Mode::Proxy(NonZeroU16::new(port).ok_or("port")?),
+                routing: Routing::All,
+                selection: Some(case.client),
+                own: engines::Own::default(),
+            })
+            .await
+            .map_err(|e| format!("negative control start: {e}"))?;
+        let authenticated = through_proxy(port, target).await.is_ok();
+        let _ = other.stop().await;
+        if authenticated {
+            result = Err("request succeeded with the wrong UUID".into());
+        }
+    }
     // Control: without the server the same request must fail, so success above
     // really went through the tunnel.
     drop(server);
