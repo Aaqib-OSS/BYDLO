@@ -289,6 +289,29 @@ fn legacy_subscription_address_is_only_in_the_vault() {
         })
         .unwrap();
     assert_eq!(feeds.len(), 1);
+    struct Panel;
+    impl crate::network::Transport for Panel {
+        fn get(
+            &mut self,
+            address: &url::Url,
+            _: usize,
+        ) -> Result<Vec<u8>, crate::network::RequestError> {
+            assert_eq!(address.as_str(), "https://feed.example/private-token");
+            Ok(b"socks://example.net:1080#Renewed".to_vec())
+        }
+    }
+    let mut client = crate::network::Client::new(Panel);
+    let list = crate::profiles::Profiles::load_with(&store, &keys).unwrap();
+    let (renewed, _) = list
+        .change_with(
+            &store,
+            &keys,
+            Some(&mut client),
+            crate::profiles::subscriptions::Change::Refresh(0),
+        )
+        .unwrap();
+    assert!(renewed.labels().any(|(name, _)| name == "Renewed"));
+    assert_eq!(renewed.subscription_names().next(), Some("Example"));
     assert!(
         !fs::read_to_string(data.path().join("state.json"))
             .unwrap()
@@ -307,4 +330,43 @@ fn old_marker_never_reimports_deleted_ordinary_profiles() {
     assert_eq!(report.migrated, 0);
     assert_eq!(report.skipped.len(), 1);
     assert!(!pending(&store, legacy.path()));
+}
+
+#[test]
+fn legacy_tunnels_can_be_recovered_after_rc1() {
+    let legacy = legacy_dir();
+    let data = tempfile::tempdir().unwrap();
+    let store = Store::at(data.path().into());
+    let keys = Keys::default();
+    let path = legacy.path().join("profiles.json");
+    let input = serde_json::json!({"Version":1,"Profiles":[
+        {"Id":WG,"Name":"Office","Protocol":"WireGuard"},
+        {"Id":VLESS,"Name":"Home","Protocol":"AmneziaWG"},
+        {"Id":LOCKED,"Name":"Away","Protocol":"OpenVpn"},
+        {"Id":TROJAN,"Name":"Deleted","Protocol":"Trojan"}
+    ]});
+    fs::write(&path, input.to_string()).unwrap();
+    fs::write(data.path().join(MARKER), b"1\n").unwrap();
+    let mut creds = secrets(false);
+    let conf = "[Interface]\nAddress = 10.1.0.2/32\nPrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\n[Peer]\nPublicKey = AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=\nEndpoint = 192.0.2.1:51820\nAllowedIPs = 0.0.0.0/0\n";
+    for id in [WG, VLESS] {
+        creds.0.insert(id.into(), values(&[("config", conf)]));
+    }
+    let ovpn = "client\ndev tun\nremote vpn.example.org 1194\nremote-cert-tls server\nauth-user-pass\n<ca>\n-----BEGIN CERTIFICATE-----\nTUlJQ2Zha2VjYQ==\n-----END CERTIFICATE-----\n</ca>\n";
+    creds.0.insert(
+        LOCKED.into(),
+        values(&[
+            ("config", ovpn),
+            ("username", "test"),
+            ("password", "dummy"),
+        ]),
+    );
+    let report = migrate(&store, &keys, legacy.path(), &creds).unwrap();
+    assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+    assert_eq!(report.migrated, 3);
+    let list = crate::profiles::Profiles::load_with(&store, &keys).unwrap();
+    assert_eq!(
+        list.labels().map(|(name, _)| name).collect::<Vec<_>>(),
+        ["Office", "Home", "Away"]
+    );
 }

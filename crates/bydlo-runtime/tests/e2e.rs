@@ -664,7 +664,9 @@ async fn run_device(policy: SafetyPolicy) -> Result<(), String> {
         Ok(ip) if ip == DEVICE_CLIENT => println!("ok    direct path"),
         other => return Err(format!("direct path before connect: {other:?}")),
     }
-    let profile = parse_link(&device_link()).map_err(|e| e.to_string())?;
+    // A public resolver cannot resolve this test-only name.
+    let link = device_link().replace(DEVICE_SERVER, "tunnel.bydlo.test");
+    let profile = parse_link(&link).map_err(|e| e.to_string())?;
     let mut failed = 0;
     let interfere = std::env::var_os("BYDLO_E2E_INTERFERE").is_some();
     let clients: &[Kind] = if interfere {

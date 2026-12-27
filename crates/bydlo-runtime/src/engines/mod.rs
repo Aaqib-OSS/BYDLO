@@ -306,15 +306,15 @@ impl<R: Runner> Supervisor<R> {
         if self.elevated && (custom || own) {
             return Err(Error::Elevated);
         }
-        let host = &connection.profile.profile.host;
-        if !custom
-            && matches!(plan.mode, Mode::Tun)
-            && host.parse::<std::net::IpAddr>().is_err()
-            && let Ok(Some(ip)) = timeout(
-                std::time::Duration::from_secs(4),
-                self.journal.peer_ip(host),
-            )
-            .await
+        if let Some(host) = crate::network::bootstrap_host(
+            &connection.profile.profile,
+            matches!(plan.mode, Mode::Tun),
+            false,
+        ) && let Ok(Some(ip)) = timeout(
+            std::time::Duration::from_secs(4),
+            self.journal.peer_ip(host),
+        )
+        .await
             && let Some(pinned) = crate::network::pin_endpoint(&plan.config, host, ip)
         {
             plan.config = pinned;

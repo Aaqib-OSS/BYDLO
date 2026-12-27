@@ -208,12 +208,7 @@ impl Profiles {
         let check = !at_launch
             && !policy.is_safe_dev()
             && policy.engine_mode() != crate::safety::EngineMode::Mock
-            && !matches!(
-                profile.profile.protocol,
-                bydlo_core::profile::Protocol::Custom { .. }
-                    | bydlo_core::profile::Protocol::OpenVpn
-                    | bydlo_core::profile::Protocol::AmneziaWg
-            );
+            && self.supports_check(index);
         let (health, reachability) = watch::channel(if check { None } else { Some(true) });
         let mut observed = state.clone();
         let task = tokio::spawn(async move {

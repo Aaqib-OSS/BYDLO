@@ -281,6 +281,9 @@ jobs:
           etc=/run/bydlo-e2e/etc
           sudo mkdir -p /run/bydlo-e2e
           sudo cp -a /etc "$etc"
+          # The bootstrap name exists only in this test network. No external DNS.
+          printf '198.51.100.1 tunnel.bydlo.test\n' | sudo tee -a "$etc/hosts" > /dev/null
+          sudo ip -n bydlo-c route add unreachable 1.1.1.1/32
           sudo rm -f "$etc/resolv.conf"
           printf 'nameserver 203.0.113.53\n' | sudo tee "$etc/resolv.conf" > /dev/null
 
