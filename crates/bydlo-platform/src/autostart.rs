@@ -86,14 +86,16 @@ fn refresh_file(path: &Path, update: impl Fn(&str) -> Option<String>) -> io::Res
 fn only(program: &Path) -> LaunchCommand {
     LaunchCommand {
         program: program.to_owned(),
-        args: Vec::new(),
+        args: vec!["--autostart".into()],
     }
 }
 
-/// `"program"` as BYDLO writes it, without arguments.
+/// Only the original command and the explicit login flag are managed.
 fn is_one_quoted(command: &str) -> bool {
+    let command = command.trim();
     command
-        .trim()
+        .strip_suffix(" \"--autostart\"")
+        .unwrap_or(command)
         .strip_prefix('"')
         .and_then(|rest| rest.strip_suffix('"'))
         .is_some_and(|inner| !inner.is_empty() && !inner.contains("\" "))
@@ -245,10 +247,19 @@ fn with_program(plist: &str, program: &str) -> Option<String> {
     let end = start + plist[start..].find("</string>")?;
     // One string between the key and the end of the array.
     let array = key + plist[key..].find("</array>")?;
-    if end > array || plist[end..array].contains("<string>") {
+    if end > array {
         return None;
     }
-    Some([&plist[..start], &xml_text(program), &plist[end..]].concat())
+    let rest = plist[end..array].strip_prefix("</string>")?.trim();
+    if !matches!(rest, "" | "<string>--autostart</string>") {
+        return None;
+    }
+    let argument = if rest.is_empty() {
+        "</string>\n\t\t<string>--autostart"
+    } else {
+        ""
+    };
+    Some([&plist[..start], &xml_text(program), argument, &plist[end..]].concat())
 }
 
 impl Autostart for LaunchAgent {

@@ -5,7 +5,7 @@ use bydlo_runtime::{
     color::{self, Rgb},
     latency::{Latency, Progress, WindowCheck},
     network::RequestLog,
-    profiles::{ProfileEdit, ProfileError, Profiles},
+    profiles::{Choices, ProfileEdit, ProfileError, Profiles},
     safety::SafetyPolicy,
     share,
     storage::{
@@ -16,10 +16,7 @@ use bydlo_runtime::{
     vault::VaultError,
 };
 use slint::{ComponentHandle, Model};
-use std::{
-    rc::Rc,
-    sync::{Arc, Mutex, PoisonError},
-};
+use std::{rc::Rc, sync::Arc};
 
 /// One settings writer per window. Only successful snapshots are acknowledged.
 pub(super) struct Preferences {
@@ -544,8 +541,37 @@ impl Desktop {
         Ok(())
     }
 
+    pub(super) fn show_ovpn_error(&self, detail: Option<bydlo_runtime::import::openvpn::Error>) {
+        use bydlo_runtime::import::openvpn::Error;
+        let (line, reason) = match detail {
+            Some(Error::Forbidden(n)) => (n, 1),
+            Some(Error::ExternalFile(n)) => (n, 2),
+            Some(Error::Unsupported(n)) => (n, 3),
+            Some(Error::Block(n)) => (n, 4),
+            _ => (0, 0),
+        };
+        self.set_ovpn_line(line as i32);
+        self.set_ovpn_reason(reason);
+    }
+
     pub(super) fn show_import_report(&self, report: &bydlo_runtime::import::ImportReport) {
         self.set_import_invalid(report.invalid as i32);
+        let ru = self.get_language() == super::generated::Language::Ru;
+        let mut details = Vec::new();
+        for (number, reason) in report.reasons.iter().take(5) {
+            let text = match (*reason, ru) {
+                ("insecure", true) => "отключена проверка сертификата",
+                ("insecure", false) => "certificate checks disabled",
+                ("options", true) => "неподдерживаемые параметры",
+                ("options", false) => "unsupported options",
+                ("credentials", true) => "ошибка данных входа",
+                ("endpoint", true) => "неверный адрес или порт",
+                ("invalid", true) => "неверная запись",
+                (other, _) => other,
+            };
+            details.push(format!("#{number} — {text}"));
+        }
+        self.set_import_reasons(details.join(", ").into());
         self.set_import_duplicates(report.duplicates as i32);
         self.set_import_options(report.ignored_options as i32);
         self.set_import_sections(report.extra_sections);
@@ -634,26 +660,21 @@ impl Desktop {
         &self,
         store: Arc<Store>,
         current: impl Fn() -> Profiles + 'static,
-    ) {
-        type Choice = Arc<Mutex<Option<(Profiles, Option<usize>)>>>;
-        let latest = Choice::default();
-        let writing = Arc::new(Mutex::new(()));
+    ) -> Arc<Choices> {
+        let choices = Arc::new(Choices::default());
+        let pending = choices.clone();
         let weak = self.as_weak();
         self.on_profile_selected(move |index| {
             let Some(ui) = weak.upgrade() else { return };
             ui.set_choice_revision(ui.get_choice_revision().wrapping_add(1));
             let index = usize::try_from(index).ok();
-            *latest.lock().unwrap_or_else(PoisonError::into_inner) = Some((current(), index));
-            let (latest, writing, store) = (latest.clone(), writing.clone(), store.clone());
+            pending.queue(current(), index);
+            let (pending, store) = (pending.clone(), store.clone());
             let window = weak.clone();
             let worker = std::thread::Builder::new()
                 .name("profile-choice".into())
                 .spawn(move || {
-                    let _turn = writing.lock().unwrap_or_else(PoisonError::into_inner);
-                    let choice = latest.lock().unwrap_or_else(PoisonError::into_inner).take();
-                    if let Some((profiles, index)) = choice
-                        && profiles.save_selection(&store, index).is_err()
-                    {
+                    if pending.flush(&store).is_err() {
                         let _ = window.upgrade_in_event_loop(|ui| {
                             ui.set_notice(Notice::PreferencesSaveFailed);
                         });
@@ -665,6 +686,7 @@ impl Desktop {
                 ui.set_notice(Notice::PreferencesSaveFailed);
             }
         });
+        choices
     }
 
     /// "TCP latency" (#770): only after a click, and the results belong to the list on screen.
@@ -929,4 +951,14 @@ fn qr_image(code: &share::Qr) -> slint::Image {
         *pixel = slint::Rgb8Pixel::new(level, level, level);
     }
     slint::Image::from_rgb8(pixels)
+}
+
+pub(super) fn deferred(name: &str) -> Notice {
+    match name {
+        "AnyTLS" => Notice::DeferredAny,
+        "ShadowTLS" => Notice::DeferredShadow,
+        "SSH" => Notice::DeferredSsh,
+        "NaiveProxy" => Notice::DeferredNaive,
+        _ => Notice::UnsupportedOptions,
+    }
 }

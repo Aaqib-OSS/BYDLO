@@ -20,15 +20,7 @@ use bydlo_runtime::{
     storage::{Settings, Store},
 };
 use slint::{CloseRequestResponse, ComponentHandle};
-use std::{
-    cell::RefCell,
-    rc::Rc,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::Duration,
-};
+use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 use tokio::runtime::Runtime;
 use vpn::Vpn;
 
@@ -76,16 +68,40 @@ impl Desktop {
     }
 }
 
+fn start_hidden(login: bool, minimize: bool, tray: bool) -> bool {
+    login && minimize && tray
+}
+
+#[test]
+fn login_needs_a_tray_to_hide_the_window() {
+    assert!(start_hidden(true, true, true));
+    assert!(!start_hidden(true, true, false));
+    assert!(!start_hidden(true, false, true));
+    assert!(!start_hidden(false, true, true));
+}
+
 fn window_actions(ui: &Desktop) {
     ui.on_quit(|| {
         let _ = slint::quit_event_loop();
     });
     let weak = ui.as_weak();
     ui.window().on_close_requested(move || {
-        if let Some(ui) = weak.upgrade()
-            && !(ui.get_minimize() && ui.get_has_tray())
-        {
-            ui.invoke_quit();
+        if let Some(ui) = weak.upgrade() {
+            if ui.get_minimize() && ui.get_has_tray() {
+                if !ui.get_tray_explained() {
+                    ui.set_tray_explained(true);
+                    desktop::notify_disconnect(ui.get_tray_explanation().to_string());
+                }
+            } else if ui.get_phase() != Phase::Idle
+                || ui.get_tg()
+                || ui.get_zap()
+                || ui.get_zap_busy()
+            {
+                ui.set_confirm_exit(true);
+                return CloseRequestResponse::KeepWindowShown;
+            } else {
+                ui.invoke_quit();
+            }
         }
         CloseRequestResponse::HideWindow
     });
@@ -149,6 +165,7 @@ fn tray_events(ui: &Desktop, wake: &Wake) -> impl FnMut(&Desktop) + use<> {
 pub(super) fn run(
     policy: SafetyPolicy,
     mut instance: Option<desktop::Instance>,
+    login: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let runtime = Runtime::new()?;
     let _guard = runtime.enter();
@@ -186,7 +203,18 @@ pub(super) fn run(
     let tpws = Package::current(Id::Tpws).is_ok();
     ui.set_zap_tpws(tpws);
     ui.set_zap_supported(tpws || Package::current(Id::Zapret2).is_ok());
-    let prefs = ui.read_settings(&store);
+    let first = store.first_launch();
+    let mut prefs = ui.read_settings(&store);
+    if first
+        && !ui.get_mock()
+        && !ui.get_safe()
+        && let Some(prefs) = &mut prefs
+    {
+        desktop::first_launch_defaults(prefs, ui.get_system_proxy_available());
+        if store.save_desktop(prefs.clone()).is_err() {
+            ui.set_notice(Notice::PreferencesSaveFailed);
+        }
+    }
     ui.configure(prefs.as_ref().unwrap_or(&Settings::default()))?;
     if prefs.is_none() {
         ui.set_transfer_available(false);
@@ -197,7 +225,7 @@ pub(super) fn run(
     ui.bind_restore(store.clone(), move |profiles| {
         restored.borrow_mut().profiles = profiles
     });
-    import::bind(&ui, vpn.clone(), store.clone())?;
+    let choices = import::bind(&ui, vpn.clone(), store.clone())?;
     theme::bind(&ui);
     transfer::bind(&ui, vpn.clone(), store.clone());
     let client = Client::online(policy).ok();
@@ -230,22 +258,32 @@ pub(super) fn run(
     }
 
     // Another start of the application, or on macOS a click on its icon.
-    let asked = Arc::new(AtomicBool::new(false));
-    let ask = {
-        let (asked, wake) = (asked.clone(), wake.clone());
-        move || {
-            asked.store(true, Ordering::Relaxed);
-            wake.now();
-        }
-    };
     #[cfg(target_os = "macos")]
-    let _reopen = desktop::Reopen::new(ask.clone());
+    let _reopen = {
+        let weak = ui.as_weak();
+        desktop::Reopen::new(move || {
+            if let Some(ui) = weak.upgrade() {
+                open_window(&ui);
+            }
+        })
+    };
     if let Some(instance) = &instance {
-        instance.on_show(ask);
+        let weak = ui.as_weak();
+        instance.on_show(move || {
+            let (tx, rx) = std::sync::mpsc::channel();
+            weak.upgrade_in_event_loop(move |ui| {
+                open_window(&ui);
+                let _ = tx.send(ui.window().is_visible());
+            })
+            .is_ok()
+                && rx.recv_timeout(Duration::from_secs(10)).unwrap_or(false)
+        });
     }
 
-    ui.show()?;
     let mut poll_tray = tray_events(&ui, &wake);
+    if !start_hidden(login, ui.get_minimize(), ui.get_has_tray()) {
+        ui.show()?;
+    }
     let weak = ui.as_weak();
     let state = vpn.clone();
     let telegram = tg.clone();
@@ -271,9 +309,6 @@ pub(super) fn run(
             zap(&ui);
             tools::poll(&ui, &telegram);
             poll_tray(&ui);
-            if asked.swap(false, Ordering::Relaxed) {
-                open_window(&ui);
-            }
             let shown = ui.window().is_visible();
             if visible || shown || save.borrow().pending() {
                 save.borrow_mut().poll(&ui);
@@ -296,7 +331,9 @@ pub(super) fn run(
     timer.stop();
     vpn.borrow_mut().stop(&runtime);
     tools::stop(&tg, &runtime);
+    let selection = choices.map(|queue| queue.flush(&store)).transpose();
     writes.borrow_mut().finish(&ui)?;
+    selection?;
     result?;
     Ok(())
 }

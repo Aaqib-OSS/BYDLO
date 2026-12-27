@@ -88,7 +88,7 @@ pub fn set_autostart(policy: SafetyPolicy, enabled: bool) -> std::io::Result<()>
     if enabled {
         entry.enable(&LaunchCommand {
             program: login_program()?,
-            args: Vec::new(),
+            args: vec!["--autostart".into()],
         })
     } else {
         entry.disable()
@@ -193,7 +193,8 @@ impl Profiles {
         let (stop, shutdown) = oneshot::channel();
         let (first_start, connected) = oneshot::channel();
         let (shown, traffic_shown) = watch::channel(true);
-        let (engine, meter) = engines::session_with_options(policy, proxy, log, traffic_shown);
+        let (engine, meter) =
+            engines::session_with_options(policy, proxy, log.clone(), traffic_shown);
         let state = engine.state();
         let events = engine.logs();
         let startup = if at_launch {
@@ -204,6 +205,17 @@ impl Profiles {
         let waiting = startup.waiting.clone();
         let rules = prefs.rules(options.tun);
         let port = crate::storage::local_proxy(prefs.network.proxy_port, false).port();
+        let check = !at_launch
+            && !policy.is_safe_dev()
+            && policy.engine_mode() != crate::safety::EngineMode::Mock
+            && !matches!(
+                profile.profile.protocol,
+                bydlo_core::profile::Protocol::Custom { .. }
+                    | bydlo_core::profile::Protocol::OpenVpn
+                    | bydlo_core::profile::Protocol::AmneziaWg
+            );
+        let (health, reachability) = watch::channel(if check { None } else { Some(true) });
+        let mut observed = state.clone();
         let task = tokio::spawn(async move {
             // The helper gets only bundled engines.
             let own = if options.tun {
@@ -226,7 +238,7 @@ impl Profiles {
                 selection: options.engine,
                 own,
             };
-            engines::run_tracked(
+            let run = engines::run_tracked(
                 engine,
                 &connection,
                 if prefs.retry {
@@ -238,10 +250,25 @@ impl Profiles {
                 shutdown,
                 Some(first_start),
                 startup,
-            )
-            .await
+            );
+            let monitor = async move {
+                while observed.changed().await.is_ok() {
+                    let state = *observed.borrow_and_update();
+                    health.send_replace(None);
+                    if matches!(state, engines::State::Running) {
+                        tokio::select! {
+                            biased;
+                            changed=observed.changed()=>{ if changed.is_err(){break;} observed.mark_changed(); }
+                            ok=crate::network::check_connection(policy,&log,(!options.tun).then_some(port))=>{health.send_replace(Some(ok));}
+                        }
+                    }
+                }
+                std::future::pending::<()>().await;
+            };
+            tokio::select! { result=run=>result, ()=monitor, if check=>unreachable!() }
         });
         Some(Session {
+            reachability,
             split_openvpn,
             events,
             meter,
@@ -256,6 +283,35 @@ impl Profiles {
 }
 /// Whether sing-box and Xray profiles can run in "whole device" mode here: TUN needs the helper,
 /// which authenticates the desktop session before starting either engine.
+pub fn first_launch_defaults(prefs: &mut Settings, system_proxy: bool) {
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    let verified = crate::engines::helper::verified_version().is_some();
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    let verified = false;
+    choose_defaults(prefs, verified, system_proxy, cfg!(target_os = "macos"));
+}
+
+fn choose_defaults(prefs: &mut Settings, verified: bool, proxy: bool, needs_helper: bool) {
+    prefs.tray = true;
+    prefs.device_mode = verified;
+    prefs.system_proxy = !verified && proxy && !needs_helper;
+}
+
+#[test]
+fn first_launch_uses_a_verified_helper_or_the_available_system_proxy() {
+    for (helper, proxy, mac, expected) in [
+        (true, true, false, (true, false)),
+        (false, true, false, (false, true)),
+        (false, true, true, (false, false)),
+        (false, false, false, (false, false)),
+    ] {
+        let mut prefs = Settings::default();
+        choose_defaults(&mut prefs, helper, proxy, mac);
+        assert!(prefs.tray);
+        assert_eq!((prefs.device_mode, prefs.system_proxy), expected);
+    }
+}
+
 pub const DEVICE_MODE: bool = cfg!(any(windows, target_os = "linux", target_os = "macos"));
 
 /// How one profile connects with the saved preferences.
@@ -291,6 +347,8 @@ impl Options {
 
 #[derive(Debug)]
 pub struct Session {
+    /// None while checking, false on probe failure. The engine is independent of this result.
+    pub reachability: watch::Receiver<Option<bool>>,
     pub split_openvpn: bool,
     events: tokio::sync::broadcast::Receiver<bydlo_core::redaction::Event>,
     meter: watch::Receiver<crate::network::counters::Meter>,
@@ -340,6 +398,9 @@ impl Session {
     }
 
     /// Connected in device mode, but the helper could not change the system DNS.
+    pub fn missing_dns(&self) -> bool {
+        self.meter.borrow().missing_dns
+    }
     pub fn dns_unchanged(&self) -> bool {
         self.meter.borrow().dns_unchanged
     }
@@ -607,6 +668,7 @@ mod tests {
         let (stop, _shutdown) = oneshot::channel();
         let (first_start, connected) = oneshot::channel();
         let mut session = Session {
+            reachability: watch::channel(Some(true)).1,
             split_openvpn: false,
             waiting: Default::default(),
             events: tokio::sync::broadcast::channel(1).1,

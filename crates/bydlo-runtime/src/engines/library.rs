@@ -22,6 +22,7 @@ pub enum LibraryKind {
 /// Result codes of the library, see the same file.
 const OK: i32 = 0;
 const BUSY: i32 = 1;
+const AUTH_PENDING: i32 = 4;
 /// Descriptor value for local proxy mode.
 const NO_TUN: i32 = -1;
 
@@ -161,6 +162,7 @@ impl<N: Native> LibraryEngine<N> {
         match native.start(kind as i32, config.expose(), tun, sink, cancelled) {
             Some(OK) => Ok(()),
             Some(BUSY) => Err(Error::Busy),
+            Some(AUTH_PENDING) => Err(Error::Authentication),
             _ => Err(Error::Process),
         }
     }
@@ -289,6 +291,14 @@ mod tests {
 
     #[test]
     fn failed_start_and_missing_library_are_errors() {
+        CODE.set(AUTH_PENDING);
+        let mut interactive = engine();
+        assert_eq!(
+            interactive.start(LibraryKind::SingBox, &config(), Some(7)),
+            Err(Error::Authentication)
+        );
+        assert!(!Error::Authentication.transient());
+        assert!(Error::Process.transient());
         CODE.set(3);
         let mut broken = engine();
         let result = broken.start(LibraryKind::AmneziaWg, &config(), Some(7));

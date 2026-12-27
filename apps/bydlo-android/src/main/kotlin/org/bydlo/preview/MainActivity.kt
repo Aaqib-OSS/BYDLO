@@ -17,7 +17,6 @@ import android.os.PersistableBundle
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.system.Os
-import java.io.InputStream
 import android.content.ContentResolver
 import android.widget.Toast
 import java.util.concurrent.RejectedExecutionException
@@ -86,7 +85,10 @@ class MainActivity : NativeActivity() {
     // Called on the network worker, after the Rust client validates and journals the URL.
     // Returns the HTTP status in two bytes and the body of a successful answer.
     @Suppress("unused")
-    fun httpsGet(request: ByteArray): ByteArray {
+    fun httpsGet(request: ByteArray): ByteArray =
+        timedDownload { checkTime -> download(request, checkTime) }
+
+    private fun download(request: ByteArray, checkTime: () -> Unit): ByteArray {
         val limit = java.nio.ByteBuffer.wrap(request).int
         require(limit in 0 until Int.MAX_VALUE)
         val port = java.nio.ByteBuffer.wrap(request).getShort(4).toInt() and 0xffff
@@ -109,7 +111,7 @@ class MainActivity : NativeActivity() {
                 return if (location.size <= 8192) header + location else header
             }
             if (status !in 200..299 || status == 206) return header
-            return header + connection.inputStream.use { bounded(it, limit) }
+            return header + connection.inputStream.use { bounded(it, limit, checkTime) }
         } finally {
             connection.disconnect()
         }
@@ -376,7 +378,7 @@ class MainActivity : NativeActivity() {
 
     private fun acceptText(text: CharSequence?, shared: Boolean) {
         val bytes = if (text == null || text.length > LIMIT) null else text.toString().toByteArray()
-        val result = if (bytes == null || bytes.size > LIMIT) byteArrayOf(4) else opened(CONFIG, shared, "", bytes)
+        val result = if (bytes == null || bytes.size > LIMIT) byteArrayOf(4) else opened(if (shared) CONFIG else CLIPBOARD, shared, "", bytes)
         if (!results.offer(result)) busy()
     }
 
@@ -403,6 +405,7 @@ class MainActivity : NativeActivity() {
 
         // Kind in documents.rs.
         const val CONFIG = 0
+        const val CLIPBOARD = 4
         const val IMAGE = 1
         const val TRANSFER = 2
         const val THEME = 3
@@ -435,19 +438,6 @@ private fun name(contentResolver: ContentResolver, uri: Uri): String = try {
 
 private fun opened(kind: Int, shared: Boolean, name: String, content: ByteArray): ByteArray =
     byteArrayOf(1, kind.toByte(), if (shared) 1 else 0) + name.toByteArray() + 0 + content
-
-// At most limit + 1 bytes: Rust rejects anything longer than the limit as too large.
-private fun bounded(input: InputStream, limit: Int): ByteArray {
-    val out = java.io.ByteArrayOutputStream()
-    val buffer = ByteArray(64 * 1024)
-    while (out.size() <= limit) {
-        val n = input.read(buffer, 0, minOf(buffer.size, limit + 1 - out.size()))
-        if (n < 0) break
-        out.write(buffer, 0, n)
-    }
-    return out.toByteArray()
-}
-
 
 // One provider read per process, one pending result per live window. No queued
 // work behind blocked providers and no strong reference back to the Activity.

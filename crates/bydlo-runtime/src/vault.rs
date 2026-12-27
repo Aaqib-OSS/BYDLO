@@ -209,10 +209,10 @@ fn new_id() -> Result<String, VaultError> {
 // Every revision owns fresh IDs. Restoring state.bak selects its original feeds.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Feed {
-    name: String,
-    members: Vec<String>,
-    address: String,
+pub(crate) struct Feed {
+    pub(crate) name: String,
+    pub(crate) members: Vec<String>,
+    pub(crate) address: String,
 }
 
 impl Drop for Feed {
@@ -349,6 +349,7 @@ impl<K: KeyStore> Vault<K> {
     pub(crate) fn migrate_locked(
         &self,
         inputs: Vec<(String, ImportedProfile)>,
+        feeds: Vec<Feed>,
         saved: &mut Vec<SavedProfile>,
     ) -> Result<usize, VaultError> {
         if inputs.is_empty() {
@@ -382,6 +383,15 @@ impl<K: KeyStore> Vault<K> {
             }
             if saved.len() > crate::profiles::MAX_PROFILES {
                 return Err(VaultError::Invalid);
+            }
+        }
+        for feed in feeds {
+            if !data.feeds.iter().any(|current| {
+                current.name == feed.name
+                    || current.members.iter().any(|id| feed.members.contains(id))
+            }) {
+                data.feeds.push(feed);
+                changed = true;
             }
         }
         if changed {

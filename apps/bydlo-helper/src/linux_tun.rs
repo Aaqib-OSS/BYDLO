@@ -447,8 +447,15 @@ mod tests {
         fn resolv_conf(&self) -> io::Result<String> {
             self.0.borrow().net.resolv_conf()
         }
-        fn set_resolv_conf(&mut self, contents: &str) -> io::Result<()> {
-            self.0.borrow_mut().net.set_resolv_conf(contents)
+        fn set_resolv_conf(
+            &mut self,
+            contents: &str,
+            attributes: Option<[u32; 3]>,
+        ) -> io::Result<()> {
+            self.0
+                .borrow_mut()
+                .net
+                .set_resolv_conf(contents, attributes)
         }
     }
     impl Launcher for FakeHost {

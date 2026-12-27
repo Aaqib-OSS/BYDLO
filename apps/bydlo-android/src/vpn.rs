@@ -202,6 +202,7 @@ impl Packages {
 
 fn notice(error: Error) -> Notice {
     match error {
+        Error::Engine(engines::Error::Authentication) => Notice::AuthPending,
         Error::ExcludedApp => Notice::ExcludedApp,
         Error::Permission => Notice::VpnPermission,
         Error::PeerDns => Notice::PeerDns,
@@ -289,8 +290,16 @@ extern "system" fn Java_org_bydlo_preview_Native_run<'l>(
     _this: JObject<'l>,
     session: jlong,
     tun: jint,
-) -> jboolean {
-    vpn::run(session, tun)
+) -> jint {
+    if vpn::run(session, tun) {
+        1
+    } else if vpn::session() == session
+        && vpn::status() == Status::Failed(Error::Engine(engines::Error::Authentication))
+    {
+        2
+    } else {
+        0
+    }
 }
 
 #[allow(unsafe_code, non_snake_case)]

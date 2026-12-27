@@ -40,6 +40,9 @@ pub enum ToolError {
     InUse,
     #[error("cannot access Telegram settings or vault")]
     Storage,
+    #[cfg(target_os = "linux")]
+    #[error("Secret Service unavailable on first use")]
+    OfferKeyFile,
     #[error("Telegram proxy unavailable")]
     Unavailable,
     #[error("Telegram listener stopped")]
@@ -63,6 +66,7 @@ fn configuration(settings: &Settings) -> Config {
         cf_domains: options.cf_domains,
         worker_domains: options.worker_domains,
         refresh_domains: options.refresh_domains,
+        disable_builtin: options.disable_builtin,
         fake_tls_domain: options.fake_tls_domain,
         ..default
     }
@@ -78,6 +82,7 @@ pub struct Form {
     pub workers: String,
     pub domains: String,
     pub refresh: bool,
+    pub disable_builtin: bool,
     pub tcp: bool,
 }
 
@@ -93,6 +98,7 @@ impl Form {
             workers: options.worker_domains.join(", "),
             domains: options.cf_domains.join(", "),
             refresh: options.refresh_domains,
+            disable_builtin: options.disable_builtin,
             tcp: !options.no_tcp,
         }
     }
@@ -119,6 +125,7 @@ impl Form {
             worker_domains: list(&self.workers)?,
             cf_domains: list(&self.domains)?,
             refresh_domains: self.refresh,
+            disable_builtin: self.disable_builtin,
             no_tcp: !self.tcp,
         };
         if options.worker_domains.len() + options.cf_domains.len() > MAX_DOMAINS {
@@ -189,9 +196,16 @@ fn key(
     };
     #[cfg(target_os = "linux")]
     let keys = crate::profiles::key_file::select(store, keys, state.settings.linux_key_file);
-    Vault::new(store, keys)
-        .telegram_locked(rotate, !state.profiles.is_empty())
-        .map_err(|_| ToolError::Storage)
+    let result = Vault::new(store, keys).telegram_locked(rotate, !state.profiles.is_empty());
+    #[cfg(target_os = "linux")]
+    if matches!(result, Err(crate::vault::VaultError::Keyring))
+        && !state.settings.linux_key_file
+        && state.profiles.is_empty()
+        && crate::profiles::key_file::can_initialize(store)
+    {
+        return Err(ToolError::OfferKeyFile);
+    }
+    result.map_err(|_| ToolError::Storage)
 }
 
 pub(super) fn allowed(policy: SafetyPolicy) -> Result<(), ToolError> {
@@ -429,6 +443,7 @@ pub(super) mod tests {
             workers: "b.example.net, a.example.net b.example.net".into(),
             domains: "example.com".into(),
             refresh: true,
+            disable_builtin: true,
             tcp: false,
         };
         let saved = save(&store, &form).unwrap();
@@ -521,6 +536,25 @@ pub(super) mod tests {
         let next = telegram_link(&Config::default(), 23456, rotated.expose());
         assert!(first.expose() != next.expose());
         assert!(next.expose() == link(&open(), &keys).expose());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn first_telegram_key_needs_explicit_consent_without_secret_service() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().into());
+        let keys = Keys::default();
+        for _ in 0..2 {
+            keys.0.set(1);
+            assert!(matches!(
+                key(&store, &keys, false),
+                Err(ToolError::OfferKeyFile)
+            ));
+            assert!(crate::profiles::key_file::can_initialize(&store));
+        }
+        crate::profiles::Profiles::enable_key_file(&store).unwrap();
+        let first = link(&store, &keys);
+        assert!(first.expose() == link(&store, &keys).expose());
     }
 
     #[test]

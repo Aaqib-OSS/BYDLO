@@ -19,6 +19,10 @@ pub enum ImportError {
     Empty,
     #[error("unsupported scheme")]
     UnknownScheme,
+    #[error("unsupported protocol: {0}")]
+    Deferred(&'static str),
+    #[error("certificate verification disabled")]
+    Insecure,
     #[error("invalid base64")]
     Base64,
     #[error("invalid UTF-8")]
@@ -333,6 +337,10 @@ pub fn parse_link(input: &str) -> Result<ImportedProfile> {
             return Ok(result);
         }
         "socks" | "http" | "https" | "ss" | "vless" | "trojan" | "tuic" | "hysteria2" | "hy2" => {}
+        "anytls" => return Err(E::Deferred("AnyTLS")),
+        "shadowtls" => return Err(E::Deferred("ShadowTLS")),
+        "ssh" => return Err(E::Deferred("SSH")),
+        "naive+https" | "naive" => return Err(E::Deferred("NaiveProxy")),
         _ => return Err(E::UnknownScheme),
     }
     let (authority, query) = body.split_once('?').unwrap_or((body, ""));
@@ -457,6 +465,7 @@ pub fn parse_subscription(input: &str) -> Result<Subscription> {
     };
     let mut profiles = Vec::new();
     let mut skipped = Vec::new();
+    let mut warnings = Vec::new();
     for (i, line) in body.lines().enumerate() {
         if line.trim().is_empty() || comment(line) {
             continue;
@@ -468,10 +477,29 @@ pub fn parse_subscription(input: &str) -> Result<Subscription> {
             {
                 skipped.push(SkippedLine {
                     number: i + 1,
-                    error: E::UnsupportedOptions,
+                    error: if profile.options.expose().iter().any(|(key, value)| {
+                        matches!(
+                            key.as_str(),
+                            "allowInsecure" | "insecure" | "allow_insecure"
+                        ) && !matches!(value.as_str(), "" | "0" | "false")
+                    }) {
+                        E::Insecure
+                    } else {
+                        E::UnsupportedOptions
+                    },
                 })
             }
-            Ok(profile) => profiles.push(profile),
+            Ok(profile) => {
+                if profile
+                    .options
+                    .expose()
+                    .iter()
+                    .any(|(k, v)| crate::generate::metadata(k, v))
+                {
+                    warnings.push(crate::config_import::Warning::Options(i + 1));
+                }
+                profiles.push(profile);
+            }
             Err(error) => skipped.push(SkippedLine {
                 number: i + 1,
                 error,
@@ -488,7 +516,7 @@ pub fn parse_subscription(input: &str) -> Result<Subscription> {
     Ok(Subscription {
         profiles,
         skipped,
-        clash_warnings: Vec::new(),
+        clash_warnings: warnings,
     })
 }
 

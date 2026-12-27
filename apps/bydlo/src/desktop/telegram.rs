@@ -18,6 +18,8 @@ pub(super) fn failure(error: ToolError) -> Notice {
         ToolError::InvalidDomains => Notice::TelegramDomains,
         ToolError::Address => Notice::TelegramForeign,
         ToolError::InUse => Notice::TelegramOccupied,
+        #[cfg(target_os = "linux")]
+        ToolError::OfferKeyFile => Notice::OfferKeyFile,
         ToolError::Storage => Notice::TelegramStorage,
         ToolError::Unavailable => Notice::TelegramUnavailable,
         ToolError::Stopped => Notice::TelegramStopped,
@@ -34,6 +36,7 @@ impl Desktop {
             workers: form.workers.into(),
             domains: form.domains.into(),
             refresh: form.refresh,
+            disable_builtin: form.disable_builtin,
             tcp: form.tcp,
         });
         self.invoke_reset_telegram();
@@ -52,6 +55,7 @@ impl Desktop {
                 workers: form.workers.into(),
                 domains: form.domains.into(),
                 refresh: form.refresh,
+                disable_builtin: form.disable_builtin,
                 tcp: form.tcp,
             };
             let store = data.clone();

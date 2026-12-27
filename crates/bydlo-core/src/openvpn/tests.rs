@@ -52,7 +52,6 @@ fn script_hooks_plugins_and_control_interfaces_are_forbidden() {
         "cd /etc/openvpn",
         "daemon",
         "chroot /",
-        "user nobody",
         "setenv FORWARD_COMPATIBLE 1 up",
         "setenv FORWARD_COMPATIBLE x",
         "setenv CLIENT_CERT x",
@@ -136,7 +135,7 @@ fn malformed_or_smuggled_blocks_are_refused() {
             "Proc-Type: 4,ENCRYPTED\nZmFrZQ==",
         ),
         // Unknown block.
-        format!("{}<connection>\nremote x 1\n</connection>\n", base()),
+        format!("{}<unknown>\nremote x 1\n</unknown>\n", base()),
         // Duplicate block.
         format!("{}{CA}", base()),
         // Text on the tag line.
@@ -152,8 +151,8 @@ fn malformed_or_smuggled_blocks_are_refused() {
 #[test]
 fn quoting_controls_and_unknown_directives_are_refused() {
     for line in [
-        "verify-x509-name \"CN=server\" name",
-        "remote 'vpn.example.org' 1194",
+        "verify-x509-name \"CN=server name",
+        "remote 'vpn.example.org\" 1194",
         "remote vpn.example.org 1194 udp extra",
         "remote vpn.example.org 0",
         "remote bad/host 1194",
@@ -444,5 +443,25 @@ fn service_lines_and_comments_change_nothing() {
         assert_eq!(random, line.contains("remote-random"));
         let out = config.render().expose().replace("remote-random\n", "");
         assert_eq!(&out, plain.expose(), "{line}");
+    }
+}
+
+#[test]
+fn quoted_names_and_connection_defaults_stay_with_their_server() {
+    let source = format!(
+        "{}user nobody\ngroup nogroup\nverify-x509-name \"vpn.example\" name\n<connection>\nremote 'a.example'\nproto tcp-client\nport 1443\n</connection>\n",
+        base()
+    );
+    let config = parse(&source).unwrap();
+    let rendered = config.render();
+    assert!(rendered.expose().contains("remote a.example 1443 tcp"));
+    assert!(!rendered.expose().contains("nobody"));
+    assert!(parse(rendered.expose()).is_ok());
+    for line in [
+        "pull-filter ignore route",
+        "<key>\n-----BEGIN ENCRYPTED PRIVATE KEY-----\nYWJj\n-----END ENCRYPTED PRIVATE KEY-----\n</key>",
+        "<connection>\nup cmd\n</connection>",
+    ] {
+        assert!(parse(&format!("{line}\n{}", base())).is_err());
     }
 }

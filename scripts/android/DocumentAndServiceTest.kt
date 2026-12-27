@@ -5,6 +5,27 @@ import java.io.IOException
 import java.io.OutputStream
 
 fun main() {
+    val elapsed = java.util.concurrent.atomic.AtomicLong()
+    val drip = object : java.io.InputStream() {
+        override fun read(): Int = error("bulk only")
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            elapsed.addAndGet(21_000_000_000L)
+            b[off] = 1
+            return 1
+        }
+    }
+    val failure = runCatching {
+        timedDownload(elapsed::get) { check -> bounded(drip, 100, check) }
+    }.exceptionOrNull()
+    check(failure?.cause is java.net.SocketTimeoutException || failure is java.net.SocketTimeoutException)
+    check(elapsed.get() == 63_000_000_000L)
+    check(runCatching {
+        timedDownload(elapsed::get) {
+            elapsed.addAndGet(61_000_000_000L)
+            byteArrayOf(1)
+        }
+    }.exceptionOrNull() is java.net.SocketTimeoutException)
+
     val original = byteArrayOf(1, 2)
     val file = byteArrayOf(3, 4)
     check(!writeNewDocument(file, { original.inputStream() }, { error("would overwrite") }))

@@ -14,4 +14,5 @@
     <string name="document_busy">Уже идёт импорт документа. Повторите попытку позже.</string>
     <string name="document_saved">Файл сохранён.</string>
     <string name="document_not_saved">Экспорт не удался. Файл может быть неполным. Не используйте его как резервную копию.</string>
+    <string name="vpn_auth_pending">OpenVPN требует подтверждения входа. Автоматические повторы остановлены.</string>
 </resources>

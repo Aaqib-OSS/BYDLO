@@ -157,6 +157,7 @@ pub struct TelegramOptions {
     pub cf_domains: Vec<String>,
     /// Permission to download the CF domain list.
     pub refresh_domains: bool,
+    pub disable_builtin: bool,
     pub no_tcp: bool,
 }
 impl TelegramOptions {
@@ -585,6 +586,12 @@ impl Store {
         }
         self.save_locked(&state)?;
         Ok(Loaded::Current(state))
+    }
+
+    pub fn first_launch(&self) -> bool {
+        [self.path(), self.backup(), self.dir.join("desktop.json")]
+            .into_iter()
+            .all(|path| matches!(path.try_exists(), Ok(false)))
     }
 
     pub fn settings(&self) -> Result<Settings, StoreError> {

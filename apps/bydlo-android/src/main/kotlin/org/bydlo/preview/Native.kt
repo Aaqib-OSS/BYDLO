@@ -30,7 +30,7 @@ object Native {
     external fun windowReplaced()
 
     /** Starts the engine on the interface. Rust duplicates the descriptor. */
-    external fun run(session: Long, tun: Int): Boolean
+    external fun run(session: Long, tun: Int): Int
 
     /** Returns when the engine no longer runs, for any reason. */
     external fun watch(session: Long)

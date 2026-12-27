@@ -67,6 +67,8 @@ ru.HelperTask=Установить службу BYDLO Helper (режим «Вс�
 en.HelperTask=Install the BYDLO Helper service (device mode, AmneziaWG, OpenVPN, Zapret)
 ru.HelperFailed=Не удалось установить службу BYDLO Helper. BYDLO работает в режиме «Прокси»; чтобы установить службу, запустите установщик ещё раз.
 en.HelperFailed=Could not install the BYDLO Helper service. BYDLO works in proxy mode; to install the service, run this installer again.
+ru.HelperRecovery=Не удалось остановить службу или подтвердить восстановление сети. Удаление отменено. Перезагрузите компьютер, восстановите сеть в настройках BYDLO и повторите удаление.
+en.HelperRecovery=Could not stop the service or confirm network recovery. Removal cancelled. Restart Windows, restore the network in BYDLO settings and retry removal.
 ru.HelperBusy=Не удалось остановить службу BYDLO Helper. Отключитесь в BYDLO и повторите. Если не поможет, перезагрузите компьютер.
 en.HelperBusy=Could not stop the BYDLO Helper service. Disconnect in BYDLO and try again. If that does not help, restart the computer.
 ru.Launch=Запустить BYDLO
@@ -132,7 +134,7 @@ begin
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'BYDLO');
   if (CurUninstallStep = usUninstall) and not RemoveHelper('uninstall --purge') then
   begin
-    SuppressibleMsgBox(CustomMessage('HelperBusy'), mbError, MB_OK, IDOK);
+    SuppressibleMsgBox(CustomMessage('HelperRecovery'), mbError, MB_OK, IDOK);
     Abort;
   end;
 end;

@@ -227,6 +227,11 @@ impl Vpn {
             return;
         }
         ui.set_notice(Notice::None);
+        if ui.get_zap() && (ui.get_device_active() || (ui.get_zap_tpws() && ui.get_system_proxy()))
+        {
+            ui.set_notice(Notice::StopTool);
+            return;
+        }
         if ui.get_safe() && !ui.get_mock() {
             ui.set_notice(Notice::SafetyLock);
             return;
@@ -286,13 +291,21 @@ impl Vpn {
                 State::Stopping => Phase::Stopping,
                 _ => Phase::Connecting,
             };
+            ui.set_check_pending(
+                phase == Phase::Connected && session.reachability.borrow().is_none(),
+            );
+            ui.set_check_failed(
+                phase == Phase::Connected && *session.reachability.borrow() == Some(false),
+            );
             if phase != ui.get_phase() {
                 if phase == Phase::Connected {
                     ui.set_reconnecting(false);
                 }
                 ui.set_split_openvpn(session.split_openvpn);
                 ui.set_phase(phase);
-                ui.set_dns_warning(if phase != Phase::Connected || !session.dns_unchanged() {
+                ui.set_dns_warning(if phase == Phase::Connected && session.missing_dns() {
+                    Notice::DnsMissing
+                } else if phase != Phase::Connected || !session.dns_unchanged() {
                     Notice::None
                 } else if cfg!(windows) {
                     Notice::DnsUnprotected

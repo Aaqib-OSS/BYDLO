@@ -56,14 +56,16 @@ pub(super) fn plan(session: &Session, cfg: &Config) -> Result<Vec<Route>> {
     let dc = session.dc.unsigned_abs();
     let test = session.test || cfg.force_test_dc;
     let dst = address(dc, test)?;
-    for host in endpoints(session) {
-        routes.push(Route::Web {
-            host,
-            ip: cfg.dc_ips.get(&dc).copied(),
-            path: if test { "apiws_test" } else { "apiws" }.into(),
-            tls: true,
-            cf: false,
-        });
+    if let Some(ip) = cfg.dc_ips.get(&dc).copied() {
+        for host in endpoints(session) {
+            routes.push(Route::Web {
+                host,
+                ip: Some(ip),
+                path: if test { "apiws_test" } else { "apiws" }.into(),
+                tls: true,
+                cf: false,
+            });
+        }
     }
     for host in &cfg.worker_domains {
         routes.push(Route::Web {
@@ -75,7 +77,19 @@ pub(super) fn plan(session: &Session, cfg: &Config) -> Result<Vec<Route>> {
         });
     }
     if !test {
-        for domain in &cfg.cf_domains {
+        let mut domains = if cfg.cf_domains.is_empty() && !cfg.disable_builtin && !cfg.plain_cf {
+            config::parse_list(include_str!("cf-domains.txt"))?
+        } else {
+            cfg.cf_domains.clone()
+        };
+        for i in (1..domains.len()).rev() {
+            let mut bytes = [0; 4];
+            if getrandom::fill(&mut bytes).is_err() {
+                break;
+            }
+            domains.swap(i, (u32::from_ne_bytes(bytes) as usize) % (i + 1));
+        }
+        for domain in domains {
             let host = format!("kws{dc}.{domain}");
             if session.dc < 0 && cfg.http2_media && !cfg.plain_cf {
                 routes.push(Route::Http(host.clone()))
@@ -119,6 +133,13 @@ struct State {
 const PROBE: Duration = Duration::from_secs(5);
 
 impl State {
+    fn failed(&mut self, route: Route, now: Instant) {
+        self.preferred.retain(|_, value| *value != route);
+        let (count, until) = self.retry.entry(route).or_insert((0, now));
+        *count = (*count + 1).min(7);
+        *until = now + Duration::from_secs(1 << *count);
+    }
+
     /// A Worker that used up its daily requests.
     fn exhausted(&self, route: &Route, now: Instant) -> bool {
         matches!(route, Route::Web { path, host, .. } if path.contains('?')
@@ -364,6 +385,14 @@ impl Router {
         }
     }
 
+    pub(super) async fn failed_post(&self, host: &str) {
+        self.stats.route_errors.fetch_add(1, Relaxed);
+        self.state
+            .lock()
+            .await
+            .failed(Route::Http(host.to_owned()), Instant::now());
+    }
+
     pub(super) async fn connect(&self, s: &Session) -> Result<Connected> {
         let mut cfg = self.cfg.clone();
         if cfg.refresh_domains && cfg.cf_domains.is_empty() {
@@ -387,7 +416,8 @@ impl Router {
                 }
             }
         }
-        let deadline = Instant::now() + Duration::from_secs(45);
+        let deadline = Instant::now() + Duration::from_secs(24);
+        let attempt = Duration::from_secs(4);
         let mut last = Error::Backoff(s.dc);
         let mut paused = Vec::new();
         // The last step tries one of the paused routes.
@@ -409,14 +439,14 @@ impl Router {
             };
             // Reserve the last attempt for TCP even if multiple WebSocket hosts timed out.
             let end = if self.cfg.tcp_fallback && !matches!(route, Route::Tcp(_)) {
-                deadline - DEADLINE
+                deadline - attempt
             } else {
                 deadline
             };
             if Instant::now() >= end {
                 continue;
             }
-            let until = end.min(Instant::now() + DEADLINE);
+            let until = end.min(Instant::now() + attempt);
             match tokio::time::timeout_at(until, self.attempt(&route, s)).await {
                 Err(_) => last = route.failure(s.dc, Error::Timeout),
                 Ok(Err(error)) => last = route.failure(s.dc, error),
@@ -444,10 +474,7 @@ impl Router {
                 }
             }
             self.stats.route_errors.fetch_add(1, Relaxed);
-            let mut state = self.state.lock().await;
-            let (count, until) = state.retry.entry(route).or_insert((0, Instant::now()));
-            *count = (*count + 1).min(7);
-            *until = Instant::now() + Duration::from_secs(1 << *count);
+            self.state.lock().await.failed(route, Instant::now());
         }
         Err(last)
     }
@@ -455,6 +482,31 @@ impl Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_media_post_pauses_only_that_node_without_replaying() {
+        let now = Instant::now();
+        let mut state = State::default();
+        let routes = [
+            Route::Http("a.example".into()),
+            Route::Http("b.example".into()),
+        ];
+        let mut posts = Vec::new();
+        for packet in [1, 2] {
+            let route = routes
+                .iter()
+                .find(|r| !state.blocked(r, now))
+                .unwrap()
+                .clone();
+            state.preferred.insert((-2, false), route.clone());
+            posts.push((route.clone(), packet));
+            if packet == 1 {
+                state.failed(route, now);
+                assert!(state.preferred.is_empty());
+            }
+        }
+        assert_eq!(posts, [(routes[0].clone(), 1), (routes[1].clone(), 2)]);
+    }
 
     #[test]
     fn worker_quota_applies_to_all_dcs_until_reset() {

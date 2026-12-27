@@ -95,7 +95,7 @@ fn profiles_and_language_are_copied_and_the_rest_reported() {
         report.skipped,
         [Skipped {
             name: "WG".into(),
-            reason: SkipReason::Protocol("WireGuard".into()).into()
+            reason: SkipReason::Secrets.into()
         }]
     );
     let Loaded::Current(state) = store.load().unwrap() else {
@@ -260,4 +260,51 @@ fn first_migration_resumes_after_backup_publication_only_for_the_expected_backup
     );
     assert!(!pending(&store, legacy.path()));
     assert!(!data.path().join("migration-0.4.pending").exists());
+}
+
+#[test]
+fn legacy_subscription_address_is_only_in_the_vault() {
+    let legacy = legacy_dir();
+    let data = tempfile::tempdir().unwrap();
+    let store = Store::at(data.path().into());
+    let keys = Keys::default();
+    let mut credentials = secrets(false);
+    let path = legacy.path().join("profiles.json");
+    let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    doc["Subscriptions"] = serde_json::json!([{"Id":WG,"Name":"Example"}]);
+    doc["Profiles"][0]["SubscriptionId"] = serde_json::json!(WG);
+    fs::write(path, doc.to_string()).unwrap();
+    let url = "https://feed.example/private-token";
+    credentials
+        .0
+        .insert(format!("subscription:{WG}"), values(&[("url", url)]));
+    migrate(&store, &keys, legacy.path(), &credentials).unwrap();
+    let Loaded::Current(state) = store.load().unwrap() else {
+        panic!("recovered")
+    };
+    let mut feeds = Vec::new();
+    Vault::new(&store, &keys)
+        .unlock_with_feeds(&state.profiles, &mut feeds, |name, address| {
+            assert_eq!((name, address), ("Example", url));
+        })
+        .unwrap();
+    assert_eq!(feeds.len(), 1);
+    assert!(
+        !fs::read_to_string(data.path().join("state.json"))
+            .unwrap()
+            .contains("private-token")
+    );
+}
+
+#[test]
+fn old_marker_never_reimports_deleted_ordinary_profiles() {
+    let legacy = legacy_dir();
+    let data = tempfile::tempdir().unwrap();
+    let store = Store::at(data.path().into());
+    fs::write(data.path().join(MARKER), b"1\n").unwrap();
+    assert!(pending(&store, legacy.path()));
+    let report = migrate(&store, &Keys::default(), legacy.path(), &secrets(false)).unwrap();
+    assert_eq!(report.migrated, 0);
+    assert_eq!(report.skipped.len(), 1);
+    assert!(!pending(&store, legacy.path()));
 }

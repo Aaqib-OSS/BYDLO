@@ -163,13 +163,13 @@ fn socks_and_http_logins() {
 
 #[test]
 fn unsupported_and_incomplete_profiles_are_reported() {
-    for protocol in [
-        "WireGuard",
-        "AmneziaWG",
-        "OpenVpn",
-        "Naive",
-        "SingBoxConfig",
-    ] {
+    for protocol in ["WireGuard", "AmneziaWG", "OpenVpn"] {
+        assert_eq!(
+            profile(protocol, "").convert(&BTreeMap::new()).err(),
+            Some(SkipReason::Secrets)
+        );
+    }
+    for protocol in ["Naive", "SingBoxConfig"] {
         assert_eq!(
             profile(protocol, "").convert(&BTreeMap::new()).err(),
             Some(SkipReason::Protocol(protocol.into()))

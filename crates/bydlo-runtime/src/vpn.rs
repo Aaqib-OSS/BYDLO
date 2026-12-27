@@ -141,6 +141,14 @@ fn plan(
     routing: Routing<'_>,
     options: &AndroidOptions,
 ) -> Result<Plan, engines::Error> {
+    if options.disable_xray
+        && matches!(
+            profile.profile.transport.as_deref(),
+            Some("grpc" | "httpupgrade" | "xhttp" | "splithttp")
+        )
+    {
+        return Err(engines::Error::Unsupported);
+    }
     let protocol = &profile.profile.protocol;
     if *protocol == Protocol::AmneziaWg {
         if options.disable_awg {

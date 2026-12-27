@@ -265,6 +265,27 @@ fn proxy(p: &Value) -> Option<(ImportedProfile, bool)> {
     };
     let websocket = transport.as_deref() == Some("ws");
     let mut options = link_options(&mut fields, &protocol, tls, websocket)?;
+    if let Some(net @ ("xhttp" | "splithttp" | "grpc" | "httpupgrade")) = transport.as_deref()
+        && let Some(nested) = fields.remove(&format!("{net}-opts"))
+    {
+        for (key, value) in nested.as_object()? {
+            let name = match key.as_str() {
+                "grpc-service-name" if net == "grpc" => "serviceName",
+                "host" | "path" | "mode" | "authority" => key.as_str(),
+                "extra" if matches!(net, "xhttp" | "splithttp") => {
+                    options.push((
+                        "extra".into(),
+                        value
+                            .as_str()
+                            .map_or_else(|| value.to_string(), str::to_owned),
+                    ));
+                    continue;
+                }
+                _ => return None,
+            };
+            options.push((name.into(), value.as_str()?.to_owned()));
+        }
+    }
     let security = if fields.contains_key("reality-opts") {
         if !tls || protocol != Protocol::Vless {
             return None;

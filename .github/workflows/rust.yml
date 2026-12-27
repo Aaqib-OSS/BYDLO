@@ -80,6 +80,19 @@ jobs:
         env:
           BYDLO_SCREENSHOTS: ${{ github.workspace }}/.tmp/screenshots
         run: cargo test --workspace --locked --no-fail-fast
+      - name: Check desktop PE subsystem and redirected CLI diagnostics
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo build --locked --bin bydlo
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exe = Resolve-Path target/debug/bydlo.exe
+          $bytes = [IO.File]::ReadAllBytes($exe)
+          $pe = [BitConverter]::ToInt32($bytes, 60)
+          if ([BitConverter]::ToUInt16($bytes, $pe + 24 + 68) -ne 2) { throw 'Expected Windows GUI subsystem' }
+          $output = & $exe component --invalid 2>&1 | Out-String
+          if ($LASTEXITCODE -eq 0 -or !$output.Trim()) { throw 'Missing CLI failure or diagnostics' }
+          exit 0
       - name: Keep the Mock Mode screenshots for the documentation
         if: github.event_name == 'workflow_dispatch' && matrix.os == 'windows-latest'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -134,7 +147,7 @@ jobs:
         run: |
           source scripts/env.sh
           src=apps/bydlo-android/src/main/kotlin/org/bydlo/preview
-          kotlinc "$src/DocumentWrite.kt" "$src/ProxyWorkers.kt" scripts/android/DocumentAndServiceTest.kt -include-runtime -d .tmp/android-unit.jar
+          kotlinc "$src/Download.kt" "$src/DocumentWrite.kt" "$src/ProxyWorkers.kt" scripts/android/DocumentAndServiceTest.kt -include-runtime -d .tmp/android-unit.jar
           java -jar .tmp/android-unit.jar
       - name: Set up Android targets and build tools
         run: |

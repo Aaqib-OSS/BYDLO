@@ -11,6 +11,7 @@ pub enum Kind {
     Image = 1,
     Transfer = 2,
     Theme = 3,
+    Clipboard = 4,
 }
 
 /// Content of a file or the clipboard.
@@ -61,6 +62,7 @@ pub fn decode(reply: &[u8]) -> Option<Event> {
                     1 => Kind::Image,
                     2 => Kind::Transfer,
                     3 => Kind::Theme,
+                    4 => Kind::Clipboard,
                     _ => return None,
                 },
                 shared: shared != 0,
@@ -142,7 +144,11 @@ mod tests {
             opened(Kind::Transfer, false, None, &[9])
         );
         assert_eq!(decode(&[1, 3, 0, 0]), opened(Kind::Theme, false, None, &[]));
-        for damaged in [&[1][..], &[1, 0], &[1, 0, 0], &[1, 0, 0, 65], &[1, 4, 0, 0]] {
+        assert_eq!(
+            decode(&[1, 4, 0, 0]),
+            opened(Kind::Clipboard, false, None, &[])
+        );
+        for damaged in [&[1][..], &[1, 0], &[1, 0, 0], &[1, 0, 0, 65], &[1, 5, 0, 0]] {
             assert_eq!(decode(damaged), None);
         }
         assert_eq!(decode(&[2]), Some(Event::Saved));

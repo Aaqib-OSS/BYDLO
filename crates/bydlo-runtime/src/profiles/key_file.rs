@@ -40,7 +40,7 @@ pub(crate) fn select<K>(store: &Store, keys: K, use_file: bool) -> Backend<K> {
 }
 
 /// Fail closed on permission errors and broken symlinks, including dangling vault links.
-pub(super) fn can_initialize(store: &Store) -> bool {
+pub(crate) fn can_initialize(store: &Store) -> bool {
     [NAME, "secrets.bin"].iter().all(|name| {
         matches!(store.directory().join(name).symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
     })

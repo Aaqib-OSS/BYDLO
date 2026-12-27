@@ -248,6 +248,32 @@ fn bind_migration(ui: &Desktop, state: Rc<RefCell<Vpn>>, store: Arc<Store>) {
 }
 
 pub(super) fn show_migration_report(ui: &Desktop, report: &migration::Report) {
+    use migration::{NotMigrated, SkipReason};
+    let details = report
+        .skipped
+        .iter()
+        .take(5)
+        .map(|item| {
+            let reason = match item.reason {
+                NotMigrated::VaultLocked => ui.get_migration_locked(),
+                NotMigrated::Profile(SkipReason::Secrets) => ui.get_migration_secret(),
+                NotMigrated::Profile(SkipReason::Invalid) => ui.get_migration_invalid(),
+                _ => ui.get_migration_unsupported(),
+            };
+            let name = if item.name.contains("://")
+                || item.name.contains('@')
+                || item.name.contains('?')
+                || item.name.chars().any(char::is_control)
+            {
+                "…".into()
+            } else {
+                item.name.chars().take(32).collect::<String>()
+            };
+            format!("{name} · {reason}")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    ui.set_migration_details(details.into());
     ui.set_migrated_count(report.migrated as i32);
     ui.set_existing_count(report.already_present as i32);
     ui.set_skipped_count((report.skipped.len() + report.damaged_profiles) as i32);

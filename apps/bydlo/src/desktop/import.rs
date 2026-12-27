@@ -85,7 +85,7 @@ pub(super) fn bind(
     ui: &Desktop,
     state: Rc<RefCell<Vpn>>,
     store: Arc<Store>,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<Option<Arc<bydlo_runtime::profiles::Choices>>, Box<dyn std::error::Error>> {
     #[cfg(target_os = "linux")]
     {
         let weak = ui.as_weak();
@@ -127,10 +127,10 @@ pub(super) fn bind(
         move || current.borrow().profiles.clone(),
         move |profiles| saved.borrow_mut().profiles = profiles,
     );
-    if !ui.get_mock() && !ui.get_safe() {
+    let choices = (!ui.get_mock() && !ui.get_safe()).then(|| {
         let current = state.clone();
-        ui.bind_selection(store.clone(), move || current.borrow().profiles.clone());
-    }
+        ui.bind_selection(store.clone(), move || current.borrow().profiles.clone())
+    });
     if ui.get_mock() {
         let mut state = state.borrow_mut();
         state.profiles.append(desktop::parse_subscription(
@@ -161,6 +161,7 @@ pub(super) fn bind(
             let selection = Import::select(source);
             ui.set_loading(false);
             match selection {
+                Ok(Some(Import::Clipboard(ref text))) if ui.paste_subscription(text) => (),
                 Ok(Some(input)) => {
                     if !matches!(
                         ui.get_notice(),
@@ -175,7 +176,7 @@ pub(super) fn bind(
             }
         });
     });
-    Ok(())
+    Ok(choices)
 }
 
 impl Desktop {
@@ -272,6 +273,9 @@ impl Import {
 
     /// Read text sources once and recognize tunnel files before link parsing.
     fn resolve(self) -> Result<Step, Notice> {
+        self.resolve_detail(&mut None)
+    }
+    fn resolve_detail(self, detail: &mut Option<import::openvpn::Error>) -> Result<Step, Notice> {
         let invalid = if matches!(&self, Self::File(..)) {
             Notice::InvalidFile
         } else {
@@ -300,9 +304,13 @@ impl Import {
             Ok(Parsed::Login(config, name)) => Ok(Step::Login((config, name))),
             Err(import::Error::AmneziaKey) => Err(Notice::AmneziaKey),
             Err(import::Error::Links) => Err(invalid),
+            Err(import::Error::Deferred(name)) => Err(super::shared::deferred(name)),
             Err(import::Error::AmneziaWg) => Err(Notice::AwgRejected),
             Err(import::Error::UnsupportedOptions) => Err(Notice::UnsupportedOptions),
-            Err(import::Error::OpenVpn) => Err(Notice::OpenvpnRejected),
+            Err(import::Error::OpenVpn(error)) => {
+                *detail = Some(error);
+                Err(Notice::OpenvpnRejected)
+            }
             Err(import::Error::Custom(_)) => Err(Notice::CustomRejected),
         }
     }
@@ -391,12 +399,17 @@ pub(super) fn update_profiles(
     let profiles = state.borrow().profiles.clone();
     ui.set_loading(true);
     let weak = ui.as_weak();
+    let (details, error) = tokio::sync::oneshot::channel();
     let work = tokio::task::spawn_blocking(move || {
         if let Some(source) = import {
-            let source = match source.resolve() {
+            let mut detail = None;
+            let source = match source.resolve_detail(&mut detail) {
                 Ok(Step::Import(source)) => source,
                 Ok(Step::Login(pending)) => return Ok(Err(pending)),
-                Err(notice) => return Err(notice),
+                Err(notice) => {
+                    let _ = details.send(detail);
+                    return Err(notice);
+                }
             };
             ProfileUpdate::prepare(
                 profiles,
@@ -420,7 +433,9 @@ pub(super) fn update_profiles(
     });
     if slint::spawn_local(async move {
         let result = work.await.unwrap_or(Err(Notice::ProfileStorageFailed));
+        let detail = error.await.ok().flatten();
         if let Some(ui) = weak.upgrade() {
+            ui.show_ovpn_error(detail);
             match result {
                 Ok(Err(pending)) => {
                     ui.set_loading(false);

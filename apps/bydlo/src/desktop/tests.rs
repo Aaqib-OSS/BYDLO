@@ -309,7 +309,15 @@ fn waiting_for_the_network_can_be_replaced(ui: &Desktop) {
     choose("Второй");
     assert_eq!((ui.get_selected(), toggled.get()), (1, 1));
     ui.set_network_waiting(false);
+    ui.set_phase(Phase::Connected);
+    ui.invoke_switch_server(0);
+    ui.invoke_switch_server(0);
+    assert_eq!(toggled.get(), 2);
+    ui.set_notice(Notice::ConnectionFailed);
     ui.set_phase(Phase::Idle);
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(150));
+    slint::platform::update_timers_and_animations();
+    ui.set_notice(Notice::None);
     ui.set_selected(0);
 }
 
@@ -658,7 +666,11 @@ fn mock_desktop_session() {
     assert!(!ui.invoke_can_apply_transfer(false));
     assert!(ui.invoke_can_apply_transfer(true));
     ui.set_transfer_has_appearance(false);
-    for warning in [Notice::DnsUnchanged, Notice::DnsUnprotected] {
+    for warning in [
+        Notice::DnsUnchanged,
+        Notice::DnsUnprotected,
+        Notice::DnsMissing,
+    ] {
         ui.set_phase(Phase::Connected);
         ui.set_dns_warning(warning);
         ui.set_notice(Notice::LinkCopied);

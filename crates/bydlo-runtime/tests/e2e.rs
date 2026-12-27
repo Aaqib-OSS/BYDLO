@@ -132,7 +132,19 @@ fn ss_link(port: u16) -> String {
 }
 
 fn cases() -> Vec<Case> {
-    let mut cases = Vec::new();
+    let mut cases = vec![Case {
+        name: "vless-xhttp",
+        client: Kind::Xray,
+        tls: false,
+        inbound: json!({"protocol":"vless","settings":{"clients":[{"id":UUID}],"decryption":"none"},
+            "streamSettings":{"network":"xhttp","xhttpSettings":{"path":"/e2e","mode":"auto"}}}),
+        link: |p| {
+            format!(
+                "vless://{UUID}@127.0.0.1:{p}?type=xhttp&path=%2Fe2e&mode=packet-up&security=none#e2e"
+            )
+        },
+        handshake: false,
+    }];
     for client in [Kind::SingBox, Kind::Xray] {
         cases.push(Case {
             name: "vless",
@@ -830,7 +842,8 @@ fn start_server(
 ) -> Result<Server, String> {
     let mut inbound = case.inbound.clone();
     inbound["listen"] = json!(listen);
-    inbound["listen_port"] = json!(port);
+    let xhttp = case.name == "vless-xhttp";
+    inbound[if xhttp { "port" } else { "listen_port" }] = json!(port);
     let mut inbounds = vec![];
     if case.handshake {
         let handshake = free_port().map_err(|e| e.to_string())?;
@@ -838,11 +851,14 @@ fn start_server(
         inbounds.push(json!({"type":"http","listen":"127.0.0.1","listen_port":handshake,"tls":tls_server(None)}));
     }
     inbounds.insert(0, inbound);
-    let config = json!({
-        "log": {"level": "warn"},
-        "inbounds": inbounds,
-        "outbounds": [{"type": "direct"}],
-    });
+    let config = if xhttp {
+        json!({"inbounds":inbounds,"outbounds":[{"protocol":"freedom","settings":{"finalRules":[
+            {"action":"allow","network":"tcp","ip":["127.0.0.1/32","::1/128"]},
+            {"action":"block","ip":["0.0.0.0/0","::/0"]}
+        ]}}]})
+    } else {
+        json!({"log":{"level":"warn"},"inbounds":inbounds,"outbounds":[{"type":"direct"}]})
+    };
     let path = dir.join(format!("server-{port}.json"));
     std::fs::write(&path, config.to_string()).map_err(|e| e.to_string())?;
     let log = dir.join(format!("server-{port}.log"));
@@ -882,9 +898,36 @@ async fn run_case(
     target: u16,
 ) -> Result<(), String> {
     let server_port = server_port_for(case.name).map_err(|e| e.to_string())?;
-    let server = start_server(singbox, data, case, "127.0.0.1", server_port)?;
+    let binary = if case.name == "vless-xhttp" {
+        xray
+    } else {
+        singbox
+    };
+    let server = start_server(binary, data, case, "127.0.0.1", server_port)?;
     wait_listening(server_port, is_quic(case.name)).await;
 
+    if case.name == "vless" {
+        let wrong = (case.link)(server_port).replace(UUID, "11111111-2222-4333-8444-555555555555");
+        let bad = parse_link(&wrong).map_err(|e| e.to_string())?;
+        let port = free_port().map_err(|e| e.to_string())?;
+        let mut other = engines::session(policy);
+        other
+            .start(&Connection {
+                data,
+                profile: &bad,
+                mode: Mode::Proxy(NonZeroU16::new(port).ok_or("port")?),
+                routing: Routing::All,
+                selection: Some(case.client),
+                own: engines::Own::default(),
+            })
+            .await
+            .map_err(|e| format!("negative control start: {e}"))?;
+        let authenticated = through_proxy(port, target).await.is_ok();
+        let _ = other.stop().await;
+        if authenticated {
+            return Err("request succeeded with the wrong UUID".into());
+        }
+    }
     let profile = parse_link(&(case.link)(server_port)).map_err(|e| e.to_string())?;
     let proxy = free_port().map_err(|e| e.to_string())?;
     let mut engine = engines::session(policy);

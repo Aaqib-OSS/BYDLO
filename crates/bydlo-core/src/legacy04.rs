@@ -84,6 +84,7 @@ pub struct Document {
     pub profiles: Vec<LegacyProfile>,
     pub damaged_profiles: usize,
     pub subscriptions: usize,
+    pub feeds: Vec<(Uuid, String)>,
     pub chains: usize,
 }
 
@@ -109,6 +110,16 @@ pub fn parse_document(bytes: &[u8]) -> Result<Document, DocumentError> {
         profiles,
         damaged_profiles,
         subscriptions: raw.subscriptions.len(),
+        feeds: raw
+            .subscriptions
+            .iter()
+            .filter_map(|s| {
+                Some((
+                    Uuid::parse_str(s["Id"].as_str()?).ok()?,
+                    s["Name"].as_str()?.trim().to_owned(),
+                ))
+            })
+            .collect(),
         chains: raw.chains.len(),
     })
 }
@@ -316,11 +327,43 @@ impl LegacyProfile {
         Ok(Secret::new(link))
     }
 
+    /// Profiles that rc1 could never have copied, even when valid.
+    pub fn previously_unsupported(&self) -> bool {
+        matches!(
+            self.protocol.to_ascii_lowercase().as_str(),
+            "wireguard" | "amneziawg" | "openvpn"
+        ) || get(&self.options, "type")
+            .is_some_and(|kind| matches!(kind, "xhttp" | "grpc" | "httpupgrade"))
+    }
+
     /// Convert with the same validation as a fresh import.
     pub fn convert(
         &self,
         secrets: &BTreeMap<String, String>,
     ) -> Result<ImportedProfile, SkipReason> {
+        let name = Some(crate::import::label(&self.name)).filter(|n| !n.is_empty());
+        match self.protocol.to_ascii_lowercase().as_str() {
+            "wireguard" | "amneziawg" => {
+                let text = get(secrets, "config").ok_or(SkipReason::Secrets)?;
+                return crate::tunnel_import::wireguard(text)
+                    .and_then(|wg| wg.into_profile(name))
+                    .map_err(|_| SkipReason::Invalid);
+            }
+            "openvpn" => {
+                let text = get(secrets, "config").ok_or(SkipReason::Secrets)?;
+                let mut config = crate::openvpn::parse(text).map_err(|_| SkipReason::Invalid)?;
+                if config.needs_credentials() {
+                    config
+                        .set_credentials(
+                            get(secrets, "username").ok_or(SkipReason::Secrets)?,
+                            get(secrets, "password").ok_or(SkipReason::Secrets)?,
+                        )
+                        .map_err(|_| SkipReason::Secrets)?;
+                }
+                return config.into_profile(name).map_err(|_| SkipReason::Invalid);
+            }
+            _ => {}
+        }
         let link = self.link(secrets)?;
         let imported = parse_link(link.expose()).map_err(|_| SkipReason::Invalid)?;
         // A profile that no engine can run would only fail later, on connect.

@@ -229,8 +229,13 @@ class TunnelService : VpnService() {
             return finish(startId)
         }
         reportManaged(always)
-        if (!Native.run(session, tun.fd)) {
+        val result = Native.run(session, tun.fd)
+        if (result != 1) {
             close()
+            if (result == 2) {
+                if (Native.session() == session) showLost(this, R.string.vpn_auth_pending)
+                return finish(startId)
+            }
             return retryOrFinish(startId, session)
         }
         val connectedAt = SystemClock.elapsedRealtime()

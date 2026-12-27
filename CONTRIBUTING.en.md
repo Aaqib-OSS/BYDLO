@@ -6,7 +6,7 @@ Thank you for helping! Fixes, translations, real-world network testing and docum
 Issues and PRs in English are welcome. The linked documents are in Russian unless noted.
 
 **What we need most is testing on real devices.** The main 0.9 features are in place, but many have not been checked by hand.
-Install the [beta](https://github.com/endercodezz/BYDLO/releases), pick an item from the [checklist](docs/TESTING.md#ручной-чек-лист-релиза) and report the
+Wait for rc2, then install the [beta](https://github.com/endercodezz/BYDLO/releases), pick an item from the [checklist](docs/TESTING.md#ручной-чек-лист-релиза) and report the
 result in an issue. Read the network safety section below first.
 
 Small tasks for newcomers are labeled
