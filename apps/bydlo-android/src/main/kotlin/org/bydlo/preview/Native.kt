@@ -35,8 +35,6 @@ object Native {
     /** Returns when the engine no longer runs, for any reason. */
     external fun watch(session: Long)
     external fun session(): Long
-    external fun tileState(): Int
-    external fun tileConnect(service: TunnelService): Boolean
     external fun managedRetryMs(previous: Long, connected: Long): Long
     external fun cancelStart()
 
