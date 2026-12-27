@@ -465,6 +465,8 @@ impl Desktop {
         }
         self.set_notice(if !complete {
             Notice::EntriesSkipped
+        } else if count == 0 && look.is_some() && excluded.is_empty() {
+            Notice::ThemeImported
         } else if count == 0 {
             Notice::NetworkSaved
         } else if applied.added == 0 {
@@ -681,7 +683,7 @@ impl Desktop {
         self.set_latency(Default::default());
     }
 
-    fn forget_shared_image(&self) {
+    pub(super) fn forget_shared_image(&self) {
         self.set_share_picture(false);
         self.set_share_image(Default::default());
     }
@@ -694,6 +696,7 @@ impl Desktop {
                     Latency::Millis(ms) => ms as i32,
                     Latency::NoAnswer => -1,
                     Latency::Unsupported => -2,
+                    Latency::NotChecked => -3,
                 },
             ),
             Progress::Finished => self.set_checking(false),

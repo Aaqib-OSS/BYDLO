@@ -24,6 +24,8 @@ const LIMIT: Duration = Duration::from_secs(3);
 pub enum Latency {
     Millis(u32),
     NoAnswer,
+    /// No resolver slot or worker was available.
+    NotChecked,
     /// The server listens on UDP or the profile does not name a TCP port.
     Unsupported,
 }
@@ -72,18 +74,20 @@ impl Drop for WindowCheck {
 
 trait Dial: Send + Sync + 'static {
     /// Time of the connection alone, without the name lookup.
-    fn dial(&self, host: &str, port: u16) -> Option<Duration>;
+    fn dial(&self, host: &str, port: u16, family: Family) -> Result<Duration, Latency>;
 }
 
-struct Tcp(RequestLog, Cancel);
+struct Tcp(RequestLog, Cancel, &'static tokio::sync::Semaphore);
 impl Dial for Tcp {
-    fn dial(&self, host: &str, port: u16) -> Option<Duration> {
-        self.0.record(Purpose::Latency, host);
+    fn dial(&self, host: &str, port: u16, family: Family) -> Result<Duration, Latency> {
         let deadline = Instant::now() + LIMIT;
-        let addresses = lookup(host.to_owned(), port)?;
+        let addresses =
+            resolve(self.2, host.to_owned(), port, family).ok_or(Latency::NotChecked)?;
+        self.0.record(Purpose::Latency, host);
         try_addresses(&addresses, deadline, &self.1, |address, share| {
             TcpStream::connect_timeout(address, share).is_ok()
         })
+        .ok_or(Latency::NoAnswer)
     }
 }
 
@@ -135,28 +139,49 @@ fn candidates(list: &[SocketAddr]) -> Vec<SocketAddr> {
 /// other servers still need theirs.
 const LOOKUPS: usize = WORKERS * 4;
 
-// Keep the permit until the resolver returns, including after the caller times out.
-fn lookup(host: String, port: u16) -> Option<Vec<SocketAddr>> {
-    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(LOOKUPS);
-    resolve(&SLOTS, host, port)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Family {
+    Any,
+    V4,
+    V6,
 }
+impl Family {
+    fn accepts(self, addr: &SocketAddr) -> bool {
+        match self {
+            Self::Any => true,
+            Self::V4 => addr.is_ipv4(),
+            Self::V6 => addr.is_ipv6(),
+        }
+    }
+}
+static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(LOOKUPS);
 
 fn resolve(
     slots: &'static tokio::sync::Semaphore,
     host: String,
     port: u16,
+    family: Family,
 ) -> Option<Vec<SocketAddr>> {
     if let Ok(ip) = host.parse::<IpAddr>() {
-        return Some(vec![SocketAddr::new(ip, port)]);
+        let address = SocketAddr::new(ip, port);
+        return Some(if family.accepts(&address) {
+            vec![address]
+        } else {
+            Vec::new()
+        });
     }
     bounded_lookup(slots, LIMIT, move || {
         (host.as_str(), port)
             .to_socket_addrs()
-            .map(|list| candidates(list.as_slice()))
+            .map(|list| match family {
+                Family::Any => candidates(list.as_slice()),
+                _ => list.filter(|a| family.accepts(a)).take(4).collect(),
+            })
             .unwrap_or_default()
     })
 }
 
+// Keep the permit until the resolver returns, including after the caller times out.
 fn bounded_lookup(
     slots: &'static tokio::sync::Semaphore,
     limit: Duration,
@@ -172,29 +197,41 @@ fn bounded_lookup(
             let _ = send.send(found);
         })
         .ok()?;
-    receive.recv_timeout(limit).ok()
+    // None means no resolver was started. A timeout is a real attempt.
+    Some(receive.recv_timeout(limit).unwrap_or_default())
 }
 
 /// Mock Mode opens no connections.
 struct Simulated;
 impl Dial for Simulated {
-    fn dial(&self, _: &str, _: u16) -> Option<Duration> {
-        Some(Duration::from_millis(42))
+    fn dial(&self, _: &str, _: u16, _: Family) -> Result<Duration, Latency> {
+        Ok(Duration::from_millis(42))
     }
 }
 
-fn tcp_port(profile: &Profile) -> Option<u16> {
+fn tcp_port(profile: &Profile) -> Option<(u16, Family)> {
     let udp = match &profile.protocol {
         // The servers of the user's own JSON are part of its secret.
         Protocol::Custom { .. } => return None,
-        Protocol::Hysteria2 | Protocol::Tuic | Protocol::AmneziaWg | Protocol::OpenVpn => true,
+        Protocol::Hysteria2 | Protocol::Tuic | Protocol::AmneziaWg => true,
+        Protocol::OpenVpn => {
+            return Some((
+                profile.port.get(),
+                match profile.transport.as_deref()? {
+                    "tcp-client" => Family::Any,
+                    "tcp4-client" => Family::V4,
+                    "tcp6-client" => Family::V6,
+                    _ => return None,
+                },
+            ));
+        }
         Protocol::Vless | Protocol::Vmess { .. } | Protocol::Trojan => matches!(
             profile.transport.as_deref(),
             Some("kcp" | "mkcp" | "quic" | "hysteria")
         ),
         Protocol::Socks | Protocol::Http | Protocol::Shadowsocks { .. } => false,
     };
-    (!udp).then_some(profile.port.get())
+    (!udp).then_some((profile.port.get(), Family::Any))
 }
 
 impl Profiles {
@@ -213,7 +250,7 @@ impl Profiles {
         } else if policy.is_safe_dev() {
             false
         } else {
-            self.measure(Tcp(log, cancel.clone()), cancel, report)
+            self.measure(Tcp(log, cancel.clone(), &SLOTS), cancel, report)
         }
     }
 
@@ -239,9 +276,10 @@ impl Profiles {
                         };
                         let result = match port {
                             None => Latency::Unsupported,
-                            Some(port) => dial.dial(host, *port).map_or(Latency::NoAnswer, |t| {
-                                Latency::Millis(t.as_millis().clamp(1, 9999) as u32)
-                            }),
+                            Some((port, family)) => dial
+                                .dial(host, *port, *family)
+                                .map(|t| Latency::Millis(t.as_millis().clamp(1, 9999) as u32))
+                                .unwrap_or_else(|error| error),
                         };
                         report(Progress::Row(row, result));
                     }
@@ -321,7 +359,7 @@ mod tests {
                 let _ = done.send(());
                 Vec::new()
             })
-            .is_none()
+            .is_some_and(|v| v.is_empty())
         );
         assert_eq!(SLOTS.available_permits(), 0);
         assert!(bounded_lookup(&SLOTS, LIMIT, Vec::new).is_none());
@@ -334,10 +372,31 @@ mod tests {
         static NONE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(0);
         for ip in ["192.0.2.1", "2001:db8::1"] {
             let address = SocketAddr::new(ip.parse().unwrap(), 443);
-            assert_eq!(resolve(&NONE, ip.into(), 443), Some(vec![address]));
+            assert_eq!(
+                resolve(&NONE, ip.into(), 443, Family::Any),
+                Some(vec![address])
+            );
         }
+        assert_eq!(
+            resolve(&NONE, "192.0.2.1".into(), 443, Family::V6),
+            Some(vec![])
+        );
+        assert_eq!(
+            resolve(&NONE, "2001:db8::1".into(), 443, Family::V4),
+            Some(vec![])
+        );
+        assert_eq!(
+            run(
+                &profiles("socks://server.example:443"),
+                Tcp(RequestLog::default(), Cancel::default(), &NONE)
+            ),
+            [(0, Latency::NotChecked)]
+        );
         // Without a slot a name is refused before anything asks the system.
-        assert_eq!(resolve(&NONE, "server.example".into(), 443), None);
+        assert_eq!(
+            resolve(&NONE, "server.example".into(), 443, Family::Any),
+            None
+        );
     }
 
     /// Never opens a connection.
@@ -348,13 +407,15 @@ mod tests {
         dialled: Arc<Mutex<Vec<String>>>,
     }
     impl Dial for Fake {
-        fn dial(&self, host: &str, _: u16) -> Option<Duration> {
+        fn dial(&self, host: &str, _: u16, _: Family) -> Result<Duration, Latency> {
             let busy = self.busy.fetch_add(1, Ordering::SeqCst) + 1;
             self.most.fetch_max(busy, Ordering::SeqCst);
             self.dialled.lock().unwrap().push(host.to_owned());
             std::thread::sleep(Duration::from_millis(1));
             self.busy.fetch_sub(1, Ordering::SeqCst);
-            (host != "dead.example").then_some(Duration::from_micros(300))
+            (host != "dead.example")
+                .then_some(Duration::from_micros(300))
+                .ok_or(Latency::NoAnswer)
         }
     }
 
@@ -366,7 +427,7 @@ mod tests {
         profiles
     }
 
-    fn run(profiles: &Profiles, dial: Fake) -> Vec<(usize, Latency)> {
+    fn run(profiles: &Profiles, dial: impl Dial) -> Vec<(usize, Latency)> {
         let (send, receive) = mpsc::channel();
         assert!(profiles.measure(dial, Cancel::default(), move |progress| {
             send.send(progress).unwrap()
@@ -384,11 +445,29 @@ mod tests {
     #[test]
     fn only_tcp_servers_are_dialled() {
         let id = "11111111-2222-3333-4444-555555555555";
-        let list = profiles(&format!(
+        let mut list = profiles(&format!(
             "socks://live.example:1080\nsocks://dead.example:1080\n\
              hysteria2://fake@udp.example:443?sni=udp.example\n\
              tuic://{id}:fake@udp.example:443?sni=udp.example"
         ));
+        for (proto, remote, family) in [
+            ("tcp-client", "", Some(Family::Any)),
+            ("udp", " tcp4", Some(Family::V4)),
+            ("tcp6", "", Some(Family::V6)),
+            ("tcp", " udp", None),
+        ] {
+            let text = format!(
+                "client\ndev tun\nproto {proto}\nremote first.example 443{remote}\nremote second.example 443\n<ca>\n-----BEGIN CERTIFICATE-----\nYWJj\n-----END CERTIFICATE-----\n</ca>\n<cert>\n-----BEGIN CERTIFICATE-----\nYWJj\n-----END CERTIFICATE-----\n</cert>\n<key>\n-----BEGIN PRIVATE KEY-----\nYWJj\n-----END PRIVATE KEY-----\n</key>\n"
+            );
+            let data =
+                crate::import::openvpn_import(bydlo_core::openvpn::parse(&text).unwrap(), None)
+                    .unwrap();
+            assert_eq!(
+                tcp_port(&data.profiles[0].profile),
+                family.map(|f| (443, f))
+            );
+            list.append(data).unwrap();
+        }
         let dial = Fake::default();
         let dialled = dial.dialled.clone();
         assert_eq!(
@@ -398,11 +477,24 @@ mod tests {
                 (1, Latency::NoAnswer),
                 (2, Latency::Unsupported),
                 (3, Latency::Unsupported),
+                (4, Latency::Millis(1)),
+                (5, Latency::Millis(1)),
+                (6, Latency::Millis(1)),
+                (7, Latency::Unsupported),
             ]
         );
         let mut hosts = dialled.lock().unwrap().clone();
         hosts.sort();
-        assert_eq!(hosts, ["dead.example", "live.example"]);
+        assert_eq!(
+            hosts,
+            [
+                "dead.example",
+                "first.example",
+                "first.example",
+                "first.example",
+                "live.example"
+            ]
+        );
     }
 
     #[test]

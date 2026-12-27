@@ -67,6 +67,7 @@ export enum Notice {
     engine-disabled,
     vpn-permission,
     vpn-settings-unavailable,
+    amnezia-key,
     awg-rejected,
     awg-missing,
     openvpn-missing,
@@ -535,6 +536,7 @@ export component Desktop inherits Window {
     pure function is-json(protocol: string) -> bool {
         return protocol == "sing-box JSON" || protocol == "Xray JSON";
     }
+    out property <string> proxy-caption: mock ? @tr("Simulation · No traffic") : device-active ? "" : @tr("SOCKS · {}", local-proxy);
     out property <bool> device-active: system-vpn || device-only || (device-mode && device-mode-available && !own-json);
     // Settings → Advanced: engine files chosen instead of the bundled ones (#784).
     in-out property <string> own-sing-box;
@@ -583,14 +585,14 @@ export component Desktop inherits Window {
     callback share-link(int, bool);
     callback share-closed();
     changed sharing => { if root.sharing < 0 { root.share-closed(); } }
-    /// Results by row (#770): 0 none, milliseconds, -1 no answer, -2 not supported.
+    /// Results by row (#770): 0 none, milliseconds, -1 no answer, -2 not supported, -3 not checked.
     in property <[int]> latency;
     in property <bool> latency-available;
     in property <bool> checking;
     in property <int> latency-round;
     callback check-latency();
-    pure function latency-text(value: int) -> string {
-        return value > 0 ? @tr("{} ms", value) : value == -1 ? @tr("no answer") : value == -2 ? @tr("not supported") : "";
+    public pure function latency-text(value: int) -> string {
+        return value > 0 ? @tr("{} ms", value) : value == -1 ? @tr("no answer") : value == -2 ? @tr("not supported") : value == -3 ? @tr("not checked") : "";
     }
     private property <bool> expanded;
     private property <bool> tools-expanded;
@@ -641,10 +643,34 @@ export component Desktop inherits Window {
         root.tg-domains = root.tg-saved.domains;
         root.tg-refresh = root.tg-saved.refresh;
         root.tg-tcp = root.tg-saved.tcp;
+        if root.tg-pending {
+            root.tg-pending = false;
+            root.tg-expanded = false;
+        }
     }
     in property <bool> tg-client-failed;
     in property <bool> tg-domains-failed;
-    private property <bool> tg-expanded;
+    out property <bool> tg-expanded;
+    out property <bool> tg-pending;
+    public function toggle-telegram-form() {
+        if root.tg-expanded && root.tg-dirty {
+            root.tg-pending = true;
+        } else {
+            root.tg-expanded = !root.tg-expanded;
+            root.tg-confirm = false;
+            root.reset-telegram();
+        }
+    }
+    public function discard-telegram() {
+        root.reset-telegram();
+    }
+    public function edit-telegram() { root.tg-pending = false; }
+    public function submit-telegram() {
+        root.save-telegram({
+            port: root.tg-port, listen: root.tg-listen, node: root.tg-node, tls: root.tg-tls,
+            workers: root.tg-workers, domains: root.tg-domains, refresh: root.tg-refresh, tcp: root.tg-tcp,
+        });
+    }
     private property <bool> tg-confirm;
     in property <string> elapsed;
     in property <string> received;
@@ -710,6 +736,9 @@ export component Desktop inherits Window {
     in property <int> transfer-options;
     in property <bool> transfer-has-exclusions;
     out property <string> transfer-exclusion: @tr("outside the VPN");
+    public pure function can-apply-transfer(apply: bool) -> bool {
+        return !transfer-blocked && (transfer-preview.length > 0 || (transfer-has-appearance && apply));
+    }
     private property <bool> transfer-blocked: transfer-step == 3 && transfer-has-exclusions && phase != Phase.idle;
     // Desktop: real profiles only (not Mock or Safe Dev). Android: the share sheet as well.
     in property <bool> transfer-available;
@@ -780,7 +809,7 @@ export component Desktop inherits Window {
     private property <int> feed;
     private property <bool> confirm-feed;
     changed subscriptions-open => {
-        root.feed = 0; root.confirm-feed = false; root.feed-sent = false;
+        root.feed = 0; root.confirm-feed = false; root.feed-sent = false; root.feed-result = Notice.none;
         if root.subscription-problem { root.notice = Notice.none; }
     }
     out property <bool> can-manage-subscriptions: !mock && !safe && !loading
@@ -813,7 +842,12 @@ export component Desktop inherits Window {
     out property <bool> can-toggle: !subscriptions-open && phase != Phase.stopping && (phase != Phase.idle || (!loading && selected >= 0 && selected < profiles.length));
     background: canvas;
     animate background { duration: 160ms * Metrics.motion-scale; }
-    private property <string> notice-text: {
+    in-out property <Notice> feed-result;
+    in property <Notice> dns-warning;
+    out property <string> dns-text: phase == Phase.connected ? message(dns-warning) : "";
+    out property <string> feed-text: message(feed-result);
+    private property <string> notice-text: message(notice);
+    pure function message(notice: Notice) -> string {
         if notice == Notice.subscription-failed { return @tr("Check the subscription: the address starts with https://, and no other subscription has this name."); }
         if notice == Notice.subscription-offline { return @tr("Could not reach the subscription server. Check the connection and the address, then try again."); }
         if notice == Notice.subscription-status {
@@ -876,6 +910,7 @@ export component Desktop inherits Window {
         if notice == Notice.profiles-added { return @tr("Profiles added. Selection unchanged."); }
         if notice == Notice.openvpn-rejected { return @tr("OpenVPN file refused: scripts, plugins, external files or unsupported directives."); }
         if notice == Notice.driver-required { return @tr("Install the OpenVPN DCO driver in Settings first."); }
+        if notice == Notice.amnezia-key { return @tr("BYDLO cannot read vpn:// keys. Export a .conf file from AmneziaVPN and open it here."); }
         if notice == Notice.awg-rejected { return @tr("Invalid or unsupported AmneziaWG configuration."); }
         if notice == Notice.awg-missing { return @tr("The AmneziaWG component is missing from the helper installation."); }
         if notice == Notice.excluded-app { return @tr("Check the package names of the excluded apps in Settings → Advanced."); }
@@ -989,6 +1024,10 @@ export component Desktop inherits Window {
                     }
                 }
             }
+        }
+        if root.dns-text != "" : Text {
+            text: root.dns-text; color: root.danger; wrap: word-wrap; font-size: 13px;
+            horizontal-alignment: center;
         }
         Rectangle { height: 1px; background: root.wide || root.page != 0 ? root.line : transparent; }
         Rectangle {
@@ -1150,7 +1189,7 @@ export component Desktop inherits Window {
                         }
                         if root.loading && root.profiles.length == 0 : Rectangle { vertical-stretch: 1; }
                         if root.latency.length > 0 : Text {
-                            text: @tr("Time of a TCP connection to the server. It does not prove that the VPN works. Hysteria 2, TUIC and other UDP protocols cannot be checked.");
+                            text: @tr("TCP time only. OpenVPN uses the first server. UDP is unsupported. If DNS is busy, servers are marked as not checked. Try again later.");
                             color: root.muted; wrap: word-wrap; font-size: 12px;
                         }
                         if root.profiles.length > 0 : ListView {
@@ -1229,7 +1268,7 @@ export component Desktop inherits Window {
                         }
                         // Reserved in every phase so nothing above it moves.
                         if root.wide : Text {
-                            text: root.mock ? @tr("Simulation · No traffic") : root.android && root.device-active ? "" : @tr("SOCKS · {}", root.local-proxy);
+                            text: root.proxy-caption;
                             color: root.muted; font-size: 13px; height: 28px; vertical-alignment: center;
                             opacity: root.phase != Phase.idle ? 1 : 0;
                             animate opacity { duration: 180ms * Metrics.motion-scale; }
@@ -1246,7 +1285,7 @@ export component Desktop inherits Window {
                                 }
                             }
                             Text {
-                                text: root.mock ? @tr("Simulation · No traffic") : root.android && root.device-active ? "" : @tr("SOCKS · {}", root.local-proxy);
+                                text: root.proxy-caption;
                                 color: root.muted; font-size: 13px; vertical-alignment: center;
                                 opacity: root.waiting && root.phase != Phase.idle ? 1 : 0;
                             }
@@ -1299,20 +1338,28 @@ export component Desktop inherits Window {
                         text: @tr("Could not download the CF domain list. The proxy works without it and will try again.");
                         color: root.muted; wrap: word-wrap;
                     }
-                    if !root.mock && !root.safe : Action {
+                    if !root.mock && !root.safe && !root.tg-pending : Action {
                         label: root.tg-expanded ? @tr("Hide advanced") : @tr("Advanced");
                         ink: root.muted; enabled: !root.tool-busy;
                         activate => {
-                            root.tg-expanded = !root.tg-expanded;
-                            root.tg-confirm = false;
-                            root.reset-telegram();
+                            root.toggle-telegram-form();
                         }
                     }
                     if root.tg-expanded && root.tg : Text {
                         text: @tr("Stop the proxy to change its settings or key.");
                         color: root.muted; wrap: word-wrap;
                     }
-                    if root.tg-expanded && !root.tg && !root.tg-confirm : VerticalLayout {
+                    if root.tg-expanded && root.tg-dirty : Text {
+                        text: @tr("Save or discard your changes before starting the proxy.");
+                        color: root.muted; wrap: word-wrap;
+                    }
+                    if root.tg-pending : VerticalLayout {
+                        spacing: 8px;
+                        Action { label: @tr("Save proxy settings"); ink: root.highlight; enabled: !root.tool-busy; activate => { root.submit-telegram(); } }
+                        Action { label: @tr("Discard changes"); ink: root.danger; enabled: !root.tool-busy; activate => { root.discard-telegram(); } }
+                        Action { label: @tr("Keep editing"); ink: root.ink; enabled: !root.tool-busy; activate => { root.edit-telegram(); } }
+                    }
+                    if root.tg-expanded && !root.tg && !root.tg-confirm && !root.tg-pending : VerticalLayout {
                         spacing: 8px;
                         HorizontalLayout {
                             spacing: 8px;
@@ -1367,10 +1414,7 @@ export component Desktop inherits Window {
                             label: @tr("Save proxy settings"); ink: root.highlight; outlined: self.enabled;
                             enabled: !root.tool-busy && root.tg-dirty;
                             activate => {
-                                root.save-telegram({
-                                    port: root.tg-port, listen: root.tg-listen, node: root.tg-node, tls: root.tg-tls,
-                                    workers: root.tg-workers, domains: root.tg-domains, refresh: root.tg-refresh, tcp: root.tg-tcp,
-                                });
+                                root.submit-telegram();
                             }
                         }
                         Action {
@@ -2176,8 +2220,8 @@ export component Desktop inherits Window {
             if root.loading : Text {
                 text: @tr("Working…"); color: root.highlight; font-size: 13px;
             }
-            if root.feed-sent && !root.loading && root.notice != Notice.none : Text {
-                text: root.notice-text; color: root.danger; wrap: word-wrap; font-size: 13px;
+            if root.feed-sent && !root.loading && root.feed-result != Notice.none : Text {
+                text: root.feed-text; color: root.danger; wrap: word-wrap; font-size: 13px;
             }
             HorizontalLayout {
                 spacing: 8px;
@@ -2304,7 +2348,8 @@ export component Desktop inherits Window {
     }
     // Sheet for .bydlo export and import (ADR-0014).
     if root.transfer-step != 0 : transfer-box := Modal {
-        open: root.dialog-open; surface: root.sheet-color; line: root.line; limit: 440px; gap: 12px;
+        open: root.dialog-open; surface: root.sheet-color; line: root.line; limit: 440px; gap: self.compact ? 3px : 12px;
+        property <bool> compact: root.transfer-step == 1 && root.height < 520px;
         step: root.transfer-step;
         busy: root.transfer-busy;
         cancel => {
@@ -2315,12 +2360,13 @@ export component Desktop inherits Window {
         property <bool> exporting: root.transfer-step == 1;
         property <bool> strong: first.text.character-count >= 8;
         property <bool> matching: !self.exporting || first.text == second.text;
-        Text {
+        if !transfer-box.compact : Text {
             text: root.transfer-step == 1 ? @tr("Export profiles") : @tr("Import profiles");
             color: root.ink; font-size: 16px; font-weight: 600;
         }
         if root.transfer-step == 1 : Text {
-            text: @tr("The file contains every profile with its keys and passwords, the subscription addresses and the exclusions. Anyone who has the file and its password can use them. Keep the password separate from the file.");
+            text: transfer-box.compact ? @tr("The file holds access keys. Keep the password separate.")
+                : @tr("The file contains every profile with its keys and passwords, the subscription addresses and the exclusions. Anyone who has the file and its password can use them. Keep the password separate from the file.");
             color: root.muted; wrap: word-wrap; font-size: 13px;
         }
         if root.transfer-step == 2 : Text {
@@ -2352,7 +2398,7 @@ export component Desktop inherits Window {
             color: root.danger; wrap: word-wrap; font-size: 13px;
         }
         if root.transfer-step == 3 : Text {
-            text: root.transfer-preview.length == 0 ? @tr("The file has no profiles.")
+            text: root.transfer-preview.length == 0 ? (root.transfer-has-appearance ? @tr("Only the theme and accent can be imported.") : @tr("The file has no profiles."))
                 : @tr("Profiles in the file: {}. Existing profiles, subscriptions and exclusions are kept; identical ones are skipped.", root.transfer-count);
             color: root.muted; wrap: word-wrap; font-size: 13px;
         }
@@ -2385,6 +2431,15 @@ export component Desktop inherits Window {
         if root.transfer-busy : Text {
             text: @tr("Working…"); color: root.highlight; font-size: 13px;
         }
+        function share-file() {
+            root.share-transfer(first.text, appearance.checked);
+            first.text = ""; second.text = ""; appearance.checked = false;
+        }
+        if root.transfer-step == 1 && root.share-available && root.width < 390px : Action {
+            ink: root.highlight; label: @tr("Share…");
+            enabled: !root.transfer-busy && transfer-box.strong && transfer-box.matching;
+            activate => { transfer-box.share-file(); }
+        }
         HorizontalLayout {
             spacing: 8px; alignment: end;
             Action {
@@ -2392,19 +2447,16 @@ export component Desktop inherits Window {
                 enabled: !root.transfer-busy;
                 activate => { transfer-box.cancel(); }
             }
-            if root.transfer-step == 1 && root.share-available : Action {
+            if root.transfer-step == 1 && root.share-available && root.width >= 390px : Action {
                 width: 100px; ink: root.highlight; label: @tr("Share…");
                 enabled: !root.transfer-busy && transfer-box.strong && transfer-box.matching;
-                activate => {
-                    root.share-transfer(first.text, appearance.checked);
-                    first.text = ""; second.text = ""; appearance.checked = false;
-                }
+                activate => { transfer-box.share-file(); }
             }
             Action {
                 width: root.share-available ? 116px : 130px; ink: root.highlight; outlined: self.enabled;
                 label: root.transfer-step == 1 ? @tr("Export…") : root.transfer-step == 2 ? @tr("Open") : @tr("Import");
                 enabled: !root.transfer-busy && (root.transfer-step == 1 ? transfer-box.strong && transfer-box.matching
-                    : root.transfer-step == 2 ? first.text != "" : root.transfer-preview.length > 0 && !root.transfer-blocked);
+                    : root.transfer-step == 2 ? first.text != "" : root.can-apply-transfer(appearance.checked));
                 activate => {
                     if root.transfer-step == 1 {
                         root.export-transfer(first.text, appearance.checked);

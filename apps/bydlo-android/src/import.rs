@@ -132,7 +132,12 @@ impl Importer {
                 ui.set_loading(false);
                 match result {
                     Ok(added) => {
-                        ui.show_profiles(&added.profiles, added.index);
+                        let Some(index) = added.index else {
+                            ui.show_import_report(&added.report);
+                            ui.set_notice(Notice::ImportReport);
+                            return;
+                        };
+                        ui.show_profiles(&added.profiles, index);
                         *saved.borrow_mut() = added.profiles;
                         if active.is_none() {
                             ui.invoke_profile_selected(ui.get_selected());
@@ -156,7 +161,7 @@ fn parse(opened: Opened) -> Result<Parsed, Notice> {
     if bytes.len() > IMPORT_BYTES {
         return Err(Notice::ReadFailed);
     }
-    if opened.kind == Kind::Image {
+    if opened.kind == Kind::Image || import::is_qr_image_format(&bytes) {
         return import::parse_qr_image(&bytes)
             .map(Parsed::Ready)
             .map_err(|e| {
@@ -174,6 +179,7 @@ fn parse(opened: Opened) -> Result<Parsed, Notice> {
     });
     import::parse_text(text, name).map_err(|error| match error {
         Error::UnsupportedOptions => Notice::UnsupportedOptions,
+        Error::AmneziaKey => Notice::AmneziaKey,
         Error::Links => Notice::InvalidSubscription,
         Error::AmneziaWg => Notice::AwgRejected,
         Error::OpenVpn => Notice::OpenvpnRejected,
@@ -214,6 +220,13 @@ pub(crate) mod tests {
             Ok(Parsed::Login(_, None))
         ));
         let failed = |kind, text: &str| parse(content(kind, None, text)).err();
+        for kind in [Kind::Config, Kind::Image] {
+            for bytes in [b"\x89PNG\r\n\x1a\n".as_slice(), &[0xff, 0xd8, 0xff]] {
+                let mut file = content(kind, None, "");
+                file.bytes = bytes.to_vec();
+                assert_eq!(parse(file).err(), Some(Notice::InvalidQr));
+            }
+        }
         let hook = format!("{conf}PostUp=x\n");
         assert_eq!(failed(Kind::Config, &hook), Some(Notice::AwgRejected));
         assert_eq!(

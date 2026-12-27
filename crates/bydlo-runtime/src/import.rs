@@ -7,14 +7,12 @@ use crate::{
 use bydlo_core::{
     config_import::{Warning, clash},
     custom,
-    generate::amneziawg_conf,
     import::SkippedLine,
-    profile::{Credentials, ImportedProfile, Profile, Protocol, Secret},
     tunnel_import::{Invalid, WireGuard, wireguard, wireguard_link},
 };
 pub use bydlo_core::{
     generate::Error as ConfigError,
-    import::{ImportError, Subscription, parse_qr_image, parse_subscription},
+    import::{ImportError, Subscription, is_qr_image_format, parse_qr_image, parse_subscription},
     openvpn,
 };
 use thiserror::Error;
@@ -23,6 +21,8 @@ use thiserror::Error;
 pub enum Error {
     #[error("no supported links or subscription")]
     Links,
+    #[error("export a .conf file from AmneziaVPN")]
+    AmneziaKey,
     #[error("unsupported profile options")]
     UnsupportedOptions,
     #[error("invalid or unsupported AmneziaWG configuration")]
@@ -49,6 +49,13 @@ pub fn unsupported_options(error: &ImportError) -> bool {
 pub fn parse_text(text: &str, name: Option<String>) -> Result<Parsed, Error> {
     let config = text.trim_start_matches('\u{feff}');
     let trimmed = config.trim();
+    if !trimmed.contains(['\n', '\r'])
+        && trimmed
+            .split_once("://")
+            .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("vpn"))
+    {
+        return Err(Error::AmneziaKey);
+    }
     if !trimmed.contains(['\n', '\r'])
         && trimmed
             .split_once("://")
@@ -154,8 +161,8 @@ impl ImportReport {
 #[allow(missing_debug_implementations)]
 pub struct Added {
     pub profiles: Profiles,
-    /// The profile to select: the first new one, or `active`.
-    pub index: usize,
+    /// The profile to select: the first new one, or the active one. None for a report without changes.
+    pub index: Option<usize>,
     pub report: ImportReport,
 }
 
@@ -169,17 +176,29 @@ pub fn add(
 ) -> Result<Added, ProfileError> {
     let mut report = ImportReport::of(&data);
     let count = data.profiles.len();
-    let first = if let Some(store) = store {
-        let (saved, index) = profiles.import(store, data, active)?;
-        profiles = saved;
-        index
+    let result = if let Some(store) = store {
+        profiles.import(store, data, active).map(|(saved, index)| {
+            profiles = saved;
+            index
+        })
     } else {
-        profiles.append(data)?
+        profiles.append(data)
+    };
+    let first = match result {
+        Err(ProfileError::Duplicate) if report.incomplete() => {
+            report.duplicates = count;
+            return Ok(Added {
+                profiles,
+                index: None,
+                report,
+            });
+        }
+        other => other?,
     };
     report.duplicates = count.saturating_sub(profiles.labels().len() - first);
     Ok(Added {
         report,
-        index: active.unwrap_or(first),
+        index: Some(active.unwrap_or(first)),
         profiles,
     })
 }
@@ -224,21 +243,8 @@ pub fn amneziawg_import(text: &str, name: Option<String>) -> Result<Subscription
 }
 
 fn device_profile(wg: WireGuard, name: Option<String>) -> Result<Subscription, Invalid> {
-    let (host, port) = wg.peers.first().ok_or(Invalid(1))?.endpoint.clone();
     Ok(Subscription {
-        profiles: vec![ImportedProfile {
-            profile: Profile {
-                name,
-                host,
-                port,
-                protocol: Protocol::AmneziaWg,
-                transport: None,
-                security: None,
-                server_name: None,
-            },
-            credentials: Credentials::AmneziaWg(amneziawg_conf(&wg)),
-            options: Secret::new(Vec::new()),
-        }],
+        profiles: vec![wg.into_profile(name)?],
         skipped: Vec::new(),
         clash_warnings: Vec::new(),
     })
@@ -270,6 +276,33 @@ pub fn openvpn_import(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duplicates_keep_skipped_counts() {
+        let link = "socks://example.org:1080";
+        let saved = add(
+            Profiles::default(),
+            None,
+            parse_subscription(link).unwrap(),
+            None,
+        )
+        .unwrap();
+        let data = parse_subscription(&format!("{link}\nbroken")).unwrap();
+        let result = add(saved.profiles, None, data, Some(0)).unwrap();
+        assert_eq!(
+            (
+                result.report.invalid,
+                result.report.duplicates,
+                result.index
+            ),
+            (1, 1, None)
+        );
+        assert_eq!(result.profiles.labels().len(), 1);
+        assert!(matches!(
+            parse_text("vpn://example", None),
+            Err(Error::AmneziaKey)
+        ));
+    }
 
     #[test]
     fn clash_flow_keys_can_appear_in_either_order() {

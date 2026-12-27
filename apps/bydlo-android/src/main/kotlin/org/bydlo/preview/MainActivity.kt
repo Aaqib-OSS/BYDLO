@@ -40,6 +40,12 @@ class MainActivity : NativeActivity() {
             Os.setenv("BYDLO_SAFE_DEV", "1", true)
             Os.setenv("BYDLO_MOCK", "1", true)
         }
+        // Protect the task preview before NativeActivity can draw a profile QR.
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            setRecentsScreenshotEnabled(false)
+        } else {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        }
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) received(intent)
     }

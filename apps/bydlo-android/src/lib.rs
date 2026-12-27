@@ -31,6 +31,9 @@ extern "system" fn Java_org_bydlo_preview_Native_windowVisible<'l>(
     visible: jni::sys::jboolean,
 ) {
     polls::set_visible(visible);
+    if !visible {
+        let _ = slint::invoke_from_event_loop(hide_shared_key);
+    }
 }
 
 /// Set while Android replaces the window, see `Native.kt`.
@@ -152,9 +155,24 @@ fn storage(
     Some((profiles, [timer, schedule]))
 }
 
+thread_local! {
+    static WINDOW: std::cell::RefCell<slint::Weak<Desktop>> = Default::default();
+}
+
+#[cfg(any(test, target_os = "android"))]
+fn hide_shared_key() {
+    WINDOW.with_borrow(|weak| {
+        if let Some(ui) = weak.upgrade() {
+            ui.set_sharing(-1);
+            ui.forget_shared_image();
+        }
+    });
+}
+
 /// The window. In Mock Mode the connect button only simulates a connection.
 fn window(policy: SafetyPolicy) -> Result<Desktop, slint::PlatformError> {
     let ui = Desktop::new()?;
+    WINDOW.with_borrow_mut(|weak| *weak = ui.as_weak());
     let mock = policy.engine_mode() == EngineMode::Mock;
     ui.set_android(true);
     ui.set_device_mode_available(true);
@@ -289,6 +307,11 @@ mod tests {
         platform();
         // Outside Mock Mode nothing is simulated and there is no profile to connect.
         let ui = window(SafetyPolicy::from_sources(|_| None, [] as [&str; 0])).unwrap();
+        ui.set_sharing(0);
+        ui.set_share_picture(true);
+        hide_shared_key();
+        assert_eq!(ui.get_sharing(), -1);
+        assert!(!ui.get_share_picture());
         assert!(!ui.get_mock() && !ui.get_can_toggle());
         assert!(ui.get_zap_supported() && !ui.get_zap());
         assert_eq!(ui.get_zap_strategies().row_data(0).unwrap(), "auto");

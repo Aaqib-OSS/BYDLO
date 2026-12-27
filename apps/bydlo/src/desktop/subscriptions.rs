@@ -109,6 +109,7 @@ impl Subscriptions {
             ) {
                 ui.set_notice(Notice::None);
             }
+            ui.set_feed_result(Notice::None);
             let chosen = index < 0;
             let change = match usize::try_from(index) {
                 Err(_) => Change::add(&name, &url),
@@ -148,6 +149,9 @@ impl Subscriptions {
                     Some(Err(error)) => ui.subscription_error(error),
                     None => Notice::ProfileStorageFailed,
                 };
+                if chosen {
+                    ui.set_feed_result(notice);
+                }
                 // A session may have failed during the download.
                 if !ui.get_connection_error() && ui.get_notice() != Notice::PreferencesSaveFailed {
                     ui.set_notice(notice);
@@ -156,7 +160,10 @@ impl Subscriptions {
         );
         if !started {
             ui.set_loading(false);
-            ui.set_notice(Notice::ProfileStorageFailed);
+            ui.set_feed_result(Notice::ProfileStorageFailed);
+            if !ui.get_connection_error() && ui.get_notice() != Notice::PreferencesSaveFailed {
+                ui.set_notice(Notice::ProfileStorageFailed);
+            }
         }
     }
 

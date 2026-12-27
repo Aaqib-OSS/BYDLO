@@ -139,6 +139,7 @@ fn qr_image() {
     for fmt in [image::ImageFormat::Png, image::ImageFormat::Jpeg] {
         let mut bytes = std::io::Cursor::new(Vec::new());
         img.write_to(&mut bytes, fmt).unwrap();
+        assert!(bydlo_core::import::is_qr_image_format(bytes.get_ref()));
         let sub = parse_qr_image(bytes.get_ref()).unwrap();
         assert_eq!(sub.profiles[0].profile.host, "example.org");
     }
@@ -637,4 +638,35 @@ fn options_that_say_nothing_are_ignored() {
     // An empty value never turns off the TLS of an `https` proxy.
     let https = parse_link("https://example.org:443?security=").unwrap();
     assert_eq!(https.profile.security.as_deref(), Some("tls"));
+}
+
+#[test]
+fn quic_ignores_panel_fingerprints_and_vision_requires_security() {
+    for link in [
+        "hy2://sample@example.org:443?fp=chrome",
+        "tuic://12345678-1234-4123-8123-123456789abc:sample@example.org:443?fp=chrome",
+    ] {
+        let config = generate(
+            Engine::SingBox,
+            &parse_link(link).unwrap(),
+            Mode::Tun,
+            Routing::All,
+        )
+        .unwrap();
+        assert!(!config.expose().contains("utls"));
+    }
+    for suffix in ["", "&security=none"] {
+        let link = format!(
+            "vless://12345678-1234-4123-8123-123456789abc@example.org:443?flow=xtls-rprx-vision{suffix}"
+        );
+        for engine in [Engine::SingBox, Engine::Xray] {
+            assert!(
+                generate(engine, &parse_link(&link).unwrap(), Mode::Tun, Routing::All).is_err()
+            );
+        }
+        let batch =
+            bydlo_core::import::parse_subscription(&format!("{link}\nsocks://example.org:1080"))
+                .unwrap();
+        assert_eq!((batch.profiles.len(), batch.skipped.len()), (1, 1));
+    }
 }

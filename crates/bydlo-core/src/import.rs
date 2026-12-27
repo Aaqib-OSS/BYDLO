@@ -300,6 +300,12 @@ pub fn parse_link(input: &str) -> Result<ImportedProfile> {
         .split_once('#')
         .map_or((body, None), |(b, n)| (b, Some(n)));
     match scheme.as_str() {
+        "wireguard" => {
+            let name = name.map(label).filter(|s| !s.trim().is_empty());
+            return crate::tunnel_import::wireguard_link(input)
+                .and_then(|wg| wg.into_profile(name))
+                .map_err(|_| E::Link);
+        }
         "vmess" => {
             let mut result = vmess(body)?;
             if let Some(name) = name {
@@ -417,10 +423,15 @@ pub fn parse_subscription(input: &str) -> Result<Subscription> {
             continue;
         }
         match parse_link(line) {
-            Ok(profile) if !crate::generate::supports_link(&profile) => skipped.push(SkippedLine {
-                number: i + 1,
-                error: E::UnsupportedOptions,
-            }),
+            Ok(profile)
+                if profile.profile.protocol != Protocol::AmneziaWg
+                    && !crate::generate::supports_link(&profile) =>
+            {
+                skipped.push(SkippedLine {
+                    number: i + 1,
+                    error: E::UnsupportedOptions,
+                })
+            }
             Ok(profile) => profiles.push(profile),
             Err(error) => skipped.push(SkippedLine {
                 number: i + 1,
@@ -440,6 +451,11 @@ pub fn parse_subscription(input: &str) -> Result<Subscription> {
         skipped,
         clash_warnings: Vec::new(),
     })
+}
+
+/// Detect shared images even when the document provider gives no specific MIME type.
+pub fn is_qr_image_format(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\x89PNG\r\n\x1a\n") || bytes.starts_with(&[0xff, 0xd8, 0xff])
 }
 
 /// Bound both the compressed input and the decoded raster before QR detection.
