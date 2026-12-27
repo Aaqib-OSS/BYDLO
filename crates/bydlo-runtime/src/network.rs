@@ -251,6 +251,8 @@ impl<T: Transport> Client<T> {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct Https {
+    #[cfg(target_os = "android")]
+    proxy: Option<u16>,
     #[cfg(not(target_os = "android"))]
     client: reqwest::blocking::Client,
 }
@@ -274,6 +276,31 @@ pub(crate) fn android_peer(policy: SafetyPolicy, host: &str) -> Option<std::net:
 }
 
 impl Client<Https> {
+    /// Configure only the worker's clone. Never fall back to a direct connection.
+    pub fn use_local_proxy(&mut self, port: u16) -> Result<(), RequestError> {
+        if port == 0 {
+            return Err(RequestError::Failed);
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let route = reqwest::Proxy::https(format!("http://127.0.0.1:{port}"))
+                .map_err(|_| RequestError::Failed)?;
+            self.transport.client = reqwest::blocking::Client::builder()
+                .no_proxy()
+                .proxy(route)
+                .https_only(true)
+                .redirect(reqwest::redirect::Policy::none())
+                .user_agent(concat!("BYDLO/", env!("CARGO_PKG_VERSION")))
+                .build()
+                .map_err(|_| RequestError::Failed)?;
+        }
+        #[cfg(target_os = "android")]
+        {
+            self.transport.proxy = Some(port);
+        }
+        Ok(())
+    }
+
     pub fn online(policy: SafetyPolicy) -> Result<Self, RequestError> {
         let policy = policy.with_process();
         if policy.is_safe_dev() || policy.engine_mode() == EngineMode::Mock {
@@ -288,6 +315,8 @@ impl Client<Https> {
             .map_err(|_| RequestError::Failed)?;
         #[cfg_attr(not(target_os = "android"), allow(unused_mut))]
         let mut client = Self::new(Https {
+            #[cfg(target_os = "android")]
+            proxy: None,
             #[cfg(not(target_os = "android"))]
             client,
         });
@@ -307,7 +336,7 @@ impl Transport for Https {
         limit: usize,
     ) -> Result<Result<Vec<u8>, String>, RequestError> {
         #[cfg(target_os = "android")]
-        let (status, body) = bydlo_platform::android::https_get(url.as_str(), limit)
+        let (status, body) = bydlo_platform::android::https_get(url.as_str(), limit, self.proxy)
             .map_err(|_| RequestError::Failed)?;
         #[cfg(not(target_os = "android"))]
         let (status, body) = {
@@ -339,7 +368,7 @@ impl Transport for Https {
 
     #[cfg(target_os = "android")]
     fn get(&mut self, url: &Url, limit: usize) -> Result<Vec<u8>, RequestError> {
-        let (status, body) = bydlo_platform::android::https_get(url.as_str(), limit)
+        let (status, body) = bydlo_platform::android::https_get(url.as_str(), limit, self.proxy)
             .map_err(|_| RequestError::Failed)?;
         checked(status, body, limit)
     }

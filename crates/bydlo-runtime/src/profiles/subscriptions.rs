@@ -494,7 +494,7 @@ impl Profiles {
                 .updated
                 .as_ref()
                 .map_or(self, |(profiles, _)| profiles);
-            // A refresh moves its subscription to the end of the list.
+            // The vault appends each new revision even when its visible rows stay in place.
             let Some(feed) = current.subscription_names().position(|n| n == name) else {
                 continue;
             };
@@ -548,6 +548,32 @@ mod tests {
                 .map(|s| s.as_bytes().to_vec())
                 .ok_or(RequestError::Failed)
         }
+    }
+
+    #[test]
+    fn unnamed_subscription_keeps_the_active_server_during_manual_refresh() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().into());
+        let keys = Keys::default();
+        let mut client = Client::new(Fake(Some(NEW)));
+        let (original, _) = Profiles::default()
+            .change_with(&store, &keys, Some(&mut client), Change::add("", URL))
+            .unwrap();
+        assert_eq!(original.source_name(0), "example.org");
+        let mut other = Client::new(Fake(Some(MANUAL)));
+        assert!(matches!(
+            original.change_with(&store, &keys, Some(&mut other), Change::RefreshActive(0, 0)),
+            Err(Error::Storage(ProfileError::Active))
+        ));
+        let (_, index) = original
+            .change_with(
+                &store,
+                &keys,
+                Some(&mut client),
+                Change::RefreshActive(0, 0),
+            )
+            .unwrap();
+        assert_eq!(index, 0);
     }
 
     #[test]

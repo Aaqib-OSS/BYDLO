@@ -89,10 +89,13 @@ class MainActivity : NativeActivity() {
     fun httpsGet(request: ByteArray): ByteArray {
         val limit = java.nio.ByteBuffer.wrap(request).int
         require(limit in 0 until Int.MAX_VALUE)
-        val address = String(request, 4, request.size - 4, Charsets.UTF_8)
+        val port = java.nio.ByteBuffer.wrap(request).getShort(4).toInt() and 0xffff
+        val address = String(request, 6, request.size - 6, Charsets.UTF_8)
         val url = java.net.URL(address)
         require(url.protocol == "https" && url.userInfo == null)
-        val connection = url.openConnection() as javax.net.ssl.HttpsURLConnection
+        val connection = (if (port == 0) url.openConnection() else
+            url.openConnection(java.net.Proxy(java.net.Proxy.Type.HTTP, java.net.InetSocketAddress("127.0.0.1", port)))
+        ) as javax.net.ssl.HttpsURLConnection
         try {
             connection.instanceFollowRedirects = false
             connection.useCaches = false

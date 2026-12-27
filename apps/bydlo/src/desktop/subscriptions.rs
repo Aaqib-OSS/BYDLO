@@ -130,14 +130,28 @@ impl Subscriptions {
     }
 
     fn change(&self, ui: &Desktop, change: Change, chosen: bool) {
-        let connected = ui.get_phase() == Phase::Connected;
         let profiles = (self.current)();
+        let connected = ui.get_phase() == Phase::Connected;
+        let proxy =
+            (connected && !ui.get_device_active()).then(|| ui.get_local_proxy().to_string());
         let (store, mut client) = (self.store.clone(), self.client.clone());
         let replace = self.replace.clone();
         ui.set_loading(true);
         let started = background(
             ui,
-            move || profiles.change_subscription(&store, client.as_mut(), change),
+            move || {
+                if let Some(address) = proxy {
+                    let socket = address
+                        .parse::<std::net::SocketAddrV4>()
+                        .map_err(|_| Error::Offline)?;
+                    client
+                        .as_mut()
+                        .ok_or(Error::Offline)?
+                        .use_local_proxy(socket.port())
+                        .map_err(|_| Error::Offline)?;
+                }
+                profiles.change_subscription(&store, client.as_mut(), change)
+            },
             move |ui, result| {
                 ui.set_loading(false);
                 let notice = match result {
