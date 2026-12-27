@@ -8,15 +8,16 @@ import android.app.Service
 import android.content.Intent
 import android.graphics.drawable.Icon
 import android.os.IBinder
-import java.util.concurrent.atomic.AtomicInteger
+import android.os.Handler
+import android.os.Looper
 
 /**
  * Keeps the process in the foreground while a local proxy runs, also with a closed window. Only
  * the open window starts it, and Android never restarts it on its own.
  */
 abstract class LocalService(private val id: Int, private val channel: String) : Service() {
-    private val workers = AtomicInteger()
-    @Volatile private var latest = 0
+    private val main = Handler(Looper.getMainLooper())
+    private val workers = ProxyWorkers { stopSelf(it) }
 
     /** Blocks until the proxy has ended and its port is free. Returns at once if none waits. */
     protected abstract fun serve()
@@ -29,7 +30,6 @@ abstract class LocalService(private val id: Int, private val channel: String) : 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        latest = startId
         if (BuildConfig.MOCK) {
             stopSelf(startId)
             return START_NOT_STICKY
@@ -37,28 +37,31 @@ abstract class LocalService(private val id: Int, private val channel: String) : 
         if (intent?.action == STOP) {
             end(false)
             // Otherwise the worker below ends the service when the port is free.
-            if (workers.get() == 0) stopSelf(startId)
+            workers.requestStop(startId)
             return START_NOT_STICKY
         }
         try {
             startForeground(id, starting())
         } catch (e: RuntimeException) {
             end(true)
-            if (workers.get() == 0) stopSelf(startId)
+            workers.requestStop(startId)
             return START_NOT_STICKY
         }
-        workers.incrementAndGet()
+        workers.start(startId)
         Thread({
-            serve()
-            // A newer start keeps the service: it has its own worker or a newer number.
-            if (workers.decrementAndGet() == 0) stopSelf(latest)
+            try {
+                serve()
+            } finally {
+                // Serialize the last-worker check and stopSelf with onStartCommand.
+                main.post { workers.finished() }
+            }
         }, "bydlo-proxy").start()
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
         // After its own end a new start may already wait for the next service.
-        if (workers.get() > 0) end(false)
+        if (workers.running) end(false)
         super.onDestroy()
     }
 

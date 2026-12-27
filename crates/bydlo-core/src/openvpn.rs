@@ -643,6 +643,13 @@ impl Config {
         Ok(())
     }
 
+    /// Only the first remote is public, including before login.
+    pub fn first_host(&self) -> &str {
+        self.remotes
+            .first()
+            .map_or("", |remote| remote.host.as_str())
+    }
+
     /// Profile for storage: only the first remote is public, everything else stays secret.
     pub fn into_profile(self, name: Option<String>) -> Result<ImportedProfile, Error> {
         let first = self.remotes.first().ok_or(Error::Missing("remote"))?;

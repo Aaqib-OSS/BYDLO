@@ -47,8 +47,7 @@ impl<R: FnMut(&[&str], &str) -> io::Result<String>> Pf<R> {
         let token = token(&enabled).ok_or(io::ErrorKind::InvalidData)?;
         let result = fs::write(dir.join(TOKEN), token)
             .and_then(|()| (self.0)(&["-a", ANCHOR, "-f", "-"], rules).map(drop));
-        if result.is_err() {
-            let _ = (self.0)(&["-X", token], "");
+        if result.is_err() && (self.0)(&["-X", token], "").is_ok() {
             let _ = fs::remove_file(dir.join(TOKEN));
         }
         result
@@ -69,9 +68,8 @@ impl<R: FnMut(&[&str], &str) -> io::Result<String>> Pf<R> {
         };
         if let Err(error) = (self.0)(&["-X", &token], "") {
             // After a restart the reference does not exist any more.
-            let held = (self.0)(&["-s", "References"], "")
-                .is_ok_and(|list| list.split_whitespace().any(|word| word == token));
-            if held {
+            let list = (self.0)(&["-s", "References"], "")?;
+            if list.split_whitespace().any(|word| word == token) {
                 return Err(error);
             }
         }
@@ -201,6 +199,17 @@ mod tests {
             assert!(remove(&mut fake, dir.path()).is_err());
             assert!(dir.path().join(TOKEN).exists());
         }
+        fake.fail = None;
+        let result = Pf(|args: &[&str], input: &str| match args {
+            ["-X", _] | ["-s", "References"] => Err(io::ErrorKind::Other.into()),
+            _ => fake.run(args, input),
+        })
+        .remove(dir.path());
+        assert!(result.is_err());
+        assert!(dir.path().join(TOKEN).exists());
+        remove(&mut fake, dir.path()).unwrap();
+        assert_eq!(fake.references, ["77"]);
+        install(&mut fake, dir.path()).unwrap();
         // The restarted computer has neither the rules nor the references.
         fake.fail = None;
         fake.references.clear();

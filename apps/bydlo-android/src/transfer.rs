@@ -191,9 +191,10 @@ pub(crate) fn bind(
             let docs = docs.clone();
             let state = state.clone();
             ui.set_transfer_busy(true);
+            let settings = ui.prefs();
             background(
                 ui,
-                move || transfer::seal(&store, &password, appearance),
+                move || transfer::seal_current(&store, &password, appearance, &settings),
                 move |ui, result| match result {
                     Ok((bytes, _)) => {
                         let bytes = Zeroizing::new(bytes);

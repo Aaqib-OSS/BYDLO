@@ -66,7 +66,10 @@ pub(crate) mod tests {
         assert!(ui.get_device_mode());
         ui.set_device_mode(false);
         ui.set_sing_enabled(false);
-        ui.set_excluded_apps("org.example.reader".into());
+        ui.invoke_edit_packages("org.example.reader".into(), true);
+        ui.invoke_edit_packages("unfinished".into(), false);
+        assert!(ui.get_invalid_packages());
+        assert_eq!(ui.get_excluded_apps(), "org.example.reader");
         ui.set_theme(2);
         ui.set_except_ru(true);
         ui.invoke_select_language(super::super::generated::Language::En);
@@ -106,9 +109,16 @@ pub(crate) mod tests {
             crate::generated::StorageState::Backup
         );
         assert_eq!(std::fs::read(&path).unwrap(), b"broken");
+        ui.set_draft_port("2080".into());
+        ui.invoke_save_network();
+        assert_ne!(ui.get_notice(), Notice::NetworkSaved);
+        assert_eq!(std::fs::read(&path).unwrap(), b"broken");
         store.restore_backup().unwrap();
         assert!(ui.show_restored_settings(&store.settings().unwrap()));
         assert_eq!(ui.prefs(), saved);
+        ui.set_draft_port("2080".into());
+        ui.invoke_save_network();
+        assert_eq!(ui.get_notice(), Notice::NetworkSaved);
         ui.set_theme(1);
         saver.finish(&ui);
         assert_eq!(store.settings().unwrap().theme, Theme::Light);

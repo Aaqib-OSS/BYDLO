@@ -41,7 +41,7 @@ fn scheduler() -> SharedSchedule {
     SharedSchedule::default()
 }
 
-struct Reservation(SharedSchedule);
+struct Reservation(SharedSchedule, Schedule);
 
 impl Reservation {
     fn claim(shared: &SharedSchedule, now: Instant) -> Option<Self> {
@@ -50,12 +50,16 @@ impl Reservation {
             return None;
         }
         state.busy = true;
-        Some(Self(shared.clone()))
+        Some(Self(shared.clone(), state.schedule.clone()))
     }
 
-    fn finish(self, success: bool, changed: bool, now: Instant) -> u64 {
+    fn finish(self, round: Option<&Round>, changed: bool, now: Instant) -> u64 {
         let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        state.schedule.finished(success, now);
+        if let Some(round) = round {
+            state.schedule.record(round, now);
+        } else {
+            state.schedule.finished(true, now);
+        }
         if changed {
             state.revision = state.revision.wrapping_add(1);
         }
@@ -133,7 +137,13 @@ impl Subscriptions {
                 let notice = match result {
                     Some(Ok(changed)) => {
                         ui.show_import_report(&changed.report);
+                        let previous = usize::try_from(ui.get_selected()).ok();
                         ui.show_profiles(&changed.profiles, changed.index);
+                        if !chosen {
+                            let next =
+                                previous.and_then(|i| changed.positions.get(i).copied().flatten());
+                            ui.set_selected(next.map_or(-1, |i| i as i32));
+                        }
                         replace(changed.profiles);
                         if chosen {
                             // An error keeps the dialog open with the typed name and address.
@@ -240,9 +250,10 @@ impl Subscriptions {
             let started = background(
                 ui,
                 move || {
-                    let round = profiles.refresh_scheduled(&store, &mut client, active);
+                    let round =
+                        profiles.refresh_due(&store, &mut client, active, &reservation.1, now);
                     let generation =
-                        reservation.finish(round.success, round.updated.is_some(), Instant::now());
+                        reservation.finish(Some(&round), round.updated.is_some(), Instant::now());
                     (round, generation)
                 },
                 move |ui, result: Option<(Round, u64)>| {
@@ -449,7 +460,7 @@ fn reopening_a_window_does_not_restart_a_download_or_its_deadline() {
     };
     drop(schedule);
     assert!(Reservation::claim(&reopened, due).is_none());
-    assert_eq!(worker.finish(true, true, due), 1);
+    assert_eq!(worker.finish(None, true, due), 1);
     assert!(Reservation::claim(&reopened, due + std::time::Duration::from_secs(60)).is_none());
     assert!(
         Reservation::claim(&reopened, due + std::time::Duration::from_secs(12 * 3600)).is_some()

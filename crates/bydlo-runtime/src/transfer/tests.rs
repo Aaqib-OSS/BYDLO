@@ -284,6 +284,32 @@ fn subscriptions_move_with_their_addresses_and_replace_nothing() {
     let saved = Profiles::load_with(&store2, &keys2).unwrap();
     assert!(saved.items().eq(again.profiles.items()));
     assert_eq!(saved.subscription_names().count(), 2);
+    let newer = || {
+        contents(vec![feed(
+            "Provider",
+            ADDRESS,
+            "socks://new.example.org:1080#New",
+        )])
+    };
+    let extra = apply_with(&store2, &keys2, &saved, newer(), None).unwrap();
+    assert_eq!(extra.added, 1);
+    assert_eq!(
+        extra.profiles.subscription_sizes().collect::<Vec<_>>(),
+        [1, 2]
+    );
+    assert!(
+        extra
+            .profiles
+            .items()
+            .take(saved.items().count())
+            .eq(saved.items())
+    );
+    assert_eq!(
+        apply_with(&store2, &keys2, &extra.profiles, newer(), None)
+            .unwrap()
+            .added,
+        0
+    );
 }
 
 #[test]
@@ -307,6 +333,20 @@ fn exclusions_are_added_to_the_lists_of_the_platform() {
     export_with(&store, &keys, &file, &password(PASSWORD), false).unwrap();
     let moved = open(&file, &password(PASSWORD)).unwrap().exclusions;
     assert_eq!(moved.packages, list(&["org.example.bank"]));
+    let mut pending = settings.clone();
+    pending.network.domains.clear();
+    let (bytes, _) = seal_with(&store, &keys, &password(PASSWORD), false, Some(&pending)).unwrap();
+    assert!(
+        open_bytes(&bytes, &password(PASSWORD))
+            .unwrap()
+            .exclusions
+            .domains
+            .is_empty()
+    );
+    assert_eq!(
+        store.settings().unwrap().network.domains,
+        settings.network.domains
+    );
 
     let mut desktop = Settings::default();
     desktop.network.domains = list(&["local.example"]);
