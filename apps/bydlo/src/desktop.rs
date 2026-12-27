@@ -46,6 +46,7 @@ use generated::{ComponentRow, Desktop, Language, Metrics, Notice, Phase, Recover
 
 impl Desktop {
     fn configure(&self, p: &Settings) -> Result<(), slint::SelectBundledTranslationError> {
+        self.bind_profile_order();
         self.set_app_version(bydlo_runtime::VERSION.into());
         // Known at run time, so the package can use the released binary.
         self.set_nix_package(

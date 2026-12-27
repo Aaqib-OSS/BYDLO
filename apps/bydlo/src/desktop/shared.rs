@@ -668,12 +668,10 @@ impl Desktop {
     }
 
     /// "TCP latency" (#770): only after a click, and the results belong to the list on screen.
-    pub(super) fn bind_latency(
-        &self,
-        policy: SafetyPolicy,
-        log: RequestLog,
-        current: impl Fn() -> Profiles + 'static,
-    ) {
+    pub(super) fn bind_profile_order(&self) {
+        self.on_visible_position(|ids, index| {
+            ids.iter().position(|i| i == index).unwrap_or_default() as i32
+        });
         self.on_visible_profiles(|rows, sources, times, query, sort| {
             let query = query.trim().to_lowercase();
             let mut ids: Vec<i32> = rows
@@ -698,6 +696,14 @@ impl Desktop {
             }
             Rc::new(slint::VecModel::from(ids)).into()
         });
+    }
+
+    pub(super) fn bind_latency(
+        &self,
+        policy: SafetyPolicy,
+        log: RequestLog,
+        current: impl Fn() -> Profiles + 'static,
+    ) {
         self.set_latency_available(self.get_mock() || !self.get_safe());
         let weak = self.as_weak();
         let running = WindowCheck::default();

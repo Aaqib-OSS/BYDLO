@@ -172,6 +172,7 @@ fn hide_shared_key() {
 /// The window. In Mock Mode the connect button only simulates a connection.
 fn window(policy: SafetyPolicy) -> Result<Desktop, slint::PlatformError> {
     let ui = Desktop::new()?;
+    ui.bind_profile_order();
     WINDOW.with_borrow_mut(|weak| *weak = ui.as_weak());
     let mock = policy.engine_mode() == EngineMode::Mock;
     ui.set_android(true);

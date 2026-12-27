@@ -570,6 +570,28 @@ fn mock_desktop_session() {
     let _guard = runtime.enter();
     let policy = SafetyPolicy::from_sources(|_| None, ["--mock"]);
     let ui = Desktop::new().unwrap();
+    ui.bind_profile_order();
+    let rows = Rc::new(slint::VecModel::from(
+        (0..100)
+            .map(|i| ProfileRow {
+                name: format!("Server {i}").into(),
+                protocol: "VLESS".into(),
+            })
+            .collect::<Vec<_>>(),
+    ));
+    let mut times = vec![0; 100];
+    times[92] = 35;
+    times[95] = 12;
+    let ids = ui.invoke_visible_profiles(
+        rows.into(),
+        Default::default(),
+        Rc::new(slint::VecModel::from(times)).into(),
+        "SERVER 9".into(),
+        true,
+    );
+    assert_eq!(slint::Model::row_count(&ids), 11);
+    assert_eq!(slint::Model::row_data(&ids, 0), Some(95));
+    assert_eq!(ui.invoke_visible_position(ids, 92), 1);
     assert!(!ui.get_autostart_available());
     assert!(desktop::refresh_autostart(policy).is_err());
     assert_eq!(

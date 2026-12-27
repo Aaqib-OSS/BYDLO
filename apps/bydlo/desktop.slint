@@ -586,7 +586,7 @@ export component Desktop inherits Window {
     private property <bool> fastest;
     private property <bool> filtered: (profiles.length > 10 && query != "") || (fastest && latency.length > 0);
     private property <[int]> visible-ids: visible-profiles(profiles, profile-sources, latency, profiles.length > 10 ? query : "", fastest);
-    private property <int> row-count: filtered ? visible-ids.length : profiles.length;
+    pure callback visible-position([int], int) -> int;
     private property <int> editing: -1;
     private property <string> draft-name;
     private property <bool> confirm-delete;
@@ -1246,51 +1246,50 @@ export component Desktop inherits Window {
                             ink: root.highlight; activate => { root.fastest = !root.fastest; }
                         }
                         if root.profiles.length > 0 : ListView {
-                            private property <int> current: root.filtered ? 0 : root.selected;
+                            private property <int> current: root.filtered ? root.visible-position(root.visible-ids, root.selected) : root.selected;
                             init => { self.ensure-row-visible(self.current, ScrollBehavior.instant); }
                             changed current => { self.ensure-row-visible(self.current, ScrollBehavior.smooth); }
                             vertical-stretch: 1;
-                            for row[pos] in root.row-count : profile-entry := HorizontalLayout {
-                                property <int> idx: root.filtered ? root.visible-ids[pos] : pos;
-                                property <string> source: self.idx < root.profile-sources.length ? root.profile-sources[self.idx] : "";
+                            for i in root.visible-ids : profile-entry := HorizontalLayout {
+                                property <string> source: i < root.profile-sources.length ? root.profile-sources[i] : "";
                                 height: root.wide ? 64px : 48px;
                                 Command {
                                     horizontal-stretch: 1;
                                     ink: root.highlight;
                                     enabled: root.can-select && !root.loading && root.editing < 0;
-                                    background: root.selected == profile-entry.idx ? root.ink.with-alpha(0.07) :
+                                    background: root.selected == i ? root.ink.with-alpha(0.07) :
                                         self.hovered ? root.ink.with-alpha(0.05) : transparent;
-                                    label: root.profiles[profile-entry.idx].name + ", " + root.profiles[profile-entry.idx].protocol
-                                        + (profile-entry.idx < root.latency.length && root.latency[profile-entry.idx] != 0 ? ", " + root.latency-text(root.latency[profile-entry.idx]) : "");
+                                    label: root.profiles[i].name + ", " + root.profiles[i].protocol
+                                        + (i < root.latency.length && root.latency[i] != 0 ? ", " + root.latency-text(root.latency[i]) : "");
                                     accessible-item-selectable: root.can-select;
-                                    accessible-item-selected: root.selected == profile-entry.idx;
+                                    accessible-item-selected: root.selected == i;
                                     activate => {
                                         if root.phase != Phase.idle {
-                                            if root.selected == profile-entry.idx { return; }
+                                            if root.selected == i { return; }
                                             root.toggle();
                                         }
-                                        root.selected = profile-entry.idx; root.profile-selected(profile-entry.idx);
+                                        root.selected = i; root.profile-selected(i);
                                     }
                                     HorizontalLayout {
                                         padding-left: 12px; padding-right: 12px; spacing: 12px;
                                         Text {
-                                            text: (profile-entry.source != "" ? profile-entry.source + " · " : "") + root.profiles[profile-entry.idx].name; font-size: 16px; overflow: elide;
-                                            font-weight: root.selected == profile-entry.idx ? 600 : 400;
+                                            text: (profile-entry.source != "" ? profile-entry.source + " · " : "") + root.profiles[i].name; font-size: 16px; overflow: elide;
+                                            font-weight: root.selected == i ? 600 : 400;
                                             color: root.ink; horizontal-stretch: 1; vertical-alignment: center;
                                         }
-                                        if profile-entry.idx < root.latency.length && root.latency[profile-entry.idx] != 0 : Text {
-                                            text: root.latency-text(root.latency[profile-entry.idx]);
-                                            color: root.latency[profile-entry.idx] > 0 ? root.highlight : root.muted;
+                                        if i < root.latency.length && root.latency[i] != 0 : Text {
+                                            text: root.latency-text(root.latency[i]);
+                                            color: root.latency[i] > 0 ? root.highlight : root.muted;
                                             font-size: 13px; vertical-alignment: center;
                                         }
                                         Text {
-                                            text: root.profiles[profile-entry.idx].protocol; color: root.muted; font-size: 13px;
+                                            text: root.profiles[i].protocol; color: root.muted; font-size: 13px;
                                             vertical-alignment: center;
                                         }
                                         Image {
                                             source: @image-url("../../ui/icons/check.svg");
                                             width: 20px; height: 20px; y: (parent.height - self.height) / 2;
-                                            colorize: root.highlight; opacity: root.selected == profile-entry.idx ? 1 : 0;
+                                            colorize: root.highlight; opacity: root.selected == i ? 1 : 0;
                                         }
                                     }
                                 }
@@ -1298,11 +1297,11 @@ export component Desktop inherits Window {
                                     width: max(40px, Metrics.target);
                                     ink: root.muted;
                                     enabled: root.can-drop-file && (!root.android || root.transfer-available);
-                                    label: @tr("Edit profile {}", root.profiles[profile-entry.idx].name);
+                                    label: @tr("Edit profile {}", root.profiles[i].name);
                                     activate => {
-                                        root.draft-name = root.profiles[profile-entry.idx].name;
+                                        root.draft-name = root.profiles[i].name;
                                         root.confirm-delete = false;
-                                        root.editing = profile-entry.idx;
+                                        root.editing = i;
                                     }
                                     // Keep the edit affordance visible even without a midline ellipsis glyph.
                                     HorizontalLayout {
