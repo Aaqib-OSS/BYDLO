@@ -120,11 +120,18 @@ fn linux_rules_and_profiles_agree() {
             assert!(NFT_REMOVE.contains(&format!("delete table inet {TABLE}\n")));
             assert_eq!(&plan.args[..2], ["--qnum=21770", "--fwmark=0x40000000"]);
             let profiles: Vec<_> = plan.args.split(|a| a == "--new").collect();
-            assert_eq!(profiles.len(), 2);
+            assert_eq!(profiles.len(), 3);
+            assert!(profiles[2].contains(&"--filter-udp=19294-19344,50000-50100".into()));
+            assert!(profiles[2].contains(&"--filter-l7=discord".into()));
+            assert!(profiles[2].contains(&"--payload=discord_ip_discovery".into()));
             for (p, proto, ports) in [(profiles[0], "tcp", tcp), (profiles[1], "udp", udp)] {
                 assert!(p.contains(&format!("--filter-{proto}={ports}")));
                 // Only HTTP requests are changed after the start of a connection (#915).
-                let limited = ports.trim_start_matches("80,");
+                let limited = if proto == "udp" && ports == "443" {
+                    "443,19294-19344,50000-50100"
+                } else {
+                    ports.trim_start_matches("80,")
+                };
                 assert!(nft.create.contains(&format!(
                     "{proto} dport {{ {limited} }} ct original packets 1-20 queue num 21770 bypass\n"
                 )));
@@ -231,4 +238,13 @@ fn lists_are_data_only() {
     s.include.clear();
     assert_eq!(s.plan(Platform::Windows).unwrap_err(), Error::Size);
     assert!(serde_json::from_str::<Settings>(r#"{"strategy":"general","game_filter":"off","include":"","exclude":"","args":["--debug"]}"#).is_err());
+}
+
+#[test]
+fn user_sites_and_exclusions_reach_every_platform() {
+    for platform in [Platform::Windows, Platform::Linux, Platform::MacOs] {
+        let plan = settings(platform.strategies()[0]).plan(platform).unwrap();
+        assert!(plan.lists().any(|(_, text)| text == "example.org\n"));
+        assert!(plan.lists().any(|(_, text)| text == "private.example\n"));
+    }
 }

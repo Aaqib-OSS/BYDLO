@@ -417,6 +417,23 @@ fn linux(strategy: Strategy, tcp: bool, udp: bool, include: String, exclude: Str
         ]
         .map(String::from),
     );
+    // Restrict the extra ports to Discord discovery, not generic STUN or game traffic.
+    args.extend(
+        [
+            "--new",
+            "--filter-udp=19294-19344,50000-50100",
+            "--filter-l7=discord",
+            "--payload=discord_ip_discovery",
+            "--blob=discord_probe:0x00000000",
+            "--lua-desync=fake:blob=discord_probe:repeats=6",
+        ]
+        .map(String::from),
+    );
+    let queued_udp = if udp == "443" {
+        "443,19294-19344,50000-50100"
+    } else {
+        udp
+    };
     // Strategies change only the start of a connection, so the rest skips the queue. The limit
     // leaves room for a ClientHello in several packets and for retransmissions. Port 80 has
     // none: every HTTP request of a kept connection is changed.
@@ -429,7 +446,7 @@ fn linux(strategy: Strategy, tcp: bool, udp: bool, include: String, exclude: Str
         add rule inet {TABLE} output meta mark & {MARK} != 0 return\n\
         add rule inet {TABLE} output tcp dport 80 queue num {QUEUE} bypass\n\
         add rule inet {TABLE} output tcp dport {{ {limited} }} {start} queue num {QUEUE} bypass\n\
-        add rule inet {TABLE} output udp dport {{ {udp} }} {start} queue num {QUEUE} bypass\n"
+        add rule inet {TABLE} output udp dport {{ {queued_udp} }} {start} queue num {QUEUE} bypass\n"
     );
     Plan {
         platform: Platform::Linux,
