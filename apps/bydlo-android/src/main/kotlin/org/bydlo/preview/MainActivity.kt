@@ -85,16 +85,15 @@ class MainActivity : NativeActivity() {
     // Called on the network worker, after the Rust client validates and journals the URL.
     // Returns the HTTP status in two bytes and the body of a successful answer.
     @Suppress("unused")
-    fun httpsGet(request: ByteArray): ByteArray {
+    fun httpsGet(request: ByteArray): ByteArray =
+        timedDownload { checkTime -> download(request, checkTime) }
+
+    private fun download(request: ByteArray, checkTime: () -> Unit): ByteArray {
         val limit = java.nio.ByteBuffer.wrap(request).int
         require(limit in 0 until Int.MAX_VALUE)
         val address = String(request, 4, request.size - 4, Charsets.UTF_8)
         val url = java.net.URL(address)
         require(url.protocol == "https" && url.userInfo == null)
-        return timedDownload { checkTime -> download(url, limit, checkTime) }
-    }
-
-    private fun download(url: java.net.URL, limit: Int, checkTime: () -> Unit): ByteArray {
         val connection = url.openConnection() as javax.net.ssl.HttpsURLConnection
         try {
             connection.instanceFollowRedirects = false
