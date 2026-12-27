@@ -865,7 +865,7 @@ export component Desktop inherits Window {
     in property <bool> network-waiting;
     private property <bool> can-select: phase == Phase.idle || (network-waiting && phase == Phase.connecting);
     out property <string> status: phase == Phase.connecting && network-waiting ? @tr("Waiting for the network…") :
-        phase == Phase.connecting ? (reconnecting ? @tr("Reconnecting…") : @tr("Connecting…")) :
+        phase == Phase.connecting ? @tr("Connecting…") :
         phase == Phase.connected && split-openvpn ? @tr("Partial VPN") :
         phase == Phase.connected ? (device-active ? @tr("Connected · whole device") : @tr("Connected")) :
         phase == Phase.stopping ? @tr("Stopping…") : @tr("Disconnected");
@@ -1115,7 +1115,8 @@ export component Desktop inherits Window {
                         x: connection.inset; width: parent.width - 2 * self.x;
                         height: 128px;
                         y: connection.top;
-                        status: root.loading && root.profiles.length == 0 ? @tr("Updating profiles…") :
+                        status: root.reconnecting && root.phase == Phase.connecting && !root.network-waiting ? @tr("Reconnecting…") :
+                            root.loading && root.profiles.length == 0 ? @tr("Updating profiles…") :
                             root.failed ? @tr("Connection error") :
                             root.phase == Phase.stopping ? @tr("Please wait") :
                             root.phase == Phase.connected && !root.split-openvpn ? @tr("Connected") : root.status;
