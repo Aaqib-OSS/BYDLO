@@ -1,6 +1,11 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/*"]
+exclude = ["components/zbus"]
+
+[patch.crates-io]
+# Backport RUSTSEC-2026-0724 until Slint and ksni support zbus 6.9+.
+zbus = { path = "components/zbus" }
 
 [workspace.package]
 version = "0.9.0-dev"

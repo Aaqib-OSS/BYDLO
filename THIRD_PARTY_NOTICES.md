@@ -18,7 +18,7 @@ BYDLO распространяется по лицензии GPL-3.0-or-later.
 | [qrcode](https://github.com/kennytm/qrcode-rust) | QR-код профиля | MIT OR Apache-2.0 |
 | [prost, prost-derive](https://github.com/tokio-rs/prost) | счётчики Xray | Apache-2.0 |
 | [netlink-packet-route, netlink-packet-core, netlink-sys](https://github.com/rust-netlink) | маршруты в Linux | MIT |
-| [zbus](https://github.com/dbus2/zbus) | systemd-resolved | MIT |
+| [zbus](https://github.com/z-galaxy/zbus) | systemd-resolved, трей и доступность. [Локальная версия 5.19.0 с исправлением RUSTSEC-2026-0724](components/zbus/README.md) | [MIT](components/zbus/LICENSE) |
 
 ### Движки
 
