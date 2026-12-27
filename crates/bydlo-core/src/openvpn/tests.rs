@@ -135,7 +135,7 @@ fn malformed_or_smuggled_blocks_are_refused() {
             "Proc-Type: 4,ENCRYPTED\nZmFrZQ==",
         ),
         // Unknown block.
-        format!("{}<connection>\nremote x 1\n</connection>\n", base()),
+        format!("{}<unknown>\nremote x 1\n</unknown>\n", base()),
         // Duplicate block.
         format!("{}{CA}", base()),
         // Text on the tag line.

@@ -2129,15 +2129,15 @@ export component Desktop inherits Window {
                 }
             }
         }
-        if root.page == 0 && root.phase == Phase.connected && root.profiles.length > 1 && !root.system-vpn && !(root.android && root.zap) : Text {
+        if root.page == 0 && root.profiles.length > 1 && !root.system-vpn && !(root.android && root.zap) : Text {
             text: @tr("Switching servers may briefly send traffic outside the VPN.");
             color: root.muted; wrap: word-wrap; font-size: 13px; horizontal-alignment: center;
         }
         if root.page == 0 && root.local-only && root.profiles.length > 0 : HorizontalLayout {
             padding-left: root.margin; padding-right: root.margin; spacing: 8px;
             Text { text: @tr("Only apps configured to use the local proxy go through the VPN."); color: root.ink; wrap: word-wrap; horizontal-stretch: 1; font-size: 13px; }
-            if root.system-proxy-available && root.phase == Phase.idle : Action {
-                label: @tr("Use system proxy"); ink: root.highlight; activate => { root.system-proxy = true; }
+            if root.system-proxy-available : Action {
+                enabled: root.phase == Phase.idle; label: @tr("Use system proxy"); ink: root.highlight; activate => { root.system-proxy = true; }
             }
         }
         if root.notice == Notice.stop-tool && root.zap && root.phase == Phase.idle : Action {
