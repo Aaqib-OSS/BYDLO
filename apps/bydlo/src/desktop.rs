@@ -196,7 +196,7 @@ pub(super) fn run(
     ui.bind_restore(store.clone(), move |profiles| {
         restored.borrow_mut().profiles = profiles
     });
-    import::bind(&ui, vpn.clone(), store.clone())?;
+    let choices = import::bind(&ui, vpn.clone(), store.clone())?;
     theme::bind(&ui);
     transfer::bind(&ui, vpn.clone(), store.clone());
     let client = Client::online(policy).ok();
@@ -287,7 +287,9 @@ pub(super) fn run(
     timer.stop();
     vpn.borrow_mut().stop(&runtime);
     tools::stop(&tg, &runtime);
+    let selection = choices.map(|queue| queue.flush(&store)).transpose();
     writes.borrow_mut().finish(&ui)?;
+    selection?;
     result?;
     Ok(())
 }

@@ -18,6 +18,8 @@ pub(super) fn failure(error: ToolError) -> Notice {
         ToolError::InvalidDomains => Notice::TelegramDomains,
         ToolError::Address => Notice::TelegramForeign,
         ToolError::InUse => Notice::TelegramOccupied,
+        #[cfg(target_os = "linux")]
+        ToolError::OfferKeyFile => Notice::OfferKeyFile,
         ToolError::Storage => Notice::TelegramStorage,
         ToolError::Unavailable => Notice::TelegramUnavailable,
         ToolError::Stopped => Notice::TelegramStopped,

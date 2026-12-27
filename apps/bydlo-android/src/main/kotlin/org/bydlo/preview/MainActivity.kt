@@ -369,7 +369,7 @@ class MainActivity : NativeActivity() {
 
     private fun acceptText(text: CharSequence?, shared: Boolean) {
         val bytes = if (text == null || text.length > LIMIT) null else text.toString().toByteArray()
-        val result = if (bytes == null || bytes.size > LIMIT) byteArrayOf(4) else opened(CONFIG, shared, "", bytes)
+        val result = if (bytes == null || bytes.size > LIMIT) byteArrayOf(4) else opened(if (shared) CONFIG else CLIPBOARD, shared, "", bytes)
         if (!results.offer(result)) busy()
     }
 
@@ -396,6 +396,7 @@ class MainActivity : NativeActivity() {
 
         // Kind in documents.rs.
         const val CONFIG = 0
+        const val CLIPBOARD = 4
         const val IMAGE = 1
         const val TRANSFER = 2
         const val THEME = 3

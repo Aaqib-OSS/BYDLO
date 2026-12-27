@@ -21,9 +21,31 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+/// Exactly one of the UI and the writer may claim the transition out of downloading.
+#[derive(Clone, Default, Debug)]
+pub struct Download(Arc<std::sync::atomic::AtomicU8>);
+
+impl Download {
+    fn claim(&self, next: u8) -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.0.compare_exchange(0, next, SeqCst, SeqCst).is_ok()
+    }
+    pub fn cancel(&self) -> bool {
+        self.claim(1)
+    }
+    pub fn cancelled(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst) == 1
+    }
+}
+
 #[allow(missing_debug_implementations)]
 pub enum Change {
-    Add(String, Secret<Zeroizing<String>>),
+    Add(
+        String,
+        Secret<Zeroizing<String>>,
+        Download,
+        Box<dyn FnOnce() + Send>,
+    ),
     Refresh(usize),
     Remove(usize),
     /// Refused unless the user turned the schedule on. With a connection, the index of its
@@ -31,17 +53,42 @@ pub enum Change {
     Scheduled(usize, Option<usize>),
 }
 
+/// Only a single HTTPS URL with a path or query and no proxy credentials.
+/// Inspect the raw path too: URL normalization hides an explicit root slash.
+pub fn clipboard_feed(text: &str) -> Option<&str> {
+    let text = text.trim();
+    let rest = text.get(8..)?;
+    let address = rest.split('#').next()?;
+    (text[..8].eq_ignore_ascii_case("https://")
+        && address.contains(['/', '?'])
+        && valid_feed("A", text))
+    .then_some(text)
+}
+
 impl Change {
     pub fn add(name: &str, address: &str) -> Self {
+        Self::download(name, address, Download::default(), || {})
+    }
+
+    pub fn download(
+        name: &str,
+        address: &str,
+        download: Download,
+        writing: impl FnOnce() + Send + 'static,
+    ) -> Self {
         Self::Add(
             name.trim().into(),
             Secret::new(Zeroizing::new(address.trim().into())),
+            download,
+            Box::new(writing),
         )
     }
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("subscription cancelled")]
+    Cancelled,
     #[error("invalid or taken name, or not an HTTPS address")]
     Invalid,
     #[error("no connection to the server")]
@@ -126,8 +173,10 @@ impl Profiles {
             Change::Scheduled(_, active) => (Trigger::ScheduledSubscription, active),
             _ => (Trigger::User(Purpose::Subscription), None),
         };
+        let mut adding = None;
         let (name, old, address) = match change {
-            Change::Add(name, address) => {
+            Change::Add(name, address, gate, writing) => {
+                adding = Some((gate, writing));
                 if !valid_feed(&name, address.expose())
                     || self.subscription_names().any(|n| n == name)
                 {
@@ -249,6 +298,12 @@ impl Profiles {
         // Without a successor Android's always-on VPN waits for a new manual connection.
         let always_on = follow(&state.settings.last_android_vpn);
         if let Some(url) = address {
+            if let Some((gate, writing)) = adding {
+                if !gate.claim(2) {
+                    return Err(Error::Cancelled);
+                }
+                writing();
+            }
             let saved = vault.append_feed(&name, url.expose(), &batch);
             #[cfg(target_os = "linux")]
             if matches!(saved, Err(crate::vault::VaultError::Keyring))
@@ -518,6 +573,58 @@ mod tests {
             self.0
                 .map(|s| s.as_bytes().to_vec())
                 .ok_or(RequestError::Failed)
+        }
+    }
+
+    #[test]
+    fn cancelled_response_cannot_commit_or_move_selection() {
+        struct Delayed(Download);
+        impl Transport for Delayed {
+            fn get(&mut self, _: &url::Url, _: usize) -> Result<Vec<u8>, RequestError> {
+                assert!(self.0.cancel());
+                Ok(NEW.as_bytes().to_vec())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().into());
+        let keys = Keys::default();
+        let (saved, _) = Profiles::default()
+            .import_with(&store, &keys, parse_subscription(MANUAL).unwrap(), None)
+            .unwrap();
+        saved.select(&store, 0).unwrap();
+        let gate = Download::default();
+        let mut client = Client::new(Delayed(gate.clone()));
+        let change = Change::download("A", URL, gate, || panic!("cancelled"));
+        assert!(matches!(
+            saved.change_with(&store, &keys, Some(&mut client), change),
+            Err(Error::Cancelled)
+        ));
+        let reopened = Store::at(dir.path().into());
+        assert_eq!(saved.selected(&reopened), Some(0));
+        assert_eq!(members(&reopened).len(), 1);
+        let gate = Download::default();
+        assert!(gate.claim(2));
+        assert!(!gate.cancel());
+    }
+
+    #[test]
+    fn only_a_single_feed_goes_to_the_subscription_dialog() {
+        for address in [
+            URL,
+            "https://example.org?token=abc",
+            "https://example.org/path",
+        ] {
+            assert_eq!(clipboard_feed(&format!(" {address}\n")), Some(address));
+        }
+        for other in [
+            "https://user:pass@host:443",
+            "https://host:8080#A/B",
+            "https://user@host/path",
+            MANUAL,
+            "https://host/list\nsocks://host:1080",
+            "http://host/list",
+        ] {
+            assert_eq!(clipboard_feed(other), None);
         }
     }
 
@@ -843,6 +950,29 @@ mod tests {
         assert_eq!(schedule.feeds["A"].0, now + PERIOD);
         assert!(!schedule.due_enabled(false, now + PERIOD));
         assert!(schedule.feeds.is_empty());
+    }
+
+    #[test]
+    fn exit_drains_the_last_choice_before_delayed_workers() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().into());
+        let keys = Keys::default();
+        let (saved, _) = Profiles::default()
+            .import_with(
+                &store,
+                &keys,
+                parse_subscription(&format!("{MANUAL}\n{NEW}")).unwrap(),
+                None,
+            )
+            .unwrap();
+        let queue = crate::profiles::Choices::default();
+        queue.queue(saved.clone(), Some(0));
+        queue.queue(saved.clone(), Some(1));
+        queue.flush(&store).unwrap();
+        let reopened = Store::at(dir.path().into());
+        assert_eq!(saved.selected(&reopened), Some(1));
+        queue.flush(&store).unwrap();
+        assert_eq!(saved.selected(&reopened), Some(1));
     }
 
     #[test]

@@ -89,6 +89,13 @@ impl Importer {
     /// Recognize the content off the UI thread: a QR image may take a while.
     pub(crate) fn opened(&self, ui: &Desktop, opened: Opened) {
         let shared = opened.shared;
+        if !shared
+            && opened.kind == Kind::Clipboard
+            && let Ok(text) = std::str::from_utf8(&opened.bytes)
+            && ui.paste_subscription(text)
+        {
+            return;
+        }
         let this = self.clone();
         ui.set_loading(true);
         background(

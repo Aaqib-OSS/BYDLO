@@ -8,7 +8,7 @@ use bydlo_runtime::{
     network::{Client, Https},
     profiles::{
         Profiles,
-        subscriptions::{Change, Error, Round, Schedule},
+        subscriptions::{Change, Download, Error, Round, Schedule},
     },
     storage::Store,
 };
@@ -74,9 +74,34 @@ impl Drop for Reservation {
 }
 
 impl Desktop {
+    pub(super) fn paste_subscription(&self, text: &str) -> bool {
+        let Some(address) = bydlo_runtime::profiles::subscriptions::clipboard_feed(text) else {
+            return false;
+        };
+        if !self.get_can_manage_subscriptions() {
+            self.set_notice(Notice::SubscriptionFailed);
+            return true;
+        }
+        // Never derive a visible name from a URL that may contain credentials.
+        use slint::Model;
+        let names = self.get_subscription_names();
+        let base = self.get_feed_label();
+        let mut number = 1;
+        let name = loop {
+            let name = format!("{base} {number}");
+            if !names.iter().any(|existing| existing.as_str() == name) {
+                break name;
+            }
+            number += 1;
+        };
+        self.invoke_subscription(-1, false, name.into(), address.into());
+        true
+    }
+
     /// Never shows the address: it may contain a token.
     pub(super) fn subscription_error(&self, error: Error) -> Notice {
         match error {
+            Error::Cancelled => Notice::None,
             Error::Invalid => Notice::SubscriptionFailed,
             Error::Offline => Notice::SubscriptionOffline,
             Error::Status(code) => {
@@ -102,6 +127,9 @@ impl Subscriptions {
     pub(super) fn bind(&self, ui: &Desktop) {
         let weak = ui.as_weak();
         let this = self.clone();
+        let active = Rc::new(RefCell::new(Download::default()));
+        let cancel = active.clone();
+        ui.on_cancel_subscription(move || cancel.borrow().cancel());
         ui.on_subscription(move |index, remove, name, url| {
             let Some(ui) = weak.upgrade() else { return };
             if !ui.get_can_manage_subscriptions() {
@@ -115,16 +143,21 @@ impl Subscriptions {
             }
             ui.set_feed_result(Notice::None);
             let chosen = index < 0;
+            let gate = Download::default();
+            active.replace(gate.clone());
+            let window = weak.clone();
             let change = match usize::try_from(index) {
-                Err(_) => Change::add(&name, &url),
+                Err(_) => Change::download(&name, &url, gate.clone(), move || {
+                    let _ = window.upgrade_in_event_loop(|ui| ui.set_feed_writing(true));
+                }),
                 Ok(index) if remove => Change::Remove(index),
                 Ok(index) => Change::Refresh(index),
             };
-            this.change(&ui, change, chosen);
+            this.change(&ui, change, chosen, gate);
         });
     }
 
-    fn change(&self, ui: &Desktop, change: Change, chosen: bool) {
+    fn change(&self, ui: &Desktop, change: Change, chosen: bool, gate: Download) {
         let profiles = (self.current)();
         let (store, mut client) = (self.store.clone(), self.client.clone());
         let replace = self.replace.clone();
@@ -134,6 +167,10 @@ impl Subscriptions {
             move || profiles.change_subscription(&store, client.as_mut(), change),
             move |ui, result| {
                 ui.set_loading(false);
+                ui.set_feed_writing(false);
+                if gate.cancelled() {
+                    return;
+                }
                 let notice = match result {
                     Some(Ok(changed)) => {
                         ui.show_import_report(&changed.report);
