@@ -582,7 +582,7 @@ export component Desktop inherits Window {
     private property <bool> stop-tool;
     private property <bool> pending-switch: next-server >= 0 || start-tool || stop-tool;
     public function switch-server(index: int) {
-        if root.pending-switch || !root.can-select || root.loading || root.selected == index { return; }
+        if root.pending-switch || !root.can-select || root.loading || (root.phase != Phase.idle && root.selected == index) { return; }
         if root.phase == Phase.connected {
             root.next-server = index;
             root.next-revision = root.profiles-revision;
