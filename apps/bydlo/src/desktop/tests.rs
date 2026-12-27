@@ -2,7 +2,7 @@ mod controls;
 
 use super::*;
 use super::{
-    generated::ProfileRow,
+    generated::{ProfileRow, StorageState},
     import::{Import, ProfileUpdate},
     tools::{telegram, zapret},
     updates::format_request,
@@ -650,6 +650,18 @@ fn mock_desktop_session() {
     for protocol in ["OpenVPN", "AmneziaWG"] {
         ui.set_profiles(rows(protocol));
         assert!(ui.get_device_active(), "{protocol} is device-only");
+        for width in [360., 820.] {
+            ui.window().set_size(slint::LogicalSize::new(width, 700.));
+            for android in [false, true] {
+                ui.set_android(android);
+                for bypass in [false, true] {
+                    ui.set_except_ru(bypass);
+                    assert_eq!(ui.get_profile_routes(), !android || protocol == "AmneziaWG");
+                }
+            }
+        }
+        ui.set_except_ru(false);
+        ui.set_android(false);
     }
     // The user's own JSON stays a local proxy, also when the default is "whole device".
     ui.set_device_mode_available(true);
@@ -693,6 +705,18 @@ fn mock_desktop_session() {
     ui.invoke_save_network();
     assert_eq!(ui.get_notice(), Notice::InvalidDns);
     ui.set_draft_dns("9.9.9.9".into());
+    for state in [
+        StorageState::Backup,
+        StorageState::Newer,
+        StorageState::Damaged,
+        StorageState::Unavailable,
+    ] {
+        ui.set_storage_state(state);
+        ui.invoke_save_network();
+        assert_eq!(ui.get_notice(), Notice::PreferencesSaveFailed);
+        assert_eq!(ui.prefs().network, Default::default());
+    }
+    ui.set_storage_state(StorageState::Ready);
     ui.invoke_save_network();
     assert_eq!(ui.get_notice(), Notice::NetworkSaved);
     assert_eq!(ui.get_local_proxy(), "127.0.0.1:2080");

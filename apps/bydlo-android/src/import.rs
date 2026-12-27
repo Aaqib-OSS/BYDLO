@@ -98,6 +98,7 @@ impl Importer {
                 ui.set_loading(false);
                 match result {
                     Ok(Parsed::Login(config, name)) => {
+                        ui.set_login_server(config.first_host().into());
                         *this.login.borrow_mut() = Some((config, name));
                         ui.set_login_open(true);
                     }

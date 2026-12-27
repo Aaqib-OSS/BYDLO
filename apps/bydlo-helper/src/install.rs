@@ -145,10 +145,43 @@ pub(crate) fn install(exe: &Path, owner: &Owner) -> io::Result<()> {
 
 #[cfg(all(unix, not(target_os = "macos")))]
 pub(crate) fn uninstall() -> io::Result<()> {
-    let _ = run("systemctl", &["disable", "--now", "bydlo-helper.service"]);
-    remove_if_present(Path::new(UNIT_PATH))?;
-    remove_if_present(Path::new(bydlo_ipc::UNIX_SOCKET))?;
-    run("systemctl", &["daemon-reload"])
+    remove_service(
+        Path::new(UNIT_PATH),
+        Path::new(bydlo_ipc::UNIX_SOCKET),
+        |args| run("systemctl", args),
+    )
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn remove_service(
+    unit: &Path,
+    socket: &Path,
+    mut systemctl: impl FnMut(&[&str]) -> io::Result<()>,
+) -> io::Result<()> {
+    if !unit.try_exists()? && !socket.try_exists()? {
+        return Ok(());
+    }
+    systemctl(&["disable", "--now", "bydlo-helper.service"])?;
+    remove_if_present(unit)?;
+    remove_if_present(socket)?;
+    systemctl(&["daemon-reload"])
+}
+
+#[cfg(all(test, unix, not(target_os = "macos")))]
+#[test]
+#[allow(clippy::unwrap_used)]
+fn failed_stop_keeps_service_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let unit = dir.path().join("unit");
+    let socket = dir.path().join("socket");
+    remove_service(&unit, &socket, |_| panic!()).unwrap();
+    for file in [&unit, &socket] {
+        std::fs::write(file, "").unwrap();
+    }
+    assert!(remove_service(&unit, &socket, |_| Err(io::ErrorKind::Other.into())).is_err());
+    assert!(unit.exists() && socket.exists());
+    remove_service(&unit, &socket, |_| Ok(())).unwrap();
+    assert!(!unit.exists() && !socket.exists());
 }
 
 #[cfg(target_os = "macos")]

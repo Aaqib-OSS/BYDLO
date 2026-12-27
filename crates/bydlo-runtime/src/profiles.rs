@@ -211,7 +211,7 @@ impl Profiles {
     }
 
     /// Add the profiles and subscriptions of a transfer file in one commit. Nothing existing
-    /// is replaced: a known address is skipped, a taken name gets a number.
+    /// is replaced: a known address contributes only missing loose profiles, a taken name gets a number.
     pub(crate) fn import_transfer(
         &self,
         store: &Store,
@@ -379,7 +379,7 @@ impl Profiles {
     fn append_batch(
         store: &Store,
         keys: impl bydlo_platform::KeyStore,
-        batch: Batch,
+        mut batch: Batch,
         pinned: Option<(usize, &ImportedProfile)>,
     ) -> Result<(Self, usize), ProfileError> {
         let _guard = writer_lock(store.directory()).map_err(StoreError::Io)?;
@@ -417,11 +417,25 @@ impl Profiles {
                 .map(|feed| known.insert(feed.address.expose().as_str()))
                 .collect();
             drop(known);
-            incoming = incoming
-                .into_iter()
-                .zip(keep)
-                .filter_map(|(feed, keep)| keep.then_some(feed))
-                .collect();
+            let mut fresh = Vec::new();
+            for (feed, keep) in incoming.into_iter().zip(keep) {
+                if keep {
+                    fresh.push(feed);
+                } else {
+                    // Do not replace the local revision. The regular loose import
+                    // below deduplicates members against every existing profile.
+                    batch
+                        .loose
+                        .get_or_insert_with(|| Subscription {
+                            profiles: Vec::new(),
+                            skipped: Vec::new(),
+                            clash_warnings: Vec::new(),
+                        })
+                        .profiles
+                        .extend(feed.profiles);
+                }
+            }
+            incoming = fresh;
             if incoming.is_empty() && batch.loose.is_none() {
                 return Err(ProfileError::Duplicate);
             }

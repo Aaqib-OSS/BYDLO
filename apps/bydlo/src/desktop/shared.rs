@@ -243,6 +243,10 @@ impl Desktop {
     }
 
     fn save_network(&self) {
+        if self.get_storage_state() != StorageState::Ready {
+            self.set_notice(Notice::PreferencesSaveFailed);
+            return;
+        }
         if self.get_phase() != Phase::Idle {
             return;
         }
@@ -379,12 +383,25 @@ impl Desktop {
         });
         let mut network = p.network.clone();
         if self.get_android() {
+            let weak = self.as_weak();
+            self.on_edit_packages(move |text, confirm| {
+                let Some(ui) = weak.upgrade() else { return };
+                let valid = bydlo_runtime::parse_packages(&text).is_some();
+                ui.set_invalid_packages(!valid);
+                if valid && confirm && ui.get_storage_state() == StorageState::Ready {
+                    ui.set_excluded_apps(text);
+                }
+            });
             let options = p.android.clone().unwrap_or_default();
             network.proxy_port = options.proxy_port;
             self.set_device_mode(!options.proxy);
             self.set_sing_enabled(!options.disable_sing_box);
             self.set_xray_enabled(!options.disable_xray);
             self.set_awg_enabled(!options.disable_awg);
+            self.set_package_draft(options.excluded_apps.as_str().into());
+            self.set_invalid_packages(
+                bydlo_runtime::parse_packages(&options.excluded_apps).is_none(),
+            );
             self.set_excluded_apps(options.excluded_apps.into());
         } else {
             self.set_device_mode(p.device_mode);
@@ -459,6 +476,10 @@ impl Desktop {
             let mut network = settings.network;
             if let Some(options) = settings.android {
                 network.proxy_port = options.proxy_port;
+                self.set_package_draft(options.excluded_apps.as_str().into());
+                self.set_invalid_packages(
+                    bydlo_runtime::parse_packages(&options.excluded_apps).is_none(),
+                );
                 self.set_excluded_apps(options.excluded_apps.into());
             }
             self.show_network(&network);

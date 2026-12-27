@@ -57,7 +57,7 @@ pub(crate) fn export_with(
     password: &Secret<String>,
     with_appearance: bool,
 ) -> Result<usize, Error> {
-    let (bytes, count) = seal_with(store, keys, password, with_appearance)?;
+    let (bytes, count) = seal_with(store, keys, password, with_appearance, None)?;
     atomic(path, &bytes).map_err(|_| Error::File)?;
     Ok(count)
 }
@@ -69,13 +69,36 @@ pub fn seal(
     password: &Secret<String>,
     with_appearance: bool,
 ) -> Result<(Vec<u8>, usize), Error> {
-    seal_with(store, OsKeyring, password, with_appearance)
+    seal_with(store, OsKeyring, password, with_appearance, None)
 }
+/// Export the validated form even while a previous settings write is pending.
+pub fn seal_current(
+    store: &Store,
+    password: &Secret<String>,
+    with_appearance: bool,
+    settings: &Settings,
+) -> Result<(Vec<u8>, usize), Error> {
+    seal_with(store, OsKeyring, password, with_appearance, Some(settings))
+}
+
+pub fn export_current(
+    store: &Store,
+    path: &Path,
+    password: &Secret<String>,
+    with_appearance: bool,
+    settings: &Settings,
+) -> Result<usize, Error> {
+    let (bytes, count) = seal_current(store, password, with_appearance, settings)?;
+    atomic(path, &bytes).map_err(|_| Error::File)?;
+    Ok(count)
+}
+
 fn seal_with(
     store: &Store,
     keys: impl KeyStore,
     password: &Secret<String>,
     with_appearance: bool,
+    current: Option<&Settings>,
 ) -> Result<(Vec<u8>, usize), Error> {
     if password.expose().chars().count() < MIN_PASSWORD {
         return Err(FormatError::WeakPassword.into());
@@ -83,13 +106,14 @@ fn seal_with(
     let settings = store
         .settings()
         .map_err(|e| Error::Profiles(ProfileError::Store(e)))?;
-    let exclusions = exclusions(&settings)?;
+    let settings = current.unwrap_or(&settings);
+    let exclusions = exclusions(settings)?;
     let (profiles, feeds) = Profiles::export_with(store, keys)?;
     let contents = Contents {
         profiles,
         feeds,
         exclusions,
-        appearance: with_appearance.then(|| appearance(&settings)),
+        appearance: with_appearance.then(|| appearance(settings)),
     };
     let mut salt = [0; SALT];
     let mut nonce = [0; NONCE];

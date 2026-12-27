@@ -53,8 +53,9 @@ pub(super) fn bind(ui: &Desktop, state: Rc<RefCell<Vpn>>, store: Arc<Store>) {
                 return;
             };
             ui.set_transfer_busy(true);
+            let settings = ui.prefs();
             let work = tokio::task::spawn_blocking(move || {
-                transfer::export(&store, &path, &password, appearance)
+                transfer::export_current(&store, &path, &password, appearance, &settings)
             });
             let weak = ui.as_weak();
             spawn(&ui, async move {

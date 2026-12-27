@@ -94,6 +94,8 @@ pub(super) fn connect_at_start(ui: &Desktop, policy: SafetyPolicy, state: &Rc<Re
     if !ui.get_connect_at_start() || ui.get_mock() || ui.get_safe() {
         return;
     }
+    let revision = ui.get_profiles_revision();
+    let choice = ui.get_choice_revision();
     let work = tokio::task::spawn_blocking(move || recovery::restore_at_start(policy));
     let vpn = state.clone();
     let weak = ui.as_weak();
@@ -101,7 +103,14 @@ pub(super) fn connect_at_start(ui: &Desktop, policy: SafetyPolicy, state: &Rc<Re
         let result = work.await.unwrap_or(Err(recovery::Error::Storage));
         let Some(ui) = weak.upgrade() else { return };
         // The user may have connected or chosen something else meanwhile.
-        if ui.get_phase() != Phase::Idle || usize::try_from(ui.get_selected()) != Ok(index) {
+        if !ui.get_connect_at_start()
+            || ui.get_loading()
+            || ui.get_transfer_busy()
+            || ui.get_profiles_revision() != revision
+            || ui.get_choice_revision() != choice
+            || ui.get_phase() != Phase::Idle
+            || usize::try_from(ui.get_selected()) != Ok(index)
+        {
             return;
         }
         let (state, report) = recovery_outcome(result);

@@ -1667,3 +1667,27 @@ msgstr "BYDLO не поддерживает ключи vpn://. Экспорти�
 
 msgid "The file holds access keys. Keep the password separate."
 msgstr "В файле есть ключи доступа. Храните пароль отдельно."
+
+msgctxt "RouteSummary"
+msgid "Routes set by the VPN profile"
+msgstr "Маршруты задаёт профиль VPN"
+
+msgctxt "Desktop"
+msgid "Save to import OpenVPN profile for {}"
+msgstr "«Сохранить» добавит профиль OpenVPN для {}"
+
+msgctxt "Desktop"
+msgid "Enter package names such as org.example.app. The last valid list is still in use."
+msgstr "Укажите имена пакетов, например org.example.app. Пока действует последний корректный список."
+
+msgctxt "Desktop"
+msgid "Export failed. The file may be incomplete. Do not use it as a backup."
+msgstr "Экспорт не удался. Файл может быть неполным. Не используйте его как резервную копию."
+
+msgctxt "Desktop"
+msgid "Check the package names in Apps outside the VPN."
+msgstr "Проверьте имена пакетов в списке приложений вне VPN."
+
+msgctxt "Desktop"
+msgid "Save app exclusions"
+msgstr "Сохранить исключения приложений"

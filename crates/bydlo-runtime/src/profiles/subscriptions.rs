@@ -60,6 +60,8 @@ pub struct Changed {
     pub profiles: Profiles,
     /// The profile to show.
     pub index: usize,
+    /// Map the visible selection even if its asynchronous save is still pending.
+    pub positions: Vec<Option<usize>>,
     /// What the downloaded list had besides the saved servers.
     pub report: ImportReport,
 }
@@ -301,6 +303,7 @@ impl Profiles {
         Ok(Changed {
             profiles: Self(updated, feeds),
             index: shown,
+            positions: moved,
             report,
         })
     }
@@ -310,7 +313,15 @@ impl Profiles {
 fn same_server(a: &ImportedProfile, b: &ImportedProfile) -> bool {
     let mut public = a.profile.clone();
     public.name.clone_from(&b.profile.name);
-    public == b.profile && a.credentials == b.credentials && a.options == b.options
+    if public != b.profile || a.credentials != b.credentials {
+        return false;
+    }
+    // Query keys are unique. Sort references, never copy secret values.
+    let mut left: Vec<_> = a.options.expose().iter().collect();
+    let mut right: Vec<_> = b.options.expose().iter().collect();
+    left.sort_unstable();
+    right.sort_unstable();
+    left == right
 }
 
 const FIRST_CHECK: Duration = Duration::from_secs(60);
@@ -318,8 +329,10 @@ const PERIOD: Duration = Duration::from_secs(12 * 60 * 60);
 const RETRY: Duration = Duration::from_secs(15 * 60);
 
 /// When to refresh every subscription (#777). Without the setting nothing is ever due.
-#[derive(Debug, Default)]
+#[derive(Clone, Default)]
+#[allow(missing_debug_implementations)] // Contains local subscription names.
 pub struct Schedule {
+    feeds: std::collections::HashMap<String, (Instant, u32)>,
     next: Option<Instant>,
     failures: u32,
 }
@@ -334,6 +347,25 @@ impl Schedule {
             return false;
         }
         now >= *self.next.get_or_insert(now + FIRST_CHECK)
+    }
+
+    pub fn record(&mut self, round: &Round, now: Instant) {
+        self.feeds
+            .retain(|name, _| round.outcomes.contains_key(name));
+        for (name, success) in &round.outcomes {
+            if let Some(ok) = success {
+                let failures = self.feeds.get(name).map_or(0, |entry| entry.1);
+                let mut timer = Self {
+                    failures,
+                    ..Self::default()
+                };
+                timer.finished(*ok, now);
+                if let Some(next) = timer.next {
+                    self.feeds.insert(name.clone(), (next, timer.failures));
+                }
+            }
+        }
+        self.next = self.feeds.values().map(|entry| entry.0).min();
     }
 
     /// The pause after an error doubles up to the normal period.
@@ -355,6 +387,8 @@ pub struct Round {
     /// Original row to final row. None means the server disappeared.
     pub positions: Vec<Option<usize>>,
     pub success: bool,
+    // None means the feed was not due in this round.
+    outcomes: std::collections::HashMap<String, Option<bool>>,
 }
 
 impl Profiles {
@@ -368,20 +402,57 @@ impl Profiles {
         self.refresh_with(store, || OsKeyring, client, active)
     }
 
+    pub fn refresh_due<T: Transport>(
+        &self,
+        store: &Store,
+        client: &mut Client<T>,
+        active: Option<usize>,
+        schedule: &Schedule,
+        now: Instant,
+    ) -> Round {
+        self.refresh_at(store, || OsKeyring, client, active, (schedule, now))
+    }
+
     fn refresh_with<T: Transport, K: KeyStore>(
         &self,
         store: &Store,
         keys: impl Fn() -> K,
         client: &mut Client<T>,
+        active: Option<usize>,
+    ) -> Round {
+        self.refresh_at(
+            store,
+            keys,
+            client,
+            active,
+            (&Schedule::default(), Instant::now()),
+        )
+    }
+
+    fn refresh_at<T: Transport, K: KeyStore>(
+        &self,
+        store: &Store,
+        keys: impl Fn() -> K,
+        client: &mut Client<T>,
         mut active: Option<usize>,
+        (schedule, now): (&Schedule, Instant),
     ) -> Round {
         let mut round = Round {
             updated: None,
             positions: (0..self.0.len()).map(Some).collect(),
             success: true,
+            outcomes: Default::default(),
         };
         let names: Vec<_> = self.subscription_names().map(str::to_owned).collect();
         for name in names {
+            if schedule
+                .feeds
+                .get(&name)
+                .is_some_and(|(next, _)| now < *next)
+            {
+                round.outcomes.insert(name, None);
+                continue;
+            }
             let current = round
                 .updated
                 .as_ref()
@@ -391,7 +462,10 @@ impl Profiles {
                 continue;
             };
             let change = Change::Scheduled(feed, active);
-            match current.change_mapped(store, keys(), Some(client), change, &mut round.positions) {
+            let result =
+                current.change_mapped(store, keys(), Some(client), change, &mut round.positions);
+            round.outcomes.insert(name, Some(result.is_ok()));
+            match result {
                 Ok(changed) => {
                     active = active.map(|_| changed.index);
                     round.updated = Some((changed.profiles, changed.index));
@@ -466,7 +540,7 @@ mod tests {
         let store = Store::at(dir.path().into());
         let keys = Keys::default();
         let mut client = Client::new(Fake(Some(
-            "socks://example.org:1080#One\nsocks://example.net:1080#Two",
+            "socks://example.org:1080#One\ntrojan://sample@example.net:443?type=ws&path=%2Fws&host=edge.example.org#Two",
         )));
         let (original, _) = Profiles::default()
             .change_with(&store, &keys, Some(&mut client), Change::add("A", URL))
@@ -499,7 +573,7 @@ mod tests {
         let store = Store::at(dir.path().into());
         let keys = Keys::default();
         let mut client = Client::new(Fake(Some(
-            "socks://example.org:1080#One\nsocks://example.net:1080#Two",
+            "socks://example.org:1080#One\ntrojan://sample@example.net:443?type=ws&path=%2Fws&host=edge.example.org#Two",
         )));
         let (original, _) = Profiles::default()
             .change_with(&store, &keys, Some(&mut client), Change::add("A", URL))
@@ -712,12 +786,64 @@ mod tests {
     }
 
     #[test]
+    fn only_failed_subscriptions_retry_early() {
+        struct Mixed(usize);
+        impl Transport for Mixed {
+            fn get(&mut self, _: &url::Url, _: usize) -> Result<Vec<u8>, RequestError> {
+                self.0 += 1;
+                if self.0 == 1 {
+                    Ok(NEW.as_bytes().to_vec())
+                } else {
+                    Err(RequestError::Failed)
+                }
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().into());
+        let keys = Keys::default();
+        let mut saved = Profiles::default();
+        for name in ["A", "B"] {
+            saved = saved
+                .change_with(
+                    &store,
+                    &keys,
+                    Some(&mut Client::new(Fake(Some(MANUAL)))),
+                    Change::add(name, URL),
+                )
+                .unwrap()
+                .0;
+        }
+        enable(&store);
+        let mut schedule = Schedule::default();
+        let now = Instant::now();
+        let mut client = Client::new(Mixed(0));
+        let round = saved.refresh_at(&store, || &keys, &mut client, None, (&schedule, now));
+        assert_eq!(client.journal().len(), 2);
+        schedule.record(&round, now);
+        let saved = round.updated.unwrap().0;
+        let retry = saved.refresh_at(
+            &store,
+            || &keys,
+            &mut client,
+            None,
+            (&schedule, now + RETRY),
+        );
+        assert_eq!(client.journal().len(), 3);
+        assert_eq!(retry.outcomes["A"], None);
+        assert_eq!(retry.outcomes["B"], Some(false));
+        schedule.record(&retry, now + RETRY);
+        assert_eq!(schedule.feeds["A"].0, now + PERIOD);
+        assert!(!schedule.due_enabled(false, now + PERIOD));
+        assert!(schedule.feeds.is_empty());
+    }
+
+    #[test]
     fn selection_follows_the_server_and_never_moves_to_another_one() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().into());
         let keys = Keys::default();
         let mut client = Client::new(Fake(Some(
-            "socks://example.org:1080#One\nsocks://example.net:1080#Two",
+            "socks://example.org:1080#One\ntrojan://sample@example.net:443?type=ws&path=%2Fws&host=edge.example.org#Two",
         )));
         let (manual, _) = Profiles::default()
             .import_with(&store, &keys, parse_subscription(MANUAL).unwrap(), None)
@@ -750,7 +876,7 @@ mod tests {
 
         // Same server, new name and position.
         let mut renamed = Client::new(Fake(Some(
-            "socks://example.net:1080#Two%205GB\nsocks://example.com:1080#Three",
+            "trojan://sample@example.net:443?type=ws&host=edge.example.org&path=%2Fws#Two%205GB\nsocks://example.com:1080#Three",
         )));
         let round = loaded.refresh_with(&store, || &keys, &mut renamed, Some(2));
         assert_eq!(round.positions, [Some(0), None, Some(1)]);
@@ -758,13 +884,28 @@ mod tests {
         assert_eq!((shown, updated.selected(&store)), (1, Some(1)));
         assert_eq!(always_on(&store), updated.selected(&store));
 
+        let mut different = Client::new(Fake(Some(
+            "trojan://sample@example.net:443?type=ws&host=edge.example.org&path=%2Fother#Two",
+        )));
+        let round = updated.refresh_with(&store, || &keys, &mut different, Some(1));
+        assert!(!round.success && round.updated.is_none());
+
         // The provider dropped it: a connection keeps it, otherwise nothing is selected.
         let mut dropped = Client::new(Fake(Some("socks://example.com:1080#Three")));
         let round = updated.refresh_with(&store, || &keys, &mut dropped, Some(1));
         assert!(!round.success && round.updated.is_none());
         assert_eq!(updated.selected(&store), Some(1));
-        let round = updated.refresh_with(&store, || &keys, &mut dropped, None);
-        let (updated, _) = round.updated.unwrap();
+        let change = updated
+            .change_mapped(
+                &store,
+                &keys,
+                Some(&mut dropped),
+                Change::Refresh(0),
+                &mut [],
+            )
+            .unwrap();
+        assert_eq!(change.positions[1], None);
+        let updated = change.profiles;
         assert_eq!(updated.selected(&store), None);
         assert_eq!(store.settings().unwrap().selected, None);
         assert_eq!(always_on(&store), None);
@@ -838,7 +979,7 @@ proxies:
         let store = Store::at(dir.path().into());
         let keys = Keys::default();
         let mut client = Client::new(Fake(Some(
-            "socks://example.org:1080#One\nsocks://example.net:1080#Two",
+            "socks://example.org:1080#One\ntrojan://sample@example.net:443?type=ws&path=%2Fws&host=edge.example.org#Two",
         )));
         for url in [
             "http://example.org/list",
