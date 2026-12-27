@@ -1240,7 +1240,7 @@ export component Desktop inherits Window {
                             color: root.muted; wrap: word-wrap; font-size: 12px;
                         }
                         if root.profiles.length > 10 : LineEdit {
-                            text <=> root.query; placeholder-text: @tr("Search servers");
+                            text <=> root.query; placeholder-text: @tr("Search servers"); accessible-label: self.placeholder-text;
                         }
                         if root.latency.length > 0 : Action {
                             label: root.fastest ? @tr("Original order") : @tr("Sort by latency");
@@ -1560,11 +1560,11 @@ export component Desktop inherits Window {
                         }
                         if root.tools-expanded && !root.android : LineEdit {
                             enabled: !root.zap && !root.zap-busy; text <=> root.zap-include;
-                            placeholder-text: @tr("Additional sites, separated by commas");
+                            placeholder-text: @tr("Additional sites, separated by commas"); accessible-label: self.placeholder-text;
                         }
                         if root.tools-expanded && !root.android : LineEdit {
                             enabled: !root.zap && !root.zap-busy; text <=> root.zap-exclude;
-                            placeholder-text: @tr("Excluded sites, separated by commas");
+                            placeholder-text: @tr("Excluded sites, separated by commas"); accessible-label: self.placeholder-text;
                         }
                         if root.tools-expanded && !root.zap-tpws && !root.android : HorizontalLayout {
                             height: 40px;

@@ -496,10 +496,10 @@ fn fields_and_lists_are_named(ui: &Desktop) {
     // TgWsProxy first, then Zapret: an open section names its button differently.
     press(ui, "Дополнительно");
     press(ui, "Дополнительно");
-    collect("tools", 8);
+    collect("tools", 10);
     // tpws on macOS has no game filter.
     ui.set_zap_tpws(true);
-    collect("tools with tpws", 7);
+    collect("tools with tpws", 9);
     ui.set_zap_tpws(false);
     ui.set_page(2);
     press(ui, "Дополнительно");
@@ -542,6 +542,8 @@ fn fields_and_lists_are_named(ui: &Desktop) {
     press(ui, "Отмена");
     for label in [
         "Стратегия",
+        "Свои сайты через запятую",
+        "Исключения через запятую",
         "Язык",
         "Тема",
         "Подписка",
