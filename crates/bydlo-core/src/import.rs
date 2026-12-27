@@ -260,11 +260,30 @@ fn auth(scheme: &str, raw: &str, legacy: bool) -> Result<(Protocol, Credentials)
                 }
             };
             let (method, pw) = user.split_once(':').ok_or(E::Credentials)?;
-            if method.is_empty()
-                || !method
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || c == b'-')
-            {
+            if !matches!(
+                method,
+                "none"
+                    | "plain"
+                    | "aes-128-gcm"
+                    | "aes-192-gcm"
+                    | "aes-256-gcm"
+                    | "chacha20-ietf-poly1305"
+                    | "xchacha20-ietf-poly1305"
+                    | "chacha20-poly1305"
+                    | "2022-blake3-aes-128-gcm"
+                    | "2022-blake3-aes-256-gcm"
+                    | "2022-blake3-chacha20-poly1305"
+                    | "aes-128-ctr"
+                    | "aes-192-ctr"
+                    | "aes-256-ctr"
+                    | "aes-128-cfb"
+                    | "aes-192-cfb"
+                    | "aes-256-cfb"
+                    | "rc4-md5"
+                    | "chacha20-ietf"
+                    | "xchacha20"
+                    | "chacha20"
+            ) {
                 return Err(E::Credentials);
             }
             Ok((
@@ -364,6 +383,26 @@ pub fn parse_link(input: &str) -> Result<ImportedProfile> {
         }
         let value = decode(v)?;
         match key.as_str() {
+            "fp" if !matches!(
+                value.as_str(),
+                "" | "chrome"
+                    | "firefox"
+                    | "safari"
+                    | "ios"
+                    | "android"
+                    | "edge"
+                    | "360"
+                    | "qq"
+                    | "random"
+                    | "randomized"
+                    | "randomizedalpn"
+                    | "randomizednoalpn"
+                    | "unsafe"
+                    | "hellogolang"
+            ) =>
+            {
+                return Err(E::UnsupportedOptions);
+            }
             "type" | "security" | "sni" if value.is_empty() => (),
             "type" => profile.transport = Some(value),
             "security" if scheme == "https" && value != "tls" => return Err(E::Link),

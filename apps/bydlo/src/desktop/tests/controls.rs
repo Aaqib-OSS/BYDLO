@@ -104,6 +104,7 @@ fn window(state: &State) -> (Desktop, Calls, Vec<&'static str>) {
         on_telegram_key();
         on_zapret();
         on_copy_link();
+        on_open_telegram();
         on_import_source(source);
         on_subscription(index, remove, name, url);
         on_quit();

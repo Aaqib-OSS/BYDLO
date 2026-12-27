@@ -128,7 +128,12 @@ fn settings_retry_only_acknowledges_a_successful_snapshot() {
 impl Desktop {
     pub(super) fn read_settings(&self, store: &Store) -> Option<Settings> {
         let issue = match store.load() {
-            Ok(Loaded::Current(state)) => return Some(state.settings),
+            Ok(Loaded::Current(mut state)) => {
+                if state.settings.language.is_none() {
+                    state.settings.language = store.initial_language();
+                }
+                return Some(state.settings);
+            }
             Ok(Loaded::Recovered(_)) => StorageState::Backup,
             Err(StoreError::Version(_)) => StorageState::Newer,
             Err(StoreError::Damaged) => StorageState::Damaged,

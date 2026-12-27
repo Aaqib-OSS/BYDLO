@@ -470,7 +470,7 @@ mod tests {
         let import =
             |paths| ProfileUpdate::prepare(Profiles::default(), None, Import::Files(paths), None);
         let update = import(vec![home.clone(), work.clone()]).unwrap();
-        assert_eq!(update.notice, Notice::None);
+        assert_eq!(update.notice, Notice::ProfilesAdded);
         let mixed = import(vec![bad.clone(), home, photo.clone(), work, backup]).unwrap();
         assert_eq!(mixed.notice, Notice::ImportReport);
         assert_eq!(mixed.report.invalid, 3);

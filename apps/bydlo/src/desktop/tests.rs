@@ -805,7 +805,7 @@ fn mock_desktop_session() {
     assert_eq!(ui.prefs().language, Some(AppLanguage::Ru));
     for phase in [Phase::Connecting, Phase::Connected, Phase::Stopping] {
         ui.set_phase(phase);
-        assert!(!ui.get_can_manage_subscriptions());
+        assert_eq!(ui.get_can_manage_subscriptions(), phase == Phase::Connected);
     }
     ui.set_phase(Phase::Idle);
     ui.set_mock(true);

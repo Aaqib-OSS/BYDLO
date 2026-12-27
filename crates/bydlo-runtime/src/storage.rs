@@ -487,6 +487,15 @@ impl Store {
             interrupt_after_backup: false,
         }
     }
+    /// Choose a display language without overriding a later legacy migration.
+    pub fn initial_language(&self) -> Option<Language> {
+        if self.path().exists() || self.backup().exists() {
+            return None;
+        }
+        let code = sys_locale::get_locale()?;
+        Language::from_code(code.split(['-', '_']).next()?)
+    }
+
     pub fn directory(&self) -> &Path {
         &self.dir
     }
@@ -535,11 +544,6 @@ impl Store {
                         Ok(Snapshot::Ready(Loaded::Current(State {
                             settings: Settings {
                                 retry: true,
-                                language: sys_locale::get_locale()
-                                    .and_then(|code| {
-                                        Language::from_code(code.split(['-', '_']).next()?)
-                                    })
-                                    .filter(|language| *language == Language::En),
                                 ..Default::default()
                             },
                             ..Default::default()

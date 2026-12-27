@@ -360,7 +360,7 @@ mod tests {
         ui.invoke_toggle();
         assert_eq!(ui.get_phase(), Phase::Idle);
         report_is_copied_exactly_as_shown(&ui);
-        subscriptions_need_real_mode_and_no_connection();
+        subscriptions_need_real_mode_and_a_stable_phase();
         transfer::tests::opened_files_start_the_password_step_and_save_results_end_the_export();
         transfer::tests::bound_sheet_opens_the_picker_and_polls_events();
         import::tests::content_is_imported_or_previewed();
@@ -393,11 +393,11 @@ mod tests {
         ui.set_diagnostic_text("".into());
     }
 
-    fn subscriptions_need_real_mode_and_no_connection() {
+    fn subscriptions_need_real_mode_and_a_stable_phase() {
         let ui = window(SafetyPolicy::from_sources(|_| None, [] as [&str; 0])).unwrap();
         assert!(ui.get_can_manage_subscriptions());
         ui.set_phase(Phase::Connected);
-        assert!(!ui.get_can_manage_subscriptions());
+        assert!(ui.get_can_manage_subscriptions());
         ui.set_phase(Phase::Idle);
         ui.set_mock(true);
         assert!(!ui.get_can_manage_subscriptions());
