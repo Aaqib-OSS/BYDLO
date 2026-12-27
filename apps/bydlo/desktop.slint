@@ -1090,8 +1090,9 @@ export component Desktop inherits Window {
                         height: 128px;
                         y: connection.top;
                         status: root.loading && root.profiles.length == 0 ? @tr("Updating profiles…") :
-                            root.phase == Phase.connected && (root.check-failed || root.check-pending) ? root.status :
                             root.failed ? @tr("Connection error") :
+                            root.phase == Phase.connected && root.check-pending ? @tr("Checking connection…") :
+                            root.phase == Phase.connected && root.check-failed ? @tr("No response. Try another server.") :
                             root.phase == Phase.stopping ? @tr("Please wait") :
                             root.phase == Phase.connected && !root.split-openvpn ? @tr("Connected") : root.status;
                         ink: root.status-color;
