@@ -342,3 +342,29 @@ pub fn wireguard_link(input: &str) -> Result<WireGuard, Invalid> {
     }
     wireguard(&(interface + &peer))
 }
+
+impl WireGuard {
+    pub fn into_profile(
+        self,
+        name: Option<String>,
+    ) -> Result<crate::profile::ImportedProfile, Invalid> {
+        use crate::{
+            generate::amneziawg_conf,
+            profile::{Credentials, ImportedProfile, Profile, Protocol, Secret},
+        };
+        let (host, port) = self.peers.first().ok_or(Invalid(1))?.endpoint.clone();
+        Ok(ImportedProfile {
+            profile: Profile {
+                name,
+                host,
+                port,
+                protocol: Protocol::AmneziaWg,
+                transport: None,
+                security: None,
+                server_name: None,
+            },
+            credentials: Credentials::AmneziaWg(amneziawg_conf(&self)),
+            options: Secret::new(Vec::new()),
+        })
+    }
+}

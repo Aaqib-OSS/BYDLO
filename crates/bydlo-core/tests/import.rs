@@ -196,7 +196,7 @@ fn mixed_subscription_keeps_valid_links_and_reports_decoded_positions() -> Resul
             .into_iter()
             .map(|s| (s.number, s.error))
             .collect();
-        assert_eq!(errors, [(2, E::UnknownScheme), (4, E::Json), (5, E::Link)]);
+        assert_eq!(errors, [(2, E::Link), (4, E::Json), (5, E::Link)]);
     }
     Ok(())
 }
@@ -252,9 +252,7 @@ fn unsupported_subscription_reports_first_nonblank_line() {
         parse_subscription(body),
         parse_subscription(&STANDARD.encode(body)),
     ] {
-        assert!(
-            matches!(result, Err(E::Line { number: 2, source }) if *source == E::UnknownScheme)
-        );
+        assert!(matches!(result, Err(E::Line { number: 2, source }) if *source == E::Link));
     }
 }
 
@@ -419,4 +417,22 @@ fn a_name_never_refuses_a_link() -> Result<(), E> {
         assert!(matches!(parse_link(bad), Err(E::Encoding)), "{bad}");
     }
     Ok(())
+}
+
+#[test]
+fn wireguard_is_a_list_entry() {
+    let key = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+    let link = format!(
+        "wireguard://{key}@example.org:51820?address=10.0.0.2%2F32&publickey={key}#My%20office"
+    );
+    for text in [
+        link.clone(),
+        format!("# list\n{link}\nsocks://example.org:1080"),
+    ] {
+        for input in [text.clone(), STANDARD.encode(&text)] {
+            let data = parse_subscription(&input).unwrap();
+            assert!(data.skipped.is_empty());
+            assert_eq!(data.profiles[0].profile.name.as_deref(), Some("My office"));
+        }
+    }
 }

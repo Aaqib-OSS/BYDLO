@@ -369,7 +369,9 @@ fn stream_settings<'a>(
             "spx" if reality && value.starts_with('/') && !value.chars().any(char::is_control) => {}
             "pbk" if !reality && value.is_empty() => (),
             "encryption" if kind == Kind::Vless && value == "none" => (),
-            "flow" if kind == Kind::Vless => auth["flow"] = json!(flow(value, sing)?),
+            "flow" if kind == Kind::Vless && security != "none" => {
+                auth["flow"] = json!(flow(value, sing)?)
+            }
             "path" | "host" if ws && value.chars().any(char::is_control) => {
                 return Err(Error::Option);
             }
@@ -380,6 +382,7 @@ fn stream_settings<'a>(
             // WebSocket runs over HTTP/1.1. Without a list both engines offer exactly that; with
             // `h2` in it the server may choose HTTP/2, and the handshake fails.
             "alpn" if ws && security != "none" => (),
+            "fp" if quic => (),
             "fp" if security != "none" => options.fingerprint = Some(value),
             "pbk" if reality && !value.is_empty() => options.public_key = Some(value),
             "sid" if reality => options.short_id = value,

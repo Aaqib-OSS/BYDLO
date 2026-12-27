@@ -58,9 +58,9 @@ ok ss://2022-blake3-aes-256-gcm:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA%3D%3
 # Hysteria 2 and TUIC
 ok hysteria2://fake-password@de.example.com:443?sni=de.example.com&insecure=0#Hysteria%202
 ok hy2://user:fake-password@de.example.com:443/?sni=de.example.com&obfs=salamander&obfs-password=fake-obfs&alpn=h3#Hysteria%202%20salamander
-!1038 hysteria2://fake-password@de.example.com:443?security=tls&fp=chrome&alpn=h3&sni=de.example.com#Hysteria%202%203x-ui
+ok hysteria2://fake-password@de.example.com:443?security=tls&fp=chrome&alpn=h3&sni=de.example.com#Hysteria%202%203x-ui
 ok tuic://6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11:fake-password@de.example.com:443?congestion_control=bbr&udp_relay_mode=native&alpn=h3&sni=de.example.com&allow_insecure=0#TUIC
-!1038 tuic://6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11:fake-password@de.example.com:443?congestion_control=bbr&alpn=h3&fp=chrome&security=tls&sni=de.example.com#TUIC%20fp
+ok tuic://6f1b3a52-1c7e-4e0b-9d2a-0f9b7e3c5a11:fake-password@de.example.com:443?congestion_control=bbr&alpn=h3&fp=chrome&security=tls&sni=de.example.com#TUIC%20fp
 #1026 hysteria2://fake-password@de.example.com:443?sni=de.example.com&mport=20000-30000#Hysteria%202%20mport
 #1026 hysteria2://fake-password@de.example.com:20000-30000?sni=de.example.com#Hysteria%202%20port%20range
 #1027 hysteria2://fake-password@de.example.com:443?sni=de.example.com&pinSHA256=AA%3ABB#Hysteria%202%20pin

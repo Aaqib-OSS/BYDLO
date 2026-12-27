@@ -1096,7 +1096,7 @@ async fn run(policy: SafetyPolicy) -> Result<(), String> {
             }
         }
     }
-    // #1038: panels add `fp` to QUIC servers too. The fix must turn these into usual cases.
+    // #1038: panels add `fp` to QUIC servers too. Require a working connection.
     for case in cases().into_iter().filter(|c| tls && is_quic(c.name)) {
         let link: fn(u16) -> String = if case.name == "tuic" {
             |p| {
@@ -1109,10 +1109,10 @@ async fn run(policy: SafetyPolicy) -> Result<(), String> {
         };
         let case = Case { link, ..case };
         match run_case(policy, &data, (&singbox, &xray), &case, target).await {
-            Err(error) => println!("known {} with fp, #1038: {error}", case.name),
-            Ok(()) => {
+            Ok(()) => println!("ok    {} with fp", case.name),
+            Err(error) => {
                 failed += 1;
-                println!("FAIL  {} with fp works: update #1038", case.name);
+                println!("FAIL  {} with fp: {error}", case.name);
             }
         }
     }
