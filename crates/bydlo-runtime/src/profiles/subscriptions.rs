@@ -440,6 +440,26 @@ mod tests {
     }
 
     #[test]
+    fn refresh_accepts_wireguard() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().into());
+        let keys = Keys::default();
+        let mut client = Client::new(Fake(Some(NEW)));
+        let (original, _) = Profiles::default()
+            .change_with(&store, &keys, Some(&mut client), Change::add("A", URL))
+            .unwrap();
+        let mut refresh = Client::new(Fake(Some(
+            "# feed\nwireguard://AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=@example.org:51820?address=10.0.0.2%2F32&publickey=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=#My%20office",
+        )));
+        let (updated, _) = original
+            .change_with(&store, &keys, Some(&mut refresh), Change::Refresh(0))
+            .unwrap();
+        assert_eq!(
+            updated.items().next().unwrap().profile.name.as_deref(),
+            Some("My office")
+        );
+    }
+    #[test]
     fn deleting_one_member_keeps_the_rest_refreshable() {
         use crate::profiles::ProfileEdit;
         let dir = tempfile::tempdir().unwrap();
