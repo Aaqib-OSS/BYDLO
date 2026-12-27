@@ -27,6 +27,7 @@ pub struct Config {
     pub cf_domains: Vec<String>,
     pub worker_domains: Vec<String>,
     pub refresh_domains: bool,
+    pub disable_builtin: bool,
     pub http2_media: bool,
     /// Explicit opt-in for unencrypted CF WebSockets.
     pub plain_cf: bool,
@@ -42,7 +43,10 @@ impl Default for Config {
             port: 1443,
             listen: Ipv4Addr::LOCALHOST,
             trusted_proxy: None,
-            dc_ips: BTreeMap::new(),
+            dc_ips: BTreeMap::from([
+                (2, Ipv4Addr::new(149, 154, 167, 220)),
+                (4, Ipv4Addr::new(149, 154, 167, 220)),
+            ]),
             force_test_dc: false,
             tcp_fallback: true,
             pool_size: 0,
@@ -50,6 +54,7 @@ impl Default for Config {
             cf_domains: Vec::new(),
             worker_domains: Vec::new(),
             refresh_domains: false,
+            disable_builtin: false,
             http2_media: true,
             plain_cf: false,
             fake_tls_domain: None,

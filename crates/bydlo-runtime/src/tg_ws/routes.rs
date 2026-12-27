@@ -56,14 +56,16 @@ pub(super) fn plan(session: &Session, cfg: &Config) -> Result<Vec<Route>> {
     let dc = session.dc.unsigned_abs();
     let test = session.test || cfg.force_test_dc;
     let dst = address(dc, test)?;
-    for host in endpoints(session) {
-        routes.push(Route::Web {
-            host,
-            ip: cfg.dc_ips.get(&dc).copied(),
-            path: if test { "apiws_test" } else { "apiws" }.into(),
-            tls: true,
-            cf: false,
-        });
+    if let Some(ip) = cfg.dc_ips.get(&dc).copied() {
+        for host in endpoints(session) {
+            routes.push(Route::Web {
+                host,
+                ip: Some(ip),
+                path: if test { "apiws_test" } else { "apiws" }.into(),
+                tls: true,
+                cf: false,
+            });
+        }
     }
     for host in &cfg.worker_domains {
         routes.push(Route::Web {
@@ -75,7 +77,19 @@ pub(super) fn plan(session: &Session, cfg: &Config) -> Result<Vec<Route>> {
         });
     }
     if !test {
-        for domain in &cfg.cf_domains {
+        let mut domains = if cfg.cf_domains.is_empty() && !cfg.disable_builtin && !cfg.plain_cf {
+            config::parse_list(include_str!("cf-domains.txt"))?
+        } else {
+            cfg.cf_domains.clone()
+        };
+        for i in (1..domains.len()).rev() {
+            let mut bytes = [0; 4];
+            if getrandom::fill(&mut bytes).is_err() {
+                break;
+            }
+            domains.swap(i, (u32::from_ne_bytes(bytes) as usize) % (i + 1));
+        }
+        for domain in domains {
             let host = format!("kws{dc}.{domain}");
             if session.dc < 0 && cfg.http2_media && !cfg.plain_cf {
                 routes.push(Route::Http(host.clone()))
@@ -402,7 +416,8 @@ impl Router {
                 }
             }
         }
-        let deadline = Instant::now() + Duration::from_secs(45);
+        let deadline = Instant::now() + Duration::from_secs(24);
+        let attempt = Duration::from_secs(4);
         let mut last = Error::Backoff(s.dc);
         let mut paused = Vec::new();
         // The last step tries one of the paused routes.
@@ -424,14 +439,14 @@ impl Router {
             };
             // Reserve the last attempt for TCP even if multiple WebSocket hosts timed out.
             let end = if self.cfg.tcp_fallback && !matches!(route, Route::Tcp(_)) {
-                deadline - DEADLINE
+                deadline - attempt
             } else {
                 deadline
             };
             if Instant::now() >= end {
                 continue;
             }
-            let until = end.min(Instant::now() + DEADLINE);
+            let until = end.min(Instant::now() + attempt);
             match tokio::time::timeout_at(until, self.attempt(&route, s)).await {
                 Err(_) => last = route.failure(s.dc, Error::Timeout),
                 Ok(Err(error)) => last = route.failure(s.dc, error),

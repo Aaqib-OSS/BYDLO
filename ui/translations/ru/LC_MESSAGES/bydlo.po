@@ -452,6 +452,38 @@ msgid "Start"
 msgstr "Запустить"
 
 msgctxt "Desktop"
+msgid "Telegram may use third-party relays selected by Flowseal. Disable them in Advanced."
+msgstr "Telegram может использовать сторонние узлы из списка Flowseal. Их можно отключить в дополнительных настройках."
+
+msgctxt "Desktop"
+msgid "Disable built-in CF relays selected by Flowseal"
+msgstr "Не использовать встроенные узлы CF из списка Flowseal"
+
+msgctxt "Desktop"
+msgid "Checking connection…"
+msgstr "Проверка соединения…"
+
+msgctxt "Desktop"
+msgid "No response. Try another server."
+msgstr "Нет ответа. Попробуйте другой сервер."
+
+msgctxt "Desktop"
+msgid "Keyring locked"
+msgstr "Хранилище заблокировано"
+
+msgctxt "Desktop"
+msgid "Missing credentials"
+msgstr "Нет данных для входа"
+
+msgctxt "Desktop"
+msgid "Invalid profile data"
+msgstr "Повреждены данные профиля"
+
+msgctxt "Desktop"
+msgid "Unsupported profile options"
+msgstr "Параметры профиля не поддерживаются"
+
+msgctxt "Desktop"
 msgid "Copy Telegram link"
 msgstr "Скопировать ссылку Telegram"
 

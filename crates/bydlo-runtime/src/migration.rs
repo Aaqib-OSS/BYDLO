@@ -5,7 +5,8 @@ use crate::{
     storage::{Language, Loaded, Store, StoreError, atomic, writer_lock},
     vault::{Vault, VaultError},
 };
-use bydlo_core::legacy04::{self, DocumentError, SkipReason};
+pub use bydlo_core::legacy04::SkipReason;
+use bydlo_core::legacy04::{self, DocumentError};
 use bydlo_platform::{
     KeyStore,
     legacy04::{LegacySecretError, LegacySecrets},
@@ -58,8 +59,7 @@ pub struct Report {
     pub already_present: usize,
     pub skipped: Vec<Skipped>,
     pub damaged_profiles: usize,
-    /// The migration does not recreate subscriptions or chains. It copies their profiles
-    /// as standalone profiles.
+    /// Number of source subscriptions, including unreadable ones.
     pub subscriptions: usize,
     pub chains: usize,
     pub language: Option<String>,
@@ -84,7 +84,9 @@ fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, MigrationError> {
 
 /// Whether the one-time migration may still run.
 pub fn pending(store: &Store, legacy: &Path) -> bool {
-    !store.directory().join(MARKER).exists() && legacy.join("profiles.json").exists()
+    let marker = store.directory().join(MARKER);
+    legacy.join("profiles.json").exists()
+        && (!marker.exists() || fs::read(marker).is_ok_and(|bytes| bytes == b"1\n"))
 }
 
 /// Probe the default 0.4 directory without opening either keyring.
@@ -106,7 +108,9 @@ pub fn migrate<K: KeyStore>(
     legacy: &Path,
     secrets: &impl LegacySecrets,
 ) -> Result<Report, MigrationError> {
-    if store.directory().join(MARKER).exists() {
+    let marker = read_optional(&store.directory().join(MARKER))?;
+    let upgrade = marker.as_deref() == Some(b"1\n");
+    if marker.is_some() && !upgrade {
         return Err(MigrationError::AlreadyDone);
     }
     let bytes =
@@ -122,7 +126,43 @@ pub fn migrate<K: KeyStore>(
         chains: document.chains,
         ..Report::default()
     };
+    let mut feeds = Vec::new();
+    if !upgrade {
+        for (id, name) in &document.feeds {
+            let url = match secrets.load(&format!("subscription:{id}")) {
+                Ok(Some(values)) => values.get("url").cloned(),
+                Err(LegacySecretError::Unavailable) => {
+                    report.skipped.push(Skipped {
+                        name: name.clone(),
+                        reason: NotMigrated::VaultLocked,
+                    });
+                    continue;
+                }
+                _ => None,
+            };
+            if let Some(address) =
+                url.filter(|address| bydlo_core::transfer::valid_feed(name, address))
+            {
+                feeds.push((
+                    *id,
+                    crate::vault::Feed {
+                        name: name.clone(),
+                        address,
+                        members: Vec::new(),
+                    },
+                ));
+            } else {
+                report.skipped.push(Skipped {
+                    name: name.clone(),
+                    reason: SkipReason::Secrets.into(),
+                });
+            }
+        }
+    }
     for legacy_profile in &document.profiles {
+        if upgrade && !legacy_profile.previously_unsupported() {
+            continue;
+        }
         let id = legacy_profile.id.to_string();
 
         let skip = |reason: NotMigrated| Skipped {
@@ -141,17 +181,20 @@ pub fn migrate<K: KeyStore>(
             }
         };
         match legacy_profile.convert(&values) {
-            Ok(imported) => inputs.push((id, imported)),
+            Ok(imported) => {
+                if let Some((_, feed)) = feeds
+                    .iter_mut()
+                    .find(|(source, _)| Some(*source) == legacy_profile.subscription_id)
+                {
+                    feed.members.push(id.clone());
+                }
+                inputs.push((id, imported));
+            }
             Err(reason) => report.skipped.push(skip(reason.into())),
         }
     }
     let _guard = writer_lock(store.directory()).map_err(StoreError::Io)?;
-    if store
-        .directory()
-        .join(MARKER)
-        .try_exists()
-        .map_err(StoreError::Io)?
-    {
+    if read_optional(&store.directory().join(MARKER))? != marker {
         return Err(MigrationError::AlreadyDone);
     }
     let Loaded::Current(mut state) = store.load_locked()? else {
@@ -167,11 +210,17 @@ pub fn migrate<K: KeyStore>(
         state.settings.language = report.language.as_deref().and_then(Language::from_code);
     }
     let total = inputs.len();
-    report.migrated = vault.migrate_locked(inputs, &mut state.profiles)?;
+    let feeds = feeds
+        .into_iter()
+        .map(|(_, feed)| feed)
+        .filter(|feed| !feed.members.is_empty())
+        .collect::<Vec<_>>();
+    inputs.sort_by_key(|(id, _)| feeds.iter().position(|f| f.members.contains(id)));
+    report.migrated = vault.migrate_locked(inputs, feeds, &mut state.profiles)?;
     report.already_present = total - report.migrated;
     store.save_migration_locked(&state)?;
     if !report.retry_possible() {
-        atomic(&store.directory().join(MARKER), b"1\n").map_err(StoreError::from)?;
+        atomic(&store.directory().join(MARKER), b"2\n").map_err(StoreError::from)?;
     }
     Ok(report)
 }

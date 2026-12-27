@@ -287,6 +287,46 @@ fn imported_domains_are_normalized_and_require_quorum() -> Result<()> {
 }
 
 #[test]
+fn default_routes_when_direct_telegram_is_unavailable() -> Result<()> {
+    use routes::Route;
+    let mut cfg = Config::default();
+    let mut s = Session::accept(&header(PADDED), &KEY)?;
+    assert!(!cfg.refresh_domains);
+    assert_eq!(
+        config::parse_list(include_str!("cf-domains.txt"))?.len(),
+        20
+    );
+    let plan = routes::plan(&s, &cfg)?;
+    assert!(
+        matches!(&plan[0],Route::Web{ip:Some(ip),cf:false,..} if ip.octets()==[149,154,167,220])
+    );
+    assert!(plan.iter().any(|r| matches!(
+        r,
+        Route::Web {
+            cf: true,
+            tls: true,
+            ..
+        }
+    )));
+    for domain in config::parse_list(include_str!("cf-domains.txt"))? {
+        assert!(plan.iter().any(
+            |route| matches!(route,Route::Web{host,cf:true,..} if host==&format!("kws2.{domain}"))
+        ));
+    }
+    s.dc = 1;
+    assert!(matches!(
+        routes::plan(&s, &cfg)?.first(),
+        Some(Route::Web { cf: true, .. })
+    ));
+    cfg.disable_builtin = true;
+    assert!(matches!(
+        routes::plan(&s, &cfg)?.as_slice(),
+        [Route::Tcp(_)]
+    ));
+    Ok(())
+}
+
+#[test]
 fn fallback_plan_separates_media_workers_and_test_dcs() -> Result<()> {
     use routes::Route;
     let mut cfg = Config {

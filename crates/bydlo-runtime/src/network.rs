@@ -193,6 +193,39 @@ impl Client<Https> {
         Ok(client)
     }
 }
+/// One explicit desktop connection check, through the mixed loopback port or active TUN.
+#[cfg(not(target_os = "android"))]
+pub(crate) async fn check_connection(
+    policy: SafetyPolicy,
+    log: &RequestLog,
+    proxy: Option<u16>,
+) -> bool {
+    let policy = policy.with_process();
+    if policy.is_safe_dev() || policy.engine_mode() == EngineMode::Mock {
+        return false;
+    }
+    let mut builder = reqwest::Client::builder()
+        .no_proxy()
+        .https_only(true)
+        .timeout(Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::none());
+    if let Some(port) = proxy {
+        let Ok(route) = reqwest::Proxy::https(format!("http://127.0.0.1:{port}")) else {
+            return false;
+        };
+        builder = builder.proxy(route);
+    }
+    let Ok(client) = builder.build() else {
+        return false;
+    };
+    log.record(Purpose::ConnectionCheck, "cp.cloudflare.com");
+    client
+        .get("https://cp.cloudflare.com/generate_204")
+        .send()
+        .await
+        .is_ok_and(|r| r.status().as_u16() == 204)
+}
+
 impl Transport for Https {
     #[cfg(target_os = "android")]
     fn get(&mut self, url: &Url, limit: usize) -> Result<Vec<u8>, RequestError> {

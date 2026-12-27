@@ -66,6 +66,7 @@ fn configuration(settings: &Settings) -> Config {
         cf_domains: options.cf_domains,
         worker_domains: options.worker_domains,
         refresh_domains: options.refresh_domains,
+        disable_builtin: options.disable_builtin,
         fake_tls_domain: options.fake_tls_domain,
         ..default
     }
@@ -81,6 +82,7 @@ pub struct Form {
     pub workers: String,
     pub domains: String,
     pub refresh: bool,
+    pub disable_builtin: bool,
     pub tcp: bool,
 }
 
@@ -96,6 +98,7 @@ impl Form {
             workers: options.worker_domains.join(", "),
             domains: options.cf_domains.join(", "),
             refresh: options.refresh_domains,
+            disable_builtin: options.disable_builtin,
             tcp: !options.no_tcp,
         }
     }
@@ -122,6 +125,7 @@ impl Form {
             worker_domains: list(&self.workers)?,
             cf_domains: list(&self.domains)?,
             refresh_domains: self.refresh,
+            disable_builtin: self.disable_builtin,
             no_tcp: !self.tcp,
         };
         if options.worker_domains.len() + options.cf_domains.len() > MAX_DOMAINS {
@@ -430,6 +434,7 @@ pub(super) mod tests {
             workers: "b.example.net, a.example.net b.example.net".into(),
             domains: "example.com".into(),
             refresh: true,
+            disable_builtin: true,
             tcp: false,
         };
         let saved = save(&store, &form).unwrap();

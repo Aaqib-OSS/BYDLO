@@ -56,6 +56,30 @@ fn a_subscription_accounts_for_every_server() {
     for body in [text.clone(), STANDARD.encode(&text)] {
         let list = parse_subscription(&body).unwrap_or_else(|e| panic!("{e:?}"));
         assert_eq!(list.skipped.len(), known);
+        let expected: Vec<_> = links
+            .iter()
+            .enumerate()
+            .filter(|(_, pair)| pair.0.starts_with('#'))
+            .map(|(i, _)| i + 1)
+            .collect();
+        assert_eq!(
+            list.skipped
+                .iter()
+                .map(|row| row.number)
+                .collect::<Vec<_>>(),
+            expected
+        );
+        for profile in &list.profiles {
+            assert!(Engine::ALL.into_iter().any(|e| {
+                generate(
+                    e,
+                    profile,
+                    Mode::Proxy(1080.try_into().unwrap()),
+                    Routing::All,
+                )
+                .is_ok()
+            }));
+        }
         assert_eq!(list.profiles.len(), links.len() - known);
         assert!(list.profiles.iter().all(|p| p.profile.name.is_some()));
     }
