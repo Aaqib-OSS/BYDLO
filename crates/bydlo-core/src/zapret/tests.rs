@@ -243,7 +243,9 @@ fn lists_are_data_only() {
 #[test]
 fn user_sites_and_exclusions_reach_every_platform() {
     for platform in [Platform::Windows, Platform::Linux, Platform::MacOs] {
-        let plan = settings(platform.strategies()[0]).plan(platform).unwrap();
+        let mut config = settings(platform.strategies()[0]);
+        config.game_filter = GameFilter::Off;
+        let plan = config.plan(platform).unwrap();
         assert!(plan.lists().any(|(_, text)| text == "example.org\n"));
         assert!(plan.lists().any(|(_, text)| text == "private.example\n"));
     }

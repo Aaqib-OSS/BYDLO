@@ -764,6 +764,7 @@ dependencies = [
  "slint",
  "slint-build",
  "tempfile",
+ "time",
  "tokio",
  "zeroize",
 ]

@@ -239,7 +239,7 @@ fn a_failed_subscription_can_be_corrected(ui: &Desktop) {
         ),
         (
             Error::NoServers,
-            "В подписке нет серверов, которые поддерживает BYDLO.",
+            "Нет поддерживаемых серверов. Импортируйте свой JSON из файла.",
         ),
     ] {
         press(ui, "Добавить");
