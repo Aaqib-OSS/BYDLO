@@ -130,6 +130,12 @@ jobs:
         run: |
           source scripts/env.sh
           python3 scripts/android/check-intents.py
+      - name: Test document writes and proxy service ordering without Android
+        run: |
+          source scripts/env.sh
+          src=apps/bydlo-android/src/main/kotlin/org/bydlo/preview
+          kotlinc "$src/DocumentWrite.kt" "$src/ProxyWorkers.kt" scripts/android/DocumentAndServiceTest.kt -include-runtime -d .tmp/android-unit.jar
+          java -jar .tmp/android-unit.jar
       - name: Set up Android targets and build tools
         run: |
           source scripts/env.sh

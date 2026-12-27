@@ -405,14 +405,8 @@ class MainActivity : NativeActivity() {
     }
 }
 
-private fun write(resolver: ContentResolver, uri: Uri, file: ByteArray): Boolean = try {
-    // ACTION_CREATE_DOCUMENT grants one URI, not a parent for a temporary sibling.
-    // Refuse to truncate an existing document, including a provider's unexpected reuse.
-    val empty = resolver.openInputStream(uri)?.use { it.read() == -1 } == true
-    empty && resolver.openOutputStream(uri, "wt")?.use { it.write(file) } != null
-} catch (e: Exception) {
-    false
-}
+private fun write(resolver: ContentResolver, uri: Uri, file: ByteArray): Boolean =
+    writeNewDocument(file, { resolver.openInputStream(uri) }, { resolver.openOutputStream(uri, "wt") })
 
 // The user may have picked an existing file: never delete one with content.
 private fun deleteEmpty(resolver: ContentResolver, uri: Uri) {

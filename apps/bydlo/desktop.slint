@@ -833,7 +833,7 @@ export component Desktop inherits Window {
     private property <color> line: dark ? #2a2a31 : #dedee4;
     private property <color> accent-color: accent-light;
     private property <color> highlight: dark ? accent-dark : accent-light;
-    private property <color> status-color: failed ? danger : waiting ? pending : highlight;
+    out property <color> status-color: failed ? danger : waiting ? pending : highlight;
     private property <[string]> pages: [@tr("VPN"), @tr("Tools"), @tr("Settings")];
     private property <[image]> symbols: [@image-url("../../ui/icons/vpn.svg"), @image-url("../../ui/icons/tools.svg"), @image-url("../../ui/icons/settings.svg")];
     /// "Connect at launch" waits for the network. Choosing another profile ends the wait.

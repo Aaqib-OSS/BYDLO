@@ -316,6 +316,9 @@ fn same_server(a: &ImportedProfile, b: &ImportedProfile) -> bool {
     if public != b.profile || a.credentials != b.credentials {
         return false;
     }
+    if a.options == b.options {
+        return true;
+    }
     // Query keys are unique. Sort references, never copy secret values.
     let mut left: Vec<_> = a.options.expose().iter().collect();
     let mut right: Vec<_> = b.options.expose().iter().collect();
@@ -355,14 +358,8 @@ impl Schedule {
         for (name, success) in &round.outcomes {
             if let Some(ok) = success {
                 let failures = self.feeds.get(name).map_or(0, |entry| entry.1);
-                let mut timer = Self {
-                    failures,
-                    ..Self::default()
-                };
-                timer.finished(*ok, now);
-                if let Some(next) = timer.next {
-                    self.feeds.insert(name.clone(), (next, timer.failures));
-                }
+                self.feeds
+                    .insert(name.clone(), Self::deadline(failures, *ok, now));
             }
         }
         self.next = self.feeds.values().map(|entry| entry.0).min();
@@ -370,12 +367,22 @@ impl Schedule {
 
     /// The pause after an error doubles up to the normal period.
     pub fn finished(&mut self, success: bool, now: Instant) {
-        self.failures = if success { 0 } else { self.failures + 1 };
-        let pause = match self.failures {
+        let (next, failures) = Self::deadline(self.failures, success, now);
+        self.next = Some(next);
+        self.failures = failures;
+    }
+
+    fn deadline(previous: u32, success: bool, now: Instant) -> (Instant, u32) {
+        let failures = if success {
+            0
+        } else {
+            previous.saturating_add(1)
+        };
+        let pause = match failures {
             0 => PERIOD,
             n => (RETRY * 2u32.pow((n - 1).min(6))).min(PERIOD),
         };
-        self.next = Some(now + pause);
+        (now + pause, failures)
     }
 }
 
@@ -402,6 +409,7 @@ impl Profiles {
         self.refresh_with(store, || OsKeyring, client, active)
     }
 
+    /// Only download subscriptions whose individual retry or normal interval elapsed.
     pub fn refresh_due<T: Transport>(
         &self,
         store: &Store,

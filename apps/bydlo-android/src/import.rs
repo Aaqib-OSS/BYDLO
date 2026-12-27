@@ -98,9 +98,7 @@ impl Importer {
                 ui.set_loading(false);
                 match result {
                     Ok(Parsed::Login(config, name)) => {
-                        ui.set_login_server(config.first_host().into());
-                        *this.login.borrow_mut() = Some((config, name));
-                        ui.set_login_open(true);
+                        this.request_login(ui, (config, name));
                     }
                     Ok(Parsed::Ready(data)) if shared => this.ask(ui, data),
                     Ok(Parsed::Ready(data)) => this.add(ui, data),
@@ -108,6 +106,12 @@ impl Importer {
                 }
             },
         );
+    }
+
+    fn request_login(&self, ui: &Desktop, login: Login) {
+        ui.set_login_server(login.0.first_host().into());
+        *self.login.borrow_mut() = Some(login);
+        ui.set_login_open(true);
     }
 
     /// Content from another app is added only after the user has seen it.
@@ -260,6 +264,24 @@ pub(crate) mod tests {
             Rc::new(fake.clone()),
             Rc::default(),
         );
+        let mut file = content(
+            Kind::Config,
+            Some("Office.ovpn"),
+            "client\ndev tun\nremote vpn.example.org 1194\nauth-user-pass\n<ca>\n-----BEGIN CERTIFICATE-----\nYWJj\n-----END CERTIFICATE-----\n</ca>\n",
+        );
+        file.shared = true;
+        let Ok(Parsed::Login(config, name)) = parse(file) else {
+            panic!("login expected")
+        };
+        let original = ui.get_selected();
+        importer.request_login(&ui, (config, name));
+        assert_eq!(ui.get_login_server(), "vpn.example.org");
+        assert!(ui.get_login_open());
+        ui.invoke_login_cancel();
+        ui.set_login_open(false);
+        assert!(importer.login.borrow().is_none());
+        assert_eq!(ui.get_selected(), original);
+        assert_eq!(importer.profiles.borrow().labels().len(), 0);
         for source in 0..3 {
             ui.invoke_import_source(source);
         }

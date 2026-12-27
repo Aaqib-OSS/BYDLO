@@ -576,6 +576,29 @@ fn mock_desktop_session() {
         desktop::autostart_enabled(policy).unwrap_err().kind(),
         std::io::ErrorKind::PermissionDenied
     );
+    // Complete a delayed recovery with the same row number but a changed list.
+    {
+        let window = Desktop::new().unwrap();
+        let vpn = RefCell::new(Vpn::default());
+        let launches = Rc::new(std::cell::Cell::new(0));
+        let count = launches.clone();
+        window.on_toggle(move || count.set(count.get() + 1));
+        window.set_connect_at_start(true);
+        window.set_selected(0);
+        let finish =
+            |revision| vpn::finish_launch(&window, &vpn, 0, revision, 0, Ok(Default::default()));
+        window.set_profiles_revision(1);
+        finish(0);
+        window.set_connect_at_start(false);
+        finish(1);
+        window.set_connect_at_start(true);
+        window.set_choice_revision(1);
+        finish(1);
+        assert_eq!(launches.get(), 0);
+        window.set_choice_revision(0);
+        finish(1);
+        assert_eq!(launches.get(), 1);
+    }
     let imported = Settings {
         language: Some(AppLanguage::En),
         theme: Theme::Dark,
@@ -585,6 +608,27 @@ fn mock_desktop_session() {
     };
     ui.configure(&imported).unwrap();
     assert_eq!(ui.get_status(), "Disconnected");
+    for theme in [1, 2] {
+        ui.set_theme(theme);
+        for android in [false, true] {
+            ui.set_android(android);
+            for hex in ["#ffffff", "#000000"] {
+                assert!(ui.invoke_pick_accent(hex.into(), false));
+                let accent = if theme == 1 {
+                    ui.get_accent_light()
+                } else {
+                    ui.get_accent_dark()
+                };
+                for phase in [Phase::Idle, Phase::Connected] {
+                    ui.set_phase(phase);
+                    assert_eq!(ui.get_status_color(), accent);
+                }
+            }
+        }
+    }
+    ui.set_android(false);
+    ui.set_phase(Phase::Idle);
+    ui.show_settings(&imported).unwrap();
     assert!(!ui.invoke_can_apply_transfer(true));
     ui.set_transfer_has_appearance(true);
     assert!(!ui.invoke_can_apply_transfer(false));

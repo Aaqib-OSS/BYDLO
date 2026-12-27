@@ -102,27 +102,37 @@ pub(super) fn connect_at_start(ui: &Desktop, policy: SafetyPolicy, state: &Rc<Re
     let _ = slint::spawn_local(async move {
         let result = work.await.unwrap_or(Err(recovery::Error::Storage));
         let Some(ui) = weak.upgrade() else { return };
-        // The user may have connected or chosen something else meanwhile.
-        if !ui.get_connect_at_start()
-            || ui.get_loading()
-            || ui.get_transfer_busy()
-            || ui.get_profiles_revision() != revision
-            || ui.get_choice_revision() != choice
-            || ui.get_phase() != Phase::Idle
-            || usize::try_from(ui.get_selected()) != Ok(index)
-        {
-            return;
-        }
-        let (state, report) = recovery_outcome(result);
-        if matches!(state, RecoveryState::Done | RecoveryState::Nothing) && report.retry.is_empty()
-        {
-            vpn.borrow_mut().at_launch = true;
-            ui.invoke_toggle();
-        } else {
-            show_recovery(&ui, state, &report);
-            ui.set_notice(Notice::ProxyRecoveryRequired);
-        }
+        finish_launch(&ui, &vpn, index, revision, choice, result);
     });
+}
+
+pub(super) fn finish_launch(
+    ui: &Desktop,
+    vpn: &RefCell<Vpn>,
+    index: usize,
+    revision: i32,
+    choice: i32,
+    result: Result<Report, recovery::Error>,
+) {
+    // The user may have connected or chosen something else meanwhile.
+    if !ui.get_connect_at_start()
+        || ui.get_loading()
+        || ui.get_transfer_busy()
+        || ui.get_profiles_revision() != revision
+        || ui.get_choice_revision() != choice
+        || ui.get_phase() != Phase::Idle
+        || usize::try_from(ui.get_selected()) != Ok(index)
+    {
+        return;
+    }
+    let (state, report) = recovery_outcome(result);
+    if matches!(state, RecoveryState::Done | RecoveryState::Nothing) && report.retry.is_empty() {
+        vpn.borrow_mut().at_launch = true;
+        ui.invoke_toggle();
+    } else {
+        show_recovery(ui, state, &report);
+        ui.set_notice(Notice::ProxyRecoveryRequired);
+    }
 }
 
 #[derive(Default)]
