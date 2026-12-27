@@ -38,6 +38,7 @@ use generated::{ComponentRow, Desktop, Language, Metrics, Notice, Phase, Recover
 
 impl Desktop {
     fn configure(&self, p: &Settings) -> Result<(), slint::SelectBundledTranslationError> {
+        self.bind_profile_order();
         self.set_app_version(bydlo_runtime::VERSION.into());
         // Known at run time, so the package can use the released binary.
         self.set_nix_package(
@@ -247,6 +248,14 @@ pub(super) fn run(
     let zap = tools::zapret(&ui, wake.clone());
     vpn::bind(&ui, policy, vpn.clone(), store.clone(), wake.clone());
     window_actions(&ui);
+    if prefs.is_some() && !ui.get_mock() && !ui.get_safe() {
+        if ui.get_start_telegram() {
+            ui.invoke_telegram();
+        }
+        if ui.get_start_zap() && ui.get_zap_supported() && !ui.get_connect_at_start() {
+            ui.invoke_zapret();
+        }
+    }
 
     // Another start of the application, or on macOS a click on its icon.
     #[cfg(target_os = "macos")]

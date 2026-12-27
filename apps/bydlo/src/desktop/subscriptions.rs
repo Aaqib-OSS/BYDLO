@@ -142,6 +142,10 @@ impl Subscriptions {
                 ui.set_notice(Notice::None);
             }
             ui.set_feed_result(Notice::None);
+            let connected = ui.get_phase() == Phase::Connected;
+            if connected && (remove || ui.get_selected() < 0) {
+                return;
+            }
             let chosen = index < 0;
             let gate = Download::default();
             active.replace(gate.clone());
@@ -151,6 +155,7 @@ impl Subscriptions {
                     let _ = window.upgrade_in_event_loop(|ui| ui.set_feed_writing(true));
                 }),
                 Ok(index) if remove => Change::Remove(index),
+                Ok(index) if connected => Change::RefreshActive(index, ui.get_selected() as usize),
                 Ok(index) => Change::Refresh(index),
             };
             this.change(&ui, change, chosen, gate);
@@ -159,12 +164,27 @@ impl Subscriptions {
 
     fn change(&self, ui: &Desktop, change: Change, chosen: bool, gate: Download) {
         let profiles = (self.current)();
+        let connected = ui.get_phase() == Phase::Connected;
+        let proxy =
+            (connected && !ui.get_device_active()).then(|| ui.get_local_proxy().to_string());
         let (store, mut client) = (self.store.clone(), self.client.clone());
         let replace = self.replace.clone();
         ui.set_loading(true);
         let started = background(
             ui,
-            move || profiles.change_subscription(&store, client.as_mut(), change),
+            move || {
+                if let Some(address) = proxy {
+                    let socket = address
+                        .parse::<std::net::SocketAddrV4>()
+                        .map_err(|_| Error::Offline)?;
+                    client
+                        .as_mut()
+                        .ok_or(Error::Offline)?
+                        .use_local_proxy(socket.port())
+                        .map_err(|_| Error::Offline)?;
+                }
+                profiles.change_subscription(&store, client.as_mut(), change)
+            },
             move |ui, result| {
                 ui.set_loading(false);
                 ui.set_feed_writing(false);
@@ -176,7 +196,7 @@ impl Subscriptions {
                         ui.show_import_report(&changed.report);
                         let previous = usize::try_from(ui.get_selected()).ok();
                         ui.show_profiles(&changed.profiles, changed.index);
-                        if !chosen {
+                        if !chosen || connected {
                             let next =
                                 previous.and_then(|i| changed.positions.get(i).copied().flatten());
                             ui.set_selected(next.map_or(-1, |i| i as i32));

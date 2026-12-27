@@ -194,6 +194,13 @@ impl Desktop {
         self.set_loading(false);
         let notice = match result {
             Ok(update) => {
+                self.set_added_count(
+                    update
+                        .profiles
+                        .labels()
+                        .len()
+                        .saturating_sub(vpn.profiles.labels().len()) as i32,
+                );
                 self.show_import_report(&update.report);
                 if let Some(index) = update.index {
                     self.show_profiles(&update.profiles, index);
@@ -230,9 +237,20 @@ enum Step {
 impl Import {
     fn select(source: i32) -> Result<Option<Self>, Notice> {
         if source == 0 {
-            let text = arboard::Clipboard::new()
-                .and_then(|mut c| c.get_text())
-                .map_err(|_| Notice::ReadFailed)?;
+            let mut clipboard = arboard::Clipboard::new().map_err(|_| Notice::ReadFailed)?;
+            let Some(text) = clipboard.get_text().ok().filter(|s| !s.trim().is_empty()) else {
+                let image = clipboard.get_image().map_err(|_| Notice::ReadFailed)?;
+                let data = import::parse_qr_rgba(image.width, image.height, &image.bytes).map_err(
+                    |error| {
+                        if import::unsupported_options(&error) {
+                            Notice::UnsupportedOptions
+                        } else {
+                            Notice::InvalidQr
+                        }
+                    },
+                )?;
+                return Ok(Some(Self::Ready(data)));
+            };
             if text.len() > IMPORT_BYTES {
                 return Err(Notice::InvalidSubscription);
             }
@@ -244,7 +262,13 @@ impl Import {
         } else {
             picker
         };
-        Ok(picker.pick_file().map(|path| Self::File(path, source == 2)))
+        Ok(picker.pick_files().map(|mut paths| {
+            if paths.len() == 1 {
+                Self::File(paths.remove(0), source == 2)
+            } else {
+                Self::Files(paths)
+            }
+        }))
     }
 
     /// Read text sources once and recognize tunnel files before link parsing.
@@ -342,10 +366,11 @@ impl ProfileUpdate {
         active: Option<usize>,
     ) -> Result<Self, Notice> {
         let data = source.parse()?;
+        let before = profiles.labels().len();
         let added = import::add(profiles, store, data, active).map_err(profile_error)?;
         let notice = if added.report != import::ImportReport::default() {
             Notice::ImportReport
-        } else if active.is_some() {
+        } else if active.is_some() || added.profiles.labels().len() > before + 1 {
             Notice::ProfilesAdded
         } else {
             Notice::None
@@ -471,7 +496,7 @@ mod tests {
         let import =
             |paths| ProfileUpdate::prepare(Profiles::default(), None, Import::Files(paths), None);
         let update = import(vec![home.clone(), work.clone()]).unwrap();
-        assert_eq!(update.notice, Notice::None);
+        assert_eq!(update.notice, Notice::ProfilesAdded);
         let mixed = import(vec![bad.clone(), home, photo.clone(), work, backup]).unwrap();
         assert_eq!(mixed.notice, Notice::ImportReport);
         assert_eq!(mixed.report.invalid, 3);

@@ -21,6 +21,8 @@ object Native {
 
     /** Restores only the last successful device profile, on the service worker. */
     external fun restore(service: TunnelService): Boolean
+    external fun tileState(): Int
+    external fun tileConnect(service: TunnelService): Boolean
     external fun managed(enabled: Boolean)
     external fun windowVisible(visible: Boolean)
 

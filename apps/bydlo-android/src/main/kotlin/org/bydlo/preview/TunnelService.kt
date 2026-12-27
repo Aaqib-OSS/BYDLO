@@ -73,7 +73,7 @@ class TunnelService : VpnService() {
         }
         val systemStart = intent?.action == SERVICE_INTERFACE || intent?.action == null
         when (intent?.action) {
-            CONNECT, SERVICE_INTERFACE, null -> {
+            CONNECT, TILE, SERVICE_INTERFACE, null -> {
                 revoked = false
                 try {
                     startForeground(NOTIFICATION, notification(R.string.vpn_connecting))
@@ -87,8 +87,15 @@ class TunnelService : VpnService() {
                 }
                 worker.execute {
                     if (revoked) return@execute finish(startId)
+                    if (intent?.action == TILE && (tunnel != null || waiting)) return@execute
                     generation++
                     waiting = false
+                    if (intent?.action == TILE) {
+                        if (!runCatching { VpnService.prepare(this) == null && Native.tileConnect(this) }.getOrDefault(false)) {
+                            showLost(this, R.string.tile_open)
+                            return@execute finish(startId)
+                        }
+                    }
                     if (systemStart) {
                         if (tunnel != null) {
                             start = startId
@@ -358,7 +365,8 @@ class TunnelService : VpnService() {
 
         private const val NAME = "BYDLO"
         const val CONNECT = "org.bydlo.CONNECT"
-        private const val DISCONNECT = "org.bydlo.DISCONNECT"
+        const val TILE = "org.bydlo.TILE"
+        const val DISCONNECT = "org.bydlo.DISCONNECT"
         const val CHANNEL = "vpn"
         private const val NOTIFICATION = 1
         private const val LOST_CHANNEL = "vpn-lost"

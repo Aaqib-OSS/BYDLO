@@ -1384,8 +1384,96 @@ msgid "The subscription server refused the request (HTTP {}). Try again later or
 msgstr "Сервер подписки отклонил запрос (HTTP {}). Повторите позже или обратитесь к владельцу подписки."
 
 msgctxt "Desktop"
-msgid "The subscription has no servers that BYDLO supports."
-msgstr "В подписке нет серверов, которые поддерживает BYDLO."
+msgid "No supported servers. Import custom JSON as a file."
+msgstr "Нет поддерживаемых серверов. Импортируйте свой JSON из файла."
+
+msgctxt "Desktop"
+msgid "BYDLO Helper is installed but not responding. Restart your computer and try again."
+msgstr "Служба BYDLO Helper установлена, но не отвечает. Перезагрузите компьютер и повторите попытку."
+
+msgctxt "Desktop"
+msgid "The service is busy. Stop the active VPN or DPI tool and try again."
+msgstr "Служба занята. Остановите VPN или инструмент обхода DPI и повторите попытку."
+
+msgctxt "Desktop"
+msgid "The engine took too long to start. Check the network and retry."
+msgstr "Движок не успел запуститься. Проверьте сеть и повторите попытку."
+
+msgctxt "Desktop"
+msgid "Shutdown timed out. Restore the network in Settings before reconnecting."
+msgstr "Остановка заняла слишком много времени. Перед подключением восстановите сеть в настройках."
+
+msgctxt "Desktop"
+msgid "The engine could not start. Check its files and open Diagnostics in Settings."
+msgstr "Движок не запустился. Проверьте его файлы и откройте диагностику в настройках."
+
+msgctxt "Desktop"
+msgid "The engine stopped unexpectedly. Reconnect or open Diagnostics in Settings."
+msgstr "Движок неожиданно завершился. Подключитесь снова или откройте диагностику в настройках."
+
+msgctxt "Desktop"
+msgid "Switch to proxy mode or use the bundled engine for Whole device."
+msgstr "Выберите режим «Прокси» или встроенный движок для режима «Всё устройство»."
+
+msgctxt "Desktop"
+msgid "The tool or its driver is missing or damaged. Reinstall BYDLO."
+msgstr "Файлы инструмента или драйвера отсутствуют или повреждены. Переустановите BYDLO."
+
+msgctxt "Desktop"
+msgid "The packet driver is unavailable. Restart Windows and check the installation."
+msgstr "Драйвер перехвата пакетов недоступен. Перезагрузите Windows и проверьте установку."
+
+msgctxt "Desktop"
+msgid "Could not start packet processing. Check driver or firewall permissions and restart the service."
+msgstr "Не удалось запустить обработку пакетов. Проверьте права драйвера или межсетевого экрана и перезапустите службу."
+
+msgctxt "Desktop"
+msgid "Run the installer again and select BYDLO Helper service."
+msgstr "Запустите установщик ещё раз и отметьте «Служба BYDLO Helper»."
+
+msgctxt "Desktop"
+msgid "Reconnecting…"
+msgstr "Переподключение…"
+
+msgctxt "Desktop"
+msgid "DNS could not resolve the WireGuard server. Check Endpoint and your network."
+msgstr "Не удалось определить адрес сервера WireGuard через DNS. Проверьте Endpoint и сеть."
+
+msgctxt "Desktop"
+msgid "Search servers"
+msgstr "Поиск серверов"
+
+msgctxt "Desktop"
+msgid "Sort by latency"
+msgstr "По задержке"
+
+msgctxt "Desktop"
+msgid "Original order"
+msgstr "Исходный порядок"
+
+msgctxt "Desktop"
+msgid "Start TgWsProxy with BYDLO"
+msgstr "Запускать TgWsProxy вместе с BYDLO"
+
+msgctxt "Desktop"
+msgid "Start Zapret with BYDLO unless VPN starts"
+msgstr "Запускать Zapret вместе с BYDLO, если нет автоподключения VPN"
+
+msgctxt "Desktop"
+msgid "Open in Telegram"
+msgstr "Открыть в Telegram"
+
+msgctxt "Desktop"
+msgid "Additional sites, separated by commas"
+msgstr "Свои сайты через запятую"
+
+msgctxt "Desktop"
+msgid "Excluded sites, separated by commas"
+msgstr "Исключения через запятую"
+
+msgctxt "Desktop"
+msgid "Servers added: {}"
+msgstr "Добавлено серверов: {}"
 
 msgctxt "Desktop"
 msgid "WireGuard, AmneziaWG and OpenVPN always use the VPN interface. In proxy mode, configure apps to use {}."

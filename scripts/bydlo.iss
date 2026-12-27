@@ -61,6 +61,8 @@ Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "en"; MessagesFile: "compiler:Default.isl"
 
 [CustomMessages]
+ru.RemoveService=Обновление удалит установленную службу BYDLO Helper. Продолжить?
+en.RemoveService=This upgrade will remove the installed BYDLO Helper service. Continue?
 ru.HelperTask=Установить службу BYDLO Helper (режим «Всё устройство», AmneziaWG, OpenVPN, Zapret)
 en.HelperTask=Install the BYDLO Helper service (device mode, AmneziaWG, OpenVPN, Zapret)
 ru.HelperFailed=Не удалось установить службу BYDLO Helper. BYDLO работает в режиме «Прокси»; чтобы установить службу, запустите установщик ещё раз.
@@ -115,6 +117,12 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
+  if not WizardIsTaskSelected('helper') and RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\BYDLOHelper') and
+     (SuppressibleMsgBox(CustomMessage('RemoveService'), mbConfirmation, MB_YESNO, IDNO) <> IDYES) then
+  begin
+    Result := CustomMessage('RemoveService');
+    Exit;
+  end;
   if not RemoveHelper('uninstall') then
     Result := CustomMessage('HelperBusy');
 end;
@@ -122,6 +130,8 @@ end;
 // Before any file is removed. The journal stays if some changes could not be undone.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
+  if CurUninstallStep = usPostUninstall then
+    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'BYDLO');
   if (CurUninstallStep = usUninstall) and not RemoveHelper('uninstall --purge') then
   begin
     SuppressibleMsgBox(CustomMessage('HelperRecovery'), mbError, MB_OK, IDOK);

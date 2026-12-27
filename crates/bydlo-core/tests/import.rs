@@ -436,3 +436,9 @@ fn wireguard_is_a_list_entry() {
         }
     }
 }
+
+#[test]
+fn rejects_unknown_cipher_and_fingerprint_at_import() {
+    assert!(parse_link("ss://unknown:pass@example.org:443").is_err());
+    assert!(parse_link("trojan://pass@example.org:443?fp=unknown").is_err());
+}

@@ -15,7 +15,7 @@ use tokio::sync::{broadcast, watch};
 pub mod library;
 
 /// Retry budget and initial delay after loss of a running connection.
-pub(crate) const RECONNECT_ATTEMPTS: u8 = 3;
+pub(crate) const RECONNECT_ATTEMPTS: u8 = u8::MAX;
 pub(crate) const RECONNECT_DELAY: Duration = Duration::from_secs(2);
 /// A connection that worked this long gets the whole budget again, as in Always-on VPN.
 pub(crate) const RECONNECT_STABLE: Duration = Duration::from_secs(60);
@@ -43,12 +43,12 @@ impl Attempts {
     }
     /// Uses one attempt and returns the pause before it.
     pub(crate) fn next(&mut self) -> Option<Duration> {
-        if self.used >= self.limit {
+        if self.limit != RECONNECT_ATTEMPTS && self.used >= self.limit {
             return None;
         }
         let pause = self.delay.saturating_mul(1 << self.used.min(31));
-        self.used += 1;
-        Some(pause)
+        self.used = self.used.saturating_add(1);
+        Some(pause.min(Duration::from_secs(60)))
     }
 }
 

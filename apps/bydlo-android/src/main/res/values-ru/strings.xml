@@ -1,4 +1,5 @@
 <resources>
+    <string name="tile_open">Откройте BYDLO и выберите профиль VPN.</string>
     <string name="vpn_channel">VPN-подключение</string>
     <string name="vpn_connecting">Подключение…</string>
     <string name="vpn_connected">Подключено</string>

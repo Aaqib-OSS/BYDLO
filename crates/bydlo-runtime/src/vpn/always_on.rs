@@ -38,6 +38,15 @@ pub(super) fn restore<N: Native>(
     store: &Store,
     keys: impl KeyStore,
 ) -> Option<usize> {
+    load_device(tunnel, store, keys, false)
+}
+
+pub(super) fn load_device<N: Native>(
+    tunnel: &Tunnel<N>,
+    store: &Store,
+    keys: impl KeyStore,
+    tile: bool,
+) -> Option<usize> {
     tunnel
         .policy
         .ensure_allowed(GuardedAction::StartEngine)
@@ -50,7 +59,11 @@ pub(super) fn restore<N: Native>(
     let Loaded::Current(state) = store.load_locked().ok()? else {
         return None;
     };
-    let id = state.settings.last_android_vpn.as_deref()?;
+    let id = if tile {
+        state.settings.selected.as_deref()
+    } else {
+        state.settings.last_android_vpn.as_deref()
+    }?;
     let (index, saved) = state
         .profiles
         .iter()
@@ -60,9 +73,22 @@ pub(super) fn restore<N: Native>(
     let rules = state.settings.rules(false);
     let mut options = state.settings.android.unwrap_or_default();
     // A later local proxy session must not replace the system's VPN.
+    if tile
+        && (matches!(
+            profile.profile.protocol,
+            bydlo_core::profile::Protocol::Custom { .. }
+        ) || (options.proxy && !profile.profile.protocol.requires_device_mode()))
+    {
+        return None;
+    }
     options.proxy = false;
     tunnel
-        .prepare(&profile, Routing::Custom(&rules), &options, false)
+        .prepare(
+            &profile,
+            Routing::Custom(&rules),
+            &options,
+            tile && state.settings.retry,
+        )
         .ok()?
         .then_some(index)
 }

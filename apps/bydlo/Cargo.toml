@@ -9,11 +9,12 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+time = { version = "0.3", features = ["local-offset"] }
 bydlo-runtime.workspace = true
 
 tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
 slint = { version = "1.19.1", default-features = false, features = ["std","compat-1-2","backend-winit","unstable-winit-030","renderer-software","accessibility"] }
-arboard = { version = "3", default-features = false }
+arboard = { version = "3", default-features = false, features = ["image-data"] }
 rfd = "0.18"
 png = "0.18"
 

@@ -41,6 +41,8 @@ pub enum Error {
     ExcludedApp,
     #[error("Android did not create the VPN interface")]
     Interface,
+    #[error("could not resolve the WireGuard endpoint")]
+    PeerDns,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,14 +79,39 @@ struct Plan {
     kind: LibraryKind,
     config: Secret<String>,
     interface: Option<String>,
+    // Retain names so every new interface gets fresh addresses.
+    peers: Option<Secret<String>>,
+    bootstrap: Option<String>,
+}
+
+fn resolve_peers(
+    text: &str,
+    mut lookup: impl FnMut(&str) -> Option<std::net::IpAddr>,
+) -> Option<Secret<String>> {
+    let mut wg = bydlo_core::tunnel_import::wireguard(text).ok()?;
+    for peer in &mut wg.peers {
+        let host = &mut peer.endpoint.0;
+        if host.parse::<std::net::IpAddr>().is_err() {
+            *host = lookup(host)?.to_string();
+        }
+    }
+    Some(generate::amneziawg(&wg).ok()?.uapi)
 }
 
 fn wireguard(profile: &ImportedProfile) -> Result<Plan, engines::Error> {
     let Credentials::AmneziaWg(text) = &profile.credentials else {
         return Err(generate::Error::Credentials.into());
     };
-    let wg = bydlo_core::tunnel_import::wireguard(text.expose())
+    let mut wg = bydlo_core::tunnel_import::wireguard(text.expose())
         .map_err(|_| generate::Error::Credentials)?;
+    let mut pending = false;
+    for peer in &mut wg.peers {
+        if peer.endpoint.0.parse::<std::net::IpAddr>().is_err() {
+            pending = true;
+            // Only derive interface properties here. Never launch this temporary UAPI.
+            peer.endpoint.0 = "192.0.2.1".into();
+        }
+    }
     let device = generate::amneziawg(&wg)?;
     let mut interface = format!("mtu {}\n", device.mtu.unwrap_or(1280));
     for address in device.addresses {
@@ -98,7 +125,13 @@ fn wireguard(profile: &ImportedProfile) -> Result<Plan, engines::Error> {
     }
     Ok(Plan {
         kind: LibraryKind::AmneziaWg,
-        config: device.uapi,
+        bootstrap: None,
+        peers: pending.then(|| Secret::new(text.expose().clone())),
+        config: if pending {
+            Secret::new(String::new())
+        } else {
+            device.uapi
+        },
         interface: Some(interface),
     })
 }
@@ -178,6 +211,12 @@ fn plan(
     Ok(Plan {
         kind,
         config,
+        peers: None,
+        bootstrap: (cfg!(target_os = "android")
+            && own.is_none()
+            && *protocol != Protocol::OpenVpn
+            && profile.profile.host.parse::<std::net::IpAddr>().is_err())
+        .then(|| profile.profile.host.clone()),
         interface: (!proxy).then(|| {
             // An OpenVPN profile keeps its own DNS servers.
             generate::android_vpn(dns.filter(|_| *protocol != Protocol::OpenVpn))
@@ -191,7 +230,9 @@ fn byedpi_plan(strategy: Strategy, routing: Routing<'_>) -> Result<Plan, engines
         _ => None,
     };
     Ok(Plan {
+        peers: None,
         kind: LibraryKind::ByeDpi,
+        bootstrap: None,
         config: byedpi::config(strategy, routing)?,
         // The notification must not call it a VPN connection.
         interface: Some(format!("title ByeDPI\n{}", byedpi::interface(dns))),
@@ -415,8 +456,54 @@ impl<N: Native> Tunnel<N> {
         self.policy
             .ensure_allowed(GuardedAction::PrivilegedOperation)
             .ok()?;
-        let shared = lock(&self.shared);
-        let plan = shared.plan.as_ref().filter(|_| shared.waiting)?;
+        let (session, plan) = {
+            let shared = lock(&self.shared);
+            (
+                shared.session,
+                shared.plan.clone().filter(|_| shared.waiting)?,
+            )
+        };
+        if let Some(host) = &plan.bootstrap
+            && plan.interface.is_some()
+            && let Some(ip) = crate::network::android_peer(self.policy, host)
+            && let Some(config) = crate::network::pin_endpoint(&plan.config, host, ip)
+        {
+            let mut shared = lock(&self.shared);
+            if shared.session != session || !shared.waiting {
+                return None;
+            }
+            shared.plan = Some(Arc::new(Plan {
+                kind: plan.kind,
+                config,
+                interface: plan.interface.clone(),
+                peers: None,
+                bootstrap: plan.bootstrap.clone(),
+            }));
+        }
+        let Some(text) = &plan.peers else {
+            return plan.interface.clone();
+        };
+        // Called by the service worker before establish(), without the UI lock.
+        let config = resolve_peers(text.expose(), |host| {
+            crate::network::android_peer(self.policy, host)
+        });
+        let mut shared = lock(&self.shared);
+        if shared.session != session || !shared.waiting {
+            return None;
+        }
+        let Some(config) = config else {
+            shared.waiting = false;
+            shared.plan = None;
+            shared.fail(Error::PeerDns);
+            return None;
+        };
+        shared.plan = Some(Arc::new(Plan {
+            kind: LibraryKind::AmneziaWg,
+            bootstrap: None,
+            interface: plan.interface.clone(),
+            config,
+            peers: Some(Secret::new(text.expose().clone())),
+        }));
         plan.interface.clone()
     }
 
@@ -439,9 +526,26 @@ impl<N: Native> Tunnel<N> {
                 return false;
             };
             shared.waiting = false;
+            if plan.peers.is_some() && plan.config.expose().is_empty() {
+                shared.fail(Error::PeerDns);
+                return false;
+            }
             (plan, shared.cancelled.clone())
         };
-        let result = engine.start_cancellable(config.kind, &config.config, tun, cancelled);
+        let pinned = config
+            .bootstrap
+            .as_ref()
+            .filter(|_| tun.is_none())
+            .and_then(|host| {
+                let ip = crate::network::android_peer(self.policy, host)?;
+                crate::network::pin_endpoint(&config.config, host, ip)
+            });
+        let result = engine.start_cancellable(
+            config.kind,
+            pinned.as_ref().unwrap_or(&config.config),
+            tun,
+            cancelled,
+        );
         let mut shared = lock(&self.shared);
         // After a cancellation `end` waits for the engine and stops it.
         if shared.status == Status::Connecting {
@@ -601,7 +705,7 @@ pub(crate) use process::profiles_changed;
 pub use process::{
     active, begin, byedpi, cancel_start, close_window, connect, disconnect, end, lost,
     missing_apps, open_settings, report, restore, retry, run, run_proxy, session, start_byedpi,
-    status, stop_proxy, watch,
+    status, stop_proxy, tile_connect, tile_state, watch,
 };
 
 #[cfg(target_os = "android")]
@@ -689,6 +793,32 @@ mod process {
         missing(apps, |names| {
             bydlo_platform::android::missing_packages(names).ok()
         })
+    }
+
+    pub fn tile_connect(
+        directory: std::path::PathBuf,
+        keys: impl bydlo_platform::KeyStore,
+    ) -> bool {
+        let store = crate::storage::Store::at(directory);
+        let Some(index) = always_on::load_device(tunnel(), &store, keys, true) else {
+            return false;
+        };
+        SELECTED.store(index, Relaxed);
+        true
+    }
+
+    pub fn tile_state() -> i32 {
+        let shared = lock(&tunnel().shared);
+        if matches!(shared.status, Status::Idle | Status::Failed(_)) {
+            return 0;
+        }
+        if shared.byedpi.is_some() || shared.proxy {
+            return 3;
+        }
+        match shared.status {
+            Status::Connected { .. } => 2,
+            _ => 1,
+        }
     }
 
     /// Only called on the service worker for an Android system start.
@@ -1234,6 +1364,16 @@ mod tests {
     #[test]
     fn wireguard_passes_only_interface_data_to_android() {
         let text = "[Interface]\nPrivateKey=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\nAddress=10.8.0.2/32\nDNS=1.1.1.1\n[Peer]\nPublicKey=AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=\nEndpoint=192.0.2.1:51820\nAllowedIPs=10.1.2.3/16\n";
+        let named = text.replace("192.0.2.1", "peer.example");
+        assert!(resolve_peers(&named, |_| None).is_none());
+        for ip in ["192.0.2.1", "192.0.2.2"] {
+            let config = resolve_peers(&named, |host| {
+                assert_eq!(host, "peer.example");
+                ip.parse().ok()
+            })
+            .unwrap();
+            assert!(config.expose().contains(&format!("endpoint={ip}:51820")));
+        }
         let data = crate::import::amneziawg_import(text, None).unwrap();
         let profile = &data.profiles[0];
         let tunnel = tunnel("");
@@ -1375,25 +1515,23 @@ mod tests {
     }
 
     #[test]
-    fn reconnects_as_often_as_the_desktop_and_reports_the_loss_once() {
+    fn retries_continue_through_a_long_outage_until_cancelled() {
         let tunnel = tunnel("");
         retrying(&tunnel, false);
         let interface = tunnel.begin();
         assert!(interface.is_some());
-        for attempt in 0..=engines::RECONNECT_ATTEMPTS {
+        for seconds in [2, 4, 8, 16, 32, 60, 60, 60] {
             assert_eq!(tunnel.begin(), interface);
             assert!(tunnel.run(Some(7)));
             crash(&tunnel);
-            let last = attempt == engines::RECONNECT_ATTEMPTS;
-            let pause = (!last).then(|| engines::RECONNECT_DELAY * (1 << attempt));
-            assert_eq!(tunnel.retry(tunnel.session()), pause);
-            assert_eq!(tunnel.lost(tunnel.session()), last);
+            assert_eq!(
+                tunnel.retry(tunnel.session()),
+                Some(Duration::from_secs(seconds))
+            );
+            assert!(!tunnel.lost(tunnel.session()));
         }
-        assert!(!tunnel.lost(tunnel.session()));
-        assert_eq!(tunnel.begin(), None);
-        let failed = Status::Failed(engines::Error::Exited.into());
-        assert_eq!(tunnel.status(), failed);
-        assert_eq!(LIBRARY.with(|l| l.starts.load(SeqCst)), 4);
+        tunnel.end(None);
+        assert!(tunnel.begin().is_none());
     }
 
     /// #925: without a network a restart often fails, and that is not the end.
@@ -1422,6 +1560,7 @@ mod tests {
                 tunnel.end(None);
                 assert_eq!(tunnel.retry(session), None);
             } else {
+                library.code.store(1, SeqCst);
                 assert!(!tunnel.run(Some(7)));
                 assert_eq!(tunnel.retry(session), None);
                 assert!(tunnel.lost(session));
@@ -1447,7 +1586,7 @@ mod tests {
         let stable = Instant::now()
             .checked_sub(engines::RECONNECT_STABLE)
             .unwrap();
-        for _ in 0..2 * engines::RECONNECT_ATTEMPTS {
+        for _ in 0..8 {
             assert!(tunnel.run(Some(7)));
             lock(&tunnel.shared).status = Status::Connected { since: stable };
             crash(&tunnel);

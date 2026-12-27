@@ -239,7 +239,7 @@ fn a_failed_subscription_can_be_corrected(ui: &Desktop) {
         ),
         (
             Error::NoServers,
-            "В подписке нет серверов, которые поддерживает BYDLO.",
+            "Нет поддерживаемых серверов. Импортируйте свой JSON из файла.",
         ),
     ] {
         press(ui, "Добавить");
@@ -504,10 +504,10 @@ fn fields_and_lists_are_named(ui: &Desktop) {
     // TgWsProxy first, then Zapret: an open section names its button differently.
     press(ui, "Дополнительно");
     press(ui, "Дополнительно");
-    collect("tools", 8);
+    collect("tools", 10);
     // tpws on macOS has no game filter.
     ui.set_zap_tpws(true);
-    collect("tools with tpws", 7);
+    collect("tools with tpws", 9);
     ui.set_zap_tpws(false);
     ui.set_page(2);
     press(ui, "Дополнительно");
@@ -550,6 +550,8 @@ fn fields_and_lists_are_named(ui: &Desktop) {
     press(ui, "Отмена");
     for label in [
         "Стратегия",
+        "Свои сайты через запятую",
+        "Исключения через запятую",
         "Язык",
         "Тема",
         "Подписка",
@@ -578,6 +580,28 @@ fn mock_desktop_session() {
     let _guard = runtime.enter();
     let policy = SafetyPolicy::from_sources(|_| None, ["--mock"]);
     let ui = Desktop::new().unwrap();
+    ui.bind_profile_order();
+    let rows = Rc::new(slint::VecModel::from(
+        (0..100)
+            .map(|i| ProfileRow {
+                name: format!("Server {i}").into(),
+                protocol: "VLESS".into(),
+            })
+            .collect::<Vec<_>>(),
+    ));
+    let mut times = vec![0; 100];
+    times[92] = 35;
+    times[95] = 12;
+    let ids = ui.invoke_visible_profiles(
+        rows.into(),
+        Default::default(),
+        Rc::new(slint::VecModel::from(times)).into(),
+        "SERVER 9".into(),
+        true,
+    );
+    assert_eq!(slint::Model::row_count(&ids), 11);
+    assert_eq!(slint::Model::row_data(&ids, 0), Some(95));
+    assert_eq!(ui.invoke_visible_position(ids, 92), 1);
     assert!(!ui.get_autostart_available());
     assert!(desktop::refresh_autostart(policy).is_err());
     assert_eq!(
@@ -801,18 +825,12 @@ fn mock_desktop_session() {
         purpose: Purpose::Latency,
         host: "example.org".into(),
     };
-    assert_eq!(
-        format_request(&ui, &request),
-        "01:02:03 UTC · Задержка · example.org"
-    );
+    assert!(format_request(&ui, &request).ends_with(" · Задержка · example.org"));
     assert_eq!(ui.menu().labels, ["Открыть", "Подключить", "Выйти"]);
     ui.invoke_select_language(Language::En);
     assert_eq!(ui.get_status(), "Disconnected");
     assert_eq!(ui.prefs().language, Some(AppLanguage::En));
-    assert_eq!(
-        format_request(&ui, &request),
-        "01:02:03 UTC · Latency · example.org"
-    );
+    assert!(format_request(&ui, &request).ends_with(" · Latency · example.org"));
     assert_eq!(ui.menu().labels, ["Open", "Connect", "Quit"]);
     ui.set_connection_lost(true);
     assert_eq!(ui.menu().tooltip, "BYDLO · VPN connection lost.");
@@ -823,7 +841,7 @@ fn mock_desktop_session() {
     assert_eq!(ui.prefs().language, Some(AppLanguage::Ru));
     for phase in [Phase::Connecting, Phase::Connected, Phase::Stopping] {
         ui.set_phase(phase);
-        assert!(!ui.get_can_manage_subscriptions());
+        assert_eq!(ui.get_can_manage_subscriptions(), phase == Phase::Connected);
     }
     ui.set_phase(Phase::Idle);
     ui.set_mock(true);

@@ -45,6 +45,18 @@ pub(super) fn telegram(
             });
         }
     });
+    let state = tool.clone();
+    let weak = ui.as_weak();
+    ui.on_open_telegram(move || {
+        if let Some(ui) = weak.upgrade()
+            && !state
+                .borrow()
+                .as_ref()
+                .is_some_and(|tg| tg.open_link(policy))
+        {
+            ui.set_notice(Notice::ReadFailed);
+        }
+    });
     ui.bind_telegram_settings(policy, store.clone());
     let state = tool.clone();
     let weak = ui.as_weak();
@@ -157,8 +169,8 @@ pub(super) fn zapret(
                     3 => GameFilter::All,
                     _ => GameFilter::Off,
                 },
-                include: String::new(),
-                exclude: String::new(),
+                include: ui.get_zap_include().replace(',', "\n"),
+                exclude: ui.get_zap_exclude().replace(',', "\n"),
             };
             ui.set_zap_busy(true);
             let wake = wake.clone();
@@ -177,7 +189,16 @@ pub(super) fn zapret(
                             *state.borrow_mut() = Some(session);
                             (true, Notice::None)
                         }
-                        _ => (false, Notice::ZapretFailed),
+                        Ok(Err(error)) => (
+                            false,
+                            match error {
+                                bydlo_runtime::engines::Error::OwnMissing => Notice::ToolComponent,
+                                bydlo_runtime::engines::Error::DriverRequired => Notice::ToolDriver,
+                                bydlo_runtime::engines::Error::Process => Notice::ToolLaunch,
+                                other => super::vpn::failure_notice(other),
+                            },
+                        ),
+                        Err(_) => (false, Notice::ToolLaunch),
                     },
                 };
                 let Some(ui) = weak.upgrade() else { return };

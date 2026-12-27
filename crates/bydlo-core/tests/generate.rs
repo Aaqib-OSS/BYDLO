@@ -136,6 +136,11 @@ fn qr_image() {
             },
         ])
     });
+    let rgba = image::DynamicImage::ImageLuma8(img.clone()).into_rgba8();
+    let sub = bydlo_core::import::parse_qr_rgba(size, size, &rgba).unwrap();
+    assert_eq!(sub.profiles[0].profile.host, "example.org");
+    assert!(bydlo_core::import::parse_qr_rgba(usize::MAX, 1, &[]).is_err());
+    assert!(bydlo_core::import::parse_qr_rgba(size, size, &[]).is_err());
     for fmt in [image::ImageFormat::Png, image::ImageFormat::Jpeg] {
         let mut bytes = std::io::Cursor::new(Vec::new());
         img.write_to(&mut bytes, fmt).unwrap();

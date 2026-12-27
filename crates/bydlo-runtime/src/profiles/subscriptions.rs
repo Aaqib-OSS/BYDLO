@@ -47,6 +47,7 @@ pub enum Change {
         Box<dyn FnOnce() + Send>,
     ),
     Refresh(usize),
+    RefreshActive(usize, usize),
     Remove(usize),
     /// Refused unless the user turned the schedule on. With a connection, the index of its
     /// profile: that server is never replaced or removed under a running session.
@@ -77,7 +78,14 @@ impl Change {
         writing: impl FnOnce() + Send + 'static,
     ) -> Self {
         Self::Add(
-            name.trim().into(),
+            if name.trim().is_empty() {
+                url::Url::parse(address.trim())
+                    .ok()
+                    .and_then(|u| u.host_str().map(str::to_owned))
+                    .unwrap_or_default()
+            } else {
+                name.trim().into()
+            },
             Secret::new(Zeroizing::new(address.trim().into())),
             download,
             Box::new(writing),
@@ -168,8 +176,14 @@ impl Profiles {
         finish_delete(store, &vault, &snapshot)?;
         drop(guard);
         let remove = matches!(change, Change::Remove(_));
-        let refresh = matches!(change, Change::Refresh(_) | Change::Scheduled(..));
+        let refresh = matches!(
+            change,
+            Change::Refresh(_) | Change::RefreshActive(..) | Change::Scheduled(..)
+        );
         let (trigger, active) = match change {
+            Change::RefreshActive(_, active) => {
+                (Trigger::User(Purpose::Subscription), Some(active))
+            }
             Change::Scheduled(_, active) => (Trigger::ScheduledSubscription, active),
             _ => (Trigger::User(Purpose::Subscription), None),
         };
@@ -184,7 +198,10 @@ impl Profiles {
                 }
                 (name, Vec::new(), Some(address))
             }
-            Change::Refresh(i) | Change::Remove(i) | Change::Scheduled(i, _) => {
+            Change::Refresh(i)
+            | Change::RefreshActive(i, _)
+            | Change::Remove(i)
+            | Change::Scheduled(i, _) => {
                 let source = self.1.get(i).ok_or(ProfileError::Changed)?;
                 let id = source.members.first().ok_or(ProfileError::Changed)?;
                 if !snapshot.profiles.iter().any(|p| p.id == *id) {
@@ -268,8 +285,11 @@ impl Profiles {
             .map(|(_, item)| item.clone())
             .collect();
         state.profiles.retain(|p| !obsolete.contains(&p.id));
-        let index = updated.len();
-        if index + batch.len() > MAX_PROFILES {
+        let index = ids
+            .iter()
+            .position(|id| obsolete.contains(id))
+            .unwrap_or(updated.len());
+        if updated.len() + batch.len() > MAX_PROFILES {
             return Err(ProfileError::Limit.into());
         }
         // Follow a server into the new revision by its address and credentials. A profile
@@ -281,7 +301,8 @@ impl Profiles {
                 Some(index + same)
             } else {
                 let kept = ids[..old].iter().filter(|id| !obsolete.contains(*id));
-                Some(kept.count())
+                let pos = kept.count();
+                Some(if pos >= index { pos + batch.len() } else { pos })
             }
         };
         let moved: Vec<_> = (0..ids.len()).map(successor).collect();
@@ -315,12 +336,20 @@ impl Profiles {
             }
             let saved = saved.map_err(ProfileError::from)?;
             feeds.push(Source {
+                start: index,
                 name,
                 members: saved.iter().map(|p| p.id.clone()).collect(),
             });
             live.extend(saved.iter().map(|p| p.id.clone()));
-            state.profiles.extend(saved);
-            updated.extend(batch.into_iter().map(Arc::new));
+            state.profiles.splice(index..index, saved);
+            updated.splice(index..index, batch.into_iter().map(Arc::new));
+        }
+        for feed in &mut feeds {
+            feed.start = state
+                .profiles
+                .iter()
+                .position(|p| Some(&p.id) == feed.members.first())
+                .ok_or(ProfileError::Changed)?;
         }
         let id = |index: Option<usize>| Some(state.profiles.get(index?)?.id.clone());
         let ids = (id(selected), id(always_on));
@@ -520,7 +549,7 @@ impl Profiles {
                 .updated
                 .as_ref()
                 .map_or(self, |(profiles, _)| profiles);
-            // A refresh moves its subscription to the end of the list.
+            // The vault appends each new revision even when its visible rows stay in place.
             let Some(feed) = current.subscription_names().position(|n| n == name) else {
                 continue;
             };
@@ -704,6 +733,7 @@ mod tests {
         let remaining = Profiles(
             vec![original.0[1].clone()],
             vec![Source {
+                start: 0,
                 name: "A".into(),
                 members: vec![state.profiles[0].id.clone()],
             }],
@@ -739,10 +769,11 @@ mod tests {
         let (updated, index) = loaded
             .change_with(&store, &keys, Some(&mut refresh), Change::Refresh(0))
             .unwrap();
-        assert_eq!(index, 2);
+        assert_eq!(index, 1);
+        assert_eq!(updated.source_name(1), "A");
         assert_eq!(
             updated.labels().map(|(n, _)| n).collect::<Vec<_>>(),
-            ["Manual", "Manual", "New"]
+            ["Manual", "New", "Manual"]
         );
         let (remaining, _) = updated
             .change_with(&store, &keys, None::<&mut Client<Fake>>, Change::Remove(1))
@@ -898,6 +929,32 @@ mod tests {
         // Turning the setting off forgets the plan.
         assert!(!schedule.due(&off, start + PERIOD));
         assert!(!schedule.due(&on, start + PERIOD));
+    }
+
+    #[test]
+    fn unnamed_subscription_keeps_the_active_server_during_manual_refresh() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().into());
+        let keys = Keys::default();
+        let mut client = Client::new(Fake(Some(NEW)));
+        let (original, _) = Profiles::default()
+            .change_with(&store, &keys, Some(&mut client), Change::add("", URL))
+            .unwrap();
+        assert_eq!(original.source_name(0), "example.org");
+        let mut other = Client::new(Fake(Some(MANUAL)));
+        assert!(matches!(
+            original.change_with(&store, &keys, Some(&mut other), Change::RefreshActive(0, 0)),
+            Err(Error::Storage(ProfileError::Active))
+        ));
+        let (_, index) = original
+            .change_with(
+                &store,
+                &keys,
+                Some(&mut client),
+                Change::RefreshActive(0, 0),
+            )
+            .unwrap();
+        assert_eq!(index, 0);
     }
 
     #[test]

@@ -66,6 +66,7 @@ export enum Notice {
     excluded-app,
     missing-apps,
     engine-disabled,
+    peer-dns,
     vpn-permission,
     vpn-settings-unavailable,
     amnezia-key,
@@ -75,6 +76,16 @@ export enum Notice {
     driver-install-failed,
     driver-installed,
     invalid-login,
+    helper-offline,
+    service-busy,
+    engine-timeout,
+    stop-timeout,
+    engine-failed,
+    engine-exited,
+    custom-device,
+    tool-component,
+    tool-driver,
+    tool-launch,
     helper-required,
     zapret-failed,
     zapret-stopped,
@@ -621,6 +632,13 @@ export component Desktop inherits Window {
         }
     }
     in property <[ProfileRow]> profiles;
+    in property <[string]> profile-sources;
+    pure callback visible-profiles([ProfileRow], [string], [int], string, bool) -> [int];
+    private property <string> query;
+    private property <bool> fastest;
+    private property <bool> filtered: (profiles.length > 10 && query != "") || (fastest && latency.length > 0);
+    private property <[int]> visible-ids: visible-profiles(profiles, profile-sources, latency, profiles.length > 10 ? query : "", fastest);
+    pure callback visible-position([int], int) -> int;
     private property <int> editing: -1;
     private property <string> draft-name;
     private property <bool> confirm-delete;
@@ -677,6 +695,7 @@ export component Desktop inherits Window {
     in property <[string]> zap-strategies;
     in-out property <int> zap-strategy;
     in-out property <int> zap-game;
+    in property <bool> reconnecting;
     in property <Phase> phase;
     in property <bool> split-openvpn;
     in property <bool> loading;
@@ -738,7 +757,7 @@ export component Desktop inherits Window {
     in property <string> received;
     in property <string> sent;
     private property <bool> waiting: phase == Phase.connecting || phase == Phase.stopping;
-    out property <bool> connection-error: notice == Notice.engine-missing || notice == Notice.safety-lock
+    out property <bool> connection-error: notice == Notice.helper-offline || notice == Notice.service-busy || notice == Notice.engine-timeout || notice == Notice.stop-timeout || notice == Notice.engine-failed || notice == Notice.engine-exited || notice == Notice.custom-device || notice == Notice.engine-missing || notice == Notice.safety-lock
         || notice == Notice.connection-failed || notice == Notice.proxy-recovery-required || notice == Notice.proxy-unsupported
         || notice == Notice.vpn-settings-unavailable
         || notice == Notice.excluded-app || notice == Notice.engine-disabled
@@ -863,6 +882,12 @@ export component Desktop inherits Window {
     }
     callback zapret();
     callback copy-link();
+    callback open-telegram();
+    in-out property <bool> start-telegram;
+    in-out property <bool> start-zap;
+    in-out property <string> zap-include;
+    in-out property <string> zap-exclude;
+    in-out property <int> added-count;
     callback import-source(int);
     out property <string> feed-label: @tr("Subscription");
     callback cancel-subscription() -> bool;
@@ -884,7 +909,7 @@ export component Desktop inherits Window {
         if root.subscription-problem { root.notice = Notice.none; }
     }
     out property <bool> can-manage-subscriptions: !mock && !safe && !loading
-        && !transfer-busy && phase == Phase.idle && storage-state == StorageState.ready;
+        && !transfer-busy && (phase == Phase.idle || phase == Phase.connected) && storage-state == StorageState.ready;
     callback quit();
     changed theme => { Palette.color-scheme = theme == 1 ? ColorScheme.light : theme == 2 ? ColorScheme.dark : ColorScheme.unknown; }
     private property <color> surface: Palette.background;
@@ -929,7 +954,7 @@ export component Desktop inherits Window {
                 ? @tr("The subscription address redirects (HTTP {}). Get the final address from your provider.", subscription-status)
                 : @tr("The subscription server refused the request (HTTP {}). Try again later or ask your provider.", subscription-status);
         }
-        if notice == Notice.subscription-empty { return @tr("The subscription has no servers that BYDLO supports."); }
+        if notice == Notice.subscription-empty { return @tr("No supported servers. Import custom JSON as a file."); }
         if notice == Notice.subscription-saved { return @tr("Subscriptions updated."); }
         if notice == Notice.invalid-subscription { return @tr("Check the link or subscription."); }
         if notice == Notice.invalid-file { return @tr("Unsupported or damaged import file."); }
@@ -982,6 +1007,7 @@ export component Desktop inherits Window {
         if notice == Notice.active-profile { return @tr("Disconnect before deleting this profile."); }
         if notice == Notice.cleanup-pending { return @tr("Profile deleted. Reopen the app to finish removing its secrets."); }
         if notice == Notice.profiles-changed { return @tr("Profiles changed on disk. Reopen the app."); }
+        if notice == Notice.profiles-added && added-count > 1 { return @tr("Servers added: {}", added-count); }
         if notice == Notice.profiles-added { return @tr("Profiles added. Selection unchanged."); }
         if notice == Notice.deferred-any { return @tr("AnyTLS is not supported yet."); }
         if notice == Notice.deferred-shadow { return @tr("ShadowTLS is not supported yet."); }
@@ -1001,11 +1027,23 @@ export component Desktop inherits Window {
         if notice == Notice.engine-disabled { return @tr("Enable an engine for this profile in Settings → Advanced."); }
         if notice == Notice.protocol-unsupported { return @tr("This VPN protocol is not available on this platform yet."); }
         if notice == Notice.vpn-settings-unavailable { return @tr("Cannot open VPN settings. Open them in Android settings."); }
+        if notice == Notice.peer-dns { return @tr("DNS could not resolve the WireGuard server. Check Endpoint and your network."); }
         if notice == Notice.vpn-permission { return @tr("Allow BYDLO to set up a VPN connection."); }
         if notice == Notice.openvpn-missing { return @tr("The OpenVPN component is missing from the helper installation."); }
         if notice == Notice.driver-install-failed { return @tr("Driver setup failed. If Windows asked for a restart, restart and try again."); }
         if notice == Notice.driver-installed { return @tr("OpenVPN DCO driver installed."); }
         if notice == Notice.invalid-login { return @tr("OpenVPN login is missing or contains unsupported characters."); }
+        if notice == Notice.helper-offline { return @tr("BYDLO Helper is installed but not responding. Restart your computer and try again."); }
+        if notice == Notice.service-busy { return @tr("The service is busy. Stop the active VPN or DPI tool and try again."); }
+        if notice == Notice.engine-timeout { return @tr("The engine took too long to start. Check the network and retry."); }
+        if notice == Notice.stop-timeout { return @tr("Shutdown timed out. Restore the network in Settings before reconnecting."); }
+        if notice == Notice.engine-failed { return @tr("The engine could not start. Check its files and open Diagnostics in Settings."); }
+        if notice == Notice.engine-exited { return @tr("The engine stopped unexpectedly. Reconnect or open Diagnostics in Settings."); }
+        if notice == Notice.custom-device { return @tr("Switch to proxy mode or use the bundled engine for Whole device."); }
+        if notice == Notice.tool-component { return @tr("The tool or its driver is missing or damaged. Reinstall BYDLO."); }
+        if notice == Notice.tool-driver { return @tr("The packet driver is unavailable. Restart Windows and check the installation."); }
+        if notice == Notice.tool-launch { return @tr("Could not start packet processing. Check driver or firewall permissions and restart the service."); }
+        if notice == Notice.helper-required && (windows || system-proxy-needs-helper) { return @tr("Run the installer again and select BYDLO Helper service."); }
         if notice == Notice.helper-required && system-proxy-needs-helper && system-proxy && !device-only {
             return @tr("The macOS system proxy needs the BYDLO helper. Install it or turn off the system proxy in Settings.");
         }
@@ -1158,7 +1196,8 @@ export component Desktop inherits Window {
                         x: connection.inset; width: parent.width - 2 * self.x;
                         height: 128px;
                         y: connection.top;
-                        status: root.loading && root.profiles.length == 0 ? @tr("Updating profiles…") :
+                        status: root.reconnecting && root.phase == Phase.connecting && !root.network-waiting ? @tr("Reconnecting…") :
+                            root.loading && root.profiles.length == 0 ? @tr("Updating profiles…") :
                             root.failed ? @tr("Connection error") :
                             root.phase == Phase.connected && root.check-pending ? @tr("Checking connection…") :
                             root.phase == Phase.connected && root.check-failed ? @tr("No response. Try another server.") :
@@ -1287,12 +1326,20 @@ export component Desktop inherits Window {
                             text: @tr("TCP time only. OpenVPN uses the first server. UDP is unsupported. If DNS is busy, servers are marked as not checked. Try again later.");
                             color: root.muted; wrap: word-wrap; font-size: 12px;
                         }
+                        if root.profiles.length > 10 : LineEdit {
+                            text <=> root.query; placeholder-text: @tr("Search servers"); accessible-label: self.placeholder-text;
+                        }
+                        if root.latency.length > 0 : Action {
+                            label: root.fastest ? @tr("Original order") : @tr("Sort by latency");
+                            ink: root.highlight; activate => { root.fastest = !root.fastest; }
+                        }
                         if root.profiles.length > 0 : ListView {
-                            private property <int> current: root.selected;
+                            private property <int> current: root.filtered ? root.visible-position(root.visible-ids, root.selected) : root.selected;
                             init => { self.ensure-row-visible(self.current, ScrollBehavior.instant); }
                             changed current => { self.ensure-row-visible(self.current, ScrollBehavior.smooth); }
                             vertical-stretch: 1;
-                            for profile[i] in root.profiles : HorizontalLayout {
+                            for i in root.visible-ids : profile-entry := HorizontalLayout {
+                                property <string> source: i < root.profile-sources.length ? root.profile-sources[i] : "";
                                 height: root.wide ? 64px : 48px;
                                 Command {
                                     horizontal-stretch: 1;
@@ -1300,7 +1347,7 @@ export component Desktop inherits Window {
                                     enabled: root.can-select && !root.loading && root.editing < 0;
                                     background: root.selected == i ? root.ink.with-alpha(0.07) :
                                         self.hovered ? root.ink.with-alpha(0.05) : transparent;
-                                    label: profile.name + ", " + profile.protocol
+                                    label: root.profiles[i].name + ", " + root.profiles[i].protocol
                                         + (i < root.latency.length && root.latency[i] != 0 ? ", " + root.latency-text(root.latency[i]) : "");
                                     accessible-item-selectable: root.can-select;
                                     accessible-item-selected: root.selected == i;
@@ -1310,7 +1357,7 @@ export component Desktop inherits Window {
                                     HorizontalLayout {
                                         padding-left: 12px; padding-right: 12px; spacing: 12px;
                                         Text {
-                                            text: profile.name; font-size: 16px; overflow: elide;
+                                            text: (profile-entry.source != "" ? profile-entry.source + " · " : "") + root.profiles[i].name; font-size: 16px; overflow: elide;
                                             font-weight: root.selected == i ? 600 : 400;
                                             color: root.ink; horizontal-stretch: 1; vertical-alignment: center;
                                         }
@@ -1320,7 +1367,7 @@ export component Desktop inherits Window {
                                             font-size: 13px; vertical-alignment: center;
                                         }
                                         Text {
-                                            text: profile.protocol; color: root.muted; font-size: 13px;
+                                            text: root.profiles[i].protocol; color: root.muted; font-size: 13px;
                                             vertical-alignment: center;
                                         }
                                         Image {
@@ -1334,9 +1381,9 @@ export component Desktop inherits Window {
                                     width: max(40px, Metrics.target);
                                     ink: root.muted;
                                     enabled: root.can-drop-file && (!root.android || root.transfer-available);
-                                    label: @tr("Edit profile {}", profile.name);
+                                    label: @tr("Edit profile {}", root.profiles[i].name);
                                     activate => {
-                                        root.draft-name = profile.name;
+                                        root.draft-name = root.profiles[i].name;
                                         root.confirm-delete = false;
                                         root.editing = i;
                                     }
@@ -1539,6 +1586,13 @@ export component Desktop inherits Window {
                             }
                         }
                     }
+                    if !root.android && !root.mock && !root.safe : SwitchRow {
+                        label: @tr("Start TgWsProxy with BYDLO");
+                        ink: root.ink; accent: root.accent-color; checked <=> root.start-telegram;
+                    }
+                    if !root.android && root.tg && !root.tool-busy && !root.mock : Action {
+                        label: @tr("Open in Telegram"); ink: root.highlight; activate => { root.open-telegram(); }
+                    }
                     if root.tg && !root.tool-busy && !root.mock : Action {
                         label: @tr("Copy Telegram link");
                         ink: root.highlight;
@@ -1588,10 +1642,22 @@ export component Desktop inherits Window {
                                 selected(_) => { root.zap-strategy = self.current-index; }
                             }
                         }
-                        if !root.zap-tpws && !root.android : Action {
+                        if !root.android && !root.safe : SwitchRow {
+                            label: @tr("Start Zapret with BYDLO unless VPN starts");
+                            ink: root.ink; accent: root.accent-color; checked <=> root.start-zap;
+                        }
+                        if !root.android : Action {
                             label: root.tools-expanded ? @tr("Hide advanced") : @tr("Advanced");
                             ink: root.muted;
                             activate => { root.tools-expanded = !root.tools-expanded; }
+                        }
+                        if root.tools-expanded && !root.android : LineEdit {
+                            enabled: !root.zap && !root.zap-busy; text <=> root.zap-include;
+                            placeholder-text: @tr("Additional sites, separated by commas"); accessible-label: self.placeholder-text;
+                        }
+                        if root.tools-expanded && !root.android : LineEdit {
+                            enabled: !root.zap && !root.zap-busy; text <=> root.zap-exclude;
+                            placeholder-text: @tr("Excluded sites, separated by commas"); accessible-label: self.placeholder-text;
                         }
                         if root.tools-expanded && !root.zap-tpws && !root.android : HorizontalLayout {
                             height: 40px;
@@ -2338,7 +2404,7 @@ export component Desktop inherits Window {
                     }
                     Action {
                         label: @tr("Remove with servers…"); ink: root.danger;
-                        enabled: !root.loading;
+                        enabled: !root.loading && root.phase == Phase.idle;
                         activate => { root.confirm-feed = true; }
                     }
                 }
@@ -2367,7 +2433,7 @@ export component Desktop inherits Window {
                 }
                 Action {
                     label: @tr("Add"); ink: root.highlight; outlined: true;
-                    enabled: root.can-manage-subscriptions && feed-name.text != "" && address.text != "";
+                    enabled: root.can-manage-subscriptions && address.text != "";
                     activate => { root.feed-sent = true; root.subscription(-1, false, feed-name.text, address.text); }
                 }
             }

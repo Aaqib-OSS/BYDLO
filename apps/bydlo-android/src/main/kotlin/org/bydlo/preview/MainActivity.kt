@@ -91,10 +91,13 @@ class MainActivity : NativeActivity() {
     private fun download(request: ByteArray, checkTime: () -> Unit): ByteArray {
         val limit = java.nio.ByteBuffer.wrap(request).int
         require(limit in 0 until Int.MAX_VALUE)
-        val address = String(request, 4, request.size - 4, Charsets.UTF_8)
+        val port = java.nio.ByteBuffer.wrap(request).getShort(4).toInt() and 0xffff
+        val address = String(request, 6, request.size - 6, Charsets.UTF_8)
         val url = java.net.URL(address)
         require(url.protocol == "https" && url.userInfo == null)
-        val connection = url.openConnection() as javax.net.ssl.HttpsURLConnection
+        val connection = (if (port == 0) url.openConnection() else
+            url.openConnection(java.net.Proxy(java.net.Proxy.Type.HTTP, java.net.InetSocketAddress("127.0.0.1", port)))
+        ) as javax.net.ssl.HttpsURLConnection
         try {
             connection.instanceFollowRedirects = false
             connection.useCaches = false
@@ -103,6 +106,10 @@ class MainActivity : NativeActivity() {
             connection.setRequestProperty("User-Agent", "BYDLO")
             val status = connection.responseCode
             val header = byteArrayOf((status shr 8).toByte(), status.toByte())
+            if (status in setOf(301, 302, 303, 307, 308)) {
+                val location = connection.getHeaderField("Location").orEmpty().toByteArray()
+                return if (location.size <= 8192) header + location else header
+            }
             if (status !in 200..299 || status == 206) return header
             return header + connection.inputStream.use { bounded(it, limit, checkTime) }
         } finally {

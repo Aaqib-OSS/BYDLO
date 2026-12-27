@@ -125,7 +125,12 @@ fn settings_retry_only_acknowledges_a_successful_snapshot() {
 impl Desktop {
     pub(super) fn read_settings(&self, store: &Store) -> Option<Settings> {
         let issue = match store.load() {
-            Ok(Loaded::Current(state)) => return Some(state.settings),
+            Ok(Loaded::Current(mut state)) => {
+                if state.settings.language.is_none() {
+                    state.settings.language = store.initial_language();
+                }
+                return Some(state.settings);
+            }
             Ok(Loaded::Recovered(_)) => StorageState::Backup,
             Err(StoreError::Version(_)) => StorageState::Newer,
             Err(StoreError::Damaged) => StorageState::Damaged,
@@ -290,6 +295,12 @@ impl Desktop {
             reduce_motion: self.get_reduce_motion(),
             tray: self.get_minimize(),
             retry: self.get_retry(),
+            zap_strategy: self.get_zap_strategy(),
+            zap_game: self.get_zap_game(),
+            zap_include: self.get_zap_include().to_string(),
+            zap_exclude: self.get_zap_exclude().to_string(),
+            start_telegram: self.get_start_telegram(),
+            start_zap: self.get_start_zap(),
             bypass: self.get_except_ru(),
             system_proxy: self.get_system_proxy(),
             device_mode: self.get_device_mode(),
@@ -365,6 +376,12 @@ impl Desktop {
         self.set_tinted(p.tinted);
         self.set_minimize(p.tray);
         self.set_retry(p.retry);
+        self.set_zap_strategy(p.zap_strategy.max(0));
+        self.set_zap_game(p.zap_game.clamp(0, 3));
+        self.set_zap_include(p.zap_include.as_str().into());
+        self.set_zap_exclude(p.zap_exclude.as_str().into());
+        self.set_start_telegram(p.start_telegram);
+        self.set_start_zap(p.start_zap);
         self.set_except_ru(p.bypass);
         self.set_connect_at_start(p.connect_at_start);
         self.set_auto_update(p.auto_update_subscriptions);
@@ -673,6 +690,36 @@ impl Desktop {
     }
 
     /// "TCP latency" (#770): only after a click, and the results belong to the list on screen.
+    pub(super) fn bind_profile_order(&self) {
+        self.on_visible_position(|ids, index| {
+            ids.iter().position(|i| i == index).unwrap_or_default() as i32
+        });
+        self.on_visible_profiles(|rows, sources, times, query, sort| {
+            let query = query.trim().to_lowercase();
+            let mut ids: Vec<i32> = rows
+                .iter()
+                .enumerate()
+                .filter(|(i, row)| {
+                    query.is_empty()
+                        || row.name.to_lowercase().contains(&query)
+                        || sources
+                            .row_data(*i)
+                            .is_some_and(|s| s.to_lowercase().contains(&query))
+                })
+                .map(|(i, _)| i as i32)
+                .collect();
+            if sort {
+                ids.sort_by_key(|i| {
+                    times
+                        .row_data(*i as usize)
+                        .filter(|v| *v > 0)
+                        .unwrap_or(i32::MAX)
+                });
+            }
+            Rc::new(slint::VecModel::from(ids)).into()
+        });
+    }
+
     pub(super) fn bind_latency(
         &self,
         policy: SafetyPolicy,
@@ -854,6 +901,10 @@ impl Desktop {
             })
             .collect::<Vec<_>>();
         self.set_profiles_revision(self.get_profiles_revision().wrapping_add(1));
+        let sources = (0..rows.len())
+            .map(|i| slint::SharedString::from(profiles.source_name(i)))
+            .collect::<Vec<_>>();
+        self.set_profile_sources(Rc::new(slint::VecModel::from(sources)).into());
         self.set_profiles(Rc::new(slint::VecModel::from(rows)).into());
         self.set_selected(index as i32);
     }

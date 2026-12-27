@@ -27,9 +27,10 @@ pub(crate) use jni_keystore::{call, files_directory};
 /// Android supplies the TLS trust store. Only the runtime network client calls this transport.
 /// Returns the HTTP status and at most `limit + 1` bytes of a successful answer.
 #[cfg(target_os = "android")]
-pub fn https_get(address: &str, limit: usize) -> io::Result<(u16, Vec<u8>)> {
+pub fn https_get(address: &str, limit: usize, proxy: Option<u16>) -> io::Result<(u16, Vec<u8>)> {
     let size = i32::try_from(limit).map_err(io::Error::other)?;
     let mut request = size.to_be_bytes().to_vec();
+    request.extend_from_slice(&proxy.unwrap_or_default().to_be_bytes());
     request.extend_from_slice(address.as_bytes());
     let mut bytes = call(jni::jni_str!("httpsGet"), &request)
         .map_err(|_| io::Error::other("HTTPS request failed"))?;

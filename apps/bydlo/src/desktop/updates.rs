@@ -54,11 +54,8 @@ pub(super) fn bind(ui: &Desktop, client: Option<Client<Https>>) -> impl FnMut(&D
 }
 
 pub(super) fn format_request(ui: &Desktop, request: &Request) -> String {
-    let seconds = request
-        .time
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+    let utc = time::OffsetDateTime::from(request.time);
+    let time = time::UtcOffset::local_offset_at(utc).map_or(utc, |offset| utc.to_offset(offset));
     let purpose = match request.purpose {
         Purpose::Subscription => ui.get_log_subscription(),
         Purpose::UpdateCheck => ui.get_log_update_check(),
@@ -69,10 +66,10 @@ pub(super) fn format_request(ui: &Desktop, request: &Request) -> String {
         Purpose::Telegram => ui.get_log_telegram(),
     };
     format!(
-        "{:02}:{:02}:{:02} UTC · {purpose} · {}",
-        seconds / 3600 % 24,
-        seconds / 60 % 60,
-        seconds % 60,
+        "{:02}:{:02}:{:02} · {purpose} · {}",
+        time.hour(),
+        time.minute(),
+        time.second(),
         request.host
     )
 }

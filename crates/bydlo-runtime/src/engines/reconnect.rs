@@ -21,6 +21,19 @@ impl Startup {
     }
 }
 
+/// Monotonic timers can stop during suspend. Recheck elapsed wall time on wake.
+async fn wait_for_retry(delay: Duration) {
+    let wall = std::time::SystemTime::now();
+    let end = tokio::time::Instant::now() + delay;
+    loop {
+        let now = tokio::time::Instant::now();
+        if now >= end || wall.elapsed().is_ok_and(|t| t >= delay) {
+            return;
+        }
+        tokio::time::sleep_until(end.min(now + Duration::from_secs(1))).await;
+    }
+}
+
 /// Own one connection until the caller sends (or drops) shutdown.
 /// Only unexpected exits start a retry cycle. Never retry a failed
 /// cleanup, a safety refusal, or a configuration error. A connection that
@@ -62,7 +75,7 @@ pub(crate) async fn run_tracked(
             tokio::select! {
                 biased;
                 _ = &mut shutdown => return Ok(()),
-                _ = tokio::time::sleep(pause) => (),
+                _ = wait_for_retry(pause) => (),
             }
         }
         let started = tokio::select! {
