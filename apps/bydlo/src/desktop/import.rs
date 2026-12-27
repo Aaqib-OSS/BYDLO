@@ -236,9 +236,20 @@ enum Step {
 impl Import {
     fn select(source: i32) -> Result<Option<Self>, Notice> {
         if source == 0 {
-            let text = arboard::Clipboard::new()
-                .and_then(|mut c| c.get_text())
-                .map_err(|_| Notice::ReadFailed)?;
+            let mut clipboard = arboard::Clipboard::new().map_err(|_| Notice::ReadFailed)?;
+            let Some(text) = clipboard.get_text().ok().filter(|s| !s.trim().is_empty()) else {
+                let image = clipboard.get_image().map_err(|_| Notice::ReadFailed)?;
+                let data = import::parse_qr_rgba(image.width, image.height, &image.bytes).map_err(
+                    |error| {
+                        if import::unsupported_options(&error) {
+                            Notice::UnsupportedOptions
+                        } else {
+                            Notice::InvalidQr
+                        }
+                    },
+                )?;
+                return Ok(Some(Self::Ready(data)));
+            };
             if text.len() > IMPORT_BYTES {
                 return Err(Notice::InvalidSubscription);
             }

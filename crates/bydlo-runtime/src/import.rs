@@ -12,7 +12,10 @@ use bydlo_core::{
 };
 pub use bydlo_core::{
     generate::Error as ConfigError,
-    import::{ImportError, Subscription, is_qr_image_format, parse_qr_image, parse_subscription},
+    import::{
+        ImportError, Subscription, is_qr_image_format, parse_qr_image, parse_qr_rgba,
+        parse_subscription,
+    },
     openvpn,
 };
 use thiserror::Error;

@@ -514,8 +514,28 @@ pub fn parse_qr_image(bytes: &[u8]) -> Result<Subscription> {
     limits.max_alloc = Some(crate::limits::QR_ALLOC_BYTES);
     reader.limits(limits);
     let pixels = reader.decode().map_err(|_| E::Qr)?.into_luma8();
+    decode_qr(&pixels)
+}
+
+/// Clipboard images arrive as uncompressed RGBA pixels.
+pub fn parse_qr_rgba(width: usize, height: usize, bytes: &[u8]) -> Result<Subscription> {
+    let max = crate::limits::QR_DIMENSION as usize;
+    if !(1..=max).contains(&width)
+        || !(1..=max).contains(&height)
+        || bytes.len() != width * height * 4
+        || bytes.len() as u64 > crate::limits::QR_ALLOC_BYTES
+    {
+        return Err(E::Qr);
+    }
+    let rgba =
+        image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(width as u32, height as u32, bytes)
+            .ok_or(E::Qr)?;
+    decode_qr(&image::imageops::grayscale(&rgba))
+}
+
+fn decode_qr(pixels: &image::GrayImage) -> Result<Subscription> {
     let mut decoder = quircs::Quirc::default();
-    let mut codes = decoder.identify(pixels.width() as usize, pixels.height() as usize, &pixels);
+    let mut codes = decoder.identify(pixels.width() as usize, pixels.height() as usize, pixels);
     let code = codes.next().ok_or(E::Qr)?.map_err(|_| E::Qr)?;
     if codes.next().is_some() {
         return Err(E::Qr);
