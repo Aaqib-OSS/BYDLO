@@ -21,8 +21,17 @@ impl Startup {
     }
 }
 
+fn retry_early(previous: Option<bool>, current: Option<bool>, tick: Duration) -> bool {
+    tick >= Duration::from_secs(3) || (previous == Some(false) && current == Some(true))
+}
+
 /// Monotonic timers can stop during suspend. Recheck elapsed wall time on wake.
 async fn wait_for_retry(delay: Duration) {
+    #[cfg(test)]
+    let available = || None;
+    #[cfg(not(test))]
+    let available = bydlo_platform::network_available;
+    let mut online = available();
     let wall = std::time::SystemTime::now();
     let end = tokio::time::Instant::now() + delay;
     loop {
@@ -30,7 +39,13 @@ async fn wait_for_retry(delay: Duration) {
         if now >= end || wall.elapsed().is_ok_and(|t| t >= delay) {
             return;
         }
+        let tick = std::time::SystemTime::now();
         tokio::time::sleep_until(end.min(now + Duration::from_secs(1))).await;
+        let current = available();
+        if retry_early(online, current, tick.elapsed().unwrap_or_default()) {
+            return;
+        }
+        online = current;
     }
 }
 
@@ -130,4 +145,13 @@ pub(crate) async fn run_tracked(
             return Err(error);
         }
     }
+}
+
+#[test]
+fn wake_and_network_return_shorten_the_wait_without_busy_retrying() {
+    let second = Duration::from_secs(1);
+    assert!(retry_early(Some(false), Some(true), second));
+    assert!(retry_early(None, None, 5 * second));
+    assert!(!retry_early(Some(true), Some(true), second));
+    assert!(!retry_early(Some(false), Some(false), second));
 }

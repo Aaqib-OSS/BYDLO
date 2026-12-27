@@ -697,6 +697,9 @@ fn mock_desktop_session() {
         ui.set_notice(Notice::LinkCopied);
         ui.set_page(1);
         assert!(ui.get_dns_text().contains("DNS"));
+        if warning == Notice::DnsUnchanged {
+            assert!(!ui.get_dns_text().contains("resolv.conf"));
+        }
         ui.set_notice(Notice::None);
         ui.set_page(0);
         assert!(!ui.get_dns_text().is_empty());

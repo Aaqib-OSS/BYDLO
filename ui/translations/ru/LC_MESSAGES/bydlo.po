@@ -1096,8 +1096,8 @@ msgid "Linux blocks device mode with strict reverse path filtering (rp_filter). 
 msgstr "Строгая проверка обратного пути в Linux (rp_filter) мешает подключению. Выберите режим «Прокси» или проверьте требования к Linux."
 
 msgctxt "Desktop"
-msgid "Connected, but the system DNS is unchanged: another program manages /etc/resolv.conf. DNS queries may bypass the VPN."
-msgstr "Подключено, но системный DNS не изменён: файлом /etc/resolv.conf управляет другая программа. DNS-запросы могут идти мимо VPN."
+msgid "VPN DNS is unavailable. System DNS is still in use. DNS queries may bypass the VPN."
+msgstr "DNS для VPN недоступен. Используется системный DNS. Запросы могут идти мимо VPN."
 
 msgctxt "Desktop"
 msgid "Connected, but Windows did not accept the rules that keep DNS inside the VPN. DNS queries may bypass it."
@@ -1268,6 +1268,15 @@ msgid "Saved. Start the proxy and copy the new link to Telegram."
 msgstr "Сохранено. Запустите прокси и скопируйте новую ссылку в Telegram."
 
 msgctxt "Desktop"
+msgid "Telegram handshake failed. Open the current proxy link in Telegram to update the key."
+msgstr "Сбой при подключении Telegram. Откройте текущую ссылку прокси в Telegram, чтобы обновить ключ."
+
+msgid "A fallback node failed. Check the CF domains and Worker settings."
+msgstr "Запасной узел не ответил. Проверьте домены CF и настройки Worker."
+
+msgid "Could not reach Telegram. Check your connection and fallback settings."
+msgstr "Не удалось связаться с Telegram. Проверьте интернет и настройки запасных узлов."
+
 msgid "A client connection failed. The proxy is still running."
 msgstr "Ошибка подключения клиента. Прокси продолжает работать."
 

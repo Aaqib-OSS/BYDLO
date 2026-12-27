@@ -10,7 +10,7 @@ const STORES: [&str; 2] = [
     "/system/etc/security/cacerts",
 ];
 
-pub(super) fn certificates() -> Result<Vec<CertificateDer<'static>>> {
+pub(crate) fn certificates() -> Result<Vec<CertificateDer<'static>>> {
     STORES
         .iter()
         .map(|dir| {

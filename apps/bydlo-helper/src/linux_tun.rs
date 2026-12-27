@@ -115,6 +115,7 @@ impl<T: System + Launcher> Host for T {}
 pub struct Linux<H> {
     pub host: H,
     negotiated: Vec<Net>,
+    dns_unchanged: std::cell::Cell<bool>,
     /// Checked before every change. The real host also checks the process policy.
     pub policy: SafetyPolicy,
     /// How long to wait for the engine to create or release its link.
@@ -126,6 +127,7 @@ impl<H: Host> Linux<H> {
         Self {
             host,
             negotiated: Vec::new(),
+            dns_unchanged: std::cell::Cell::new(false),
             policy,
             start_limit: limits::LINK_UP,
             stop_limit: limits::LINK_DOWN,
@@ -325,7 +327,7 @@ impl<H: Host> Platform for Linux<H> {
         self.host.disturbed()
     }
     fn dns_unchanged(&self) -> bool {
-        H::environment().dns == DnsMode::Untouched
+        self.dns_unchanged.get()
     }
     fn plan(
         &self,
@@ -338,11 +340,16 @@ impl<H: Host> Platform for Linux<H> {
             return Err(Refusal::VersionMismatch);
         }
         let link = link_name(getrandom::u32().map_err(|_| Refusal::Failed)?);
+        let environment = H::environment();
+        self.dns_unchanged
+            .set(environment.dns == DnsMode::Untouched);
         let kind = match engine {
             TunEngine::SingBox => Engine::SingBox,
             TunEngine::Xray => Engine::Xray,
             TunEngine::AmneziaWg => {
-                let (request, nets) = vpn::amnezia(&config.0, &link, H::environment())?;
+                let (request, nets) = vpn::amnezia(&config.0, &link, environment)?;
+                self.dns_unchanged
+                    .set(!nets.iter().any(|net| matches!(net, Net::Dns(_))));
                 return Ok(session(engine, link, request, nets));
             }
             TunEngine::OpenVpn => {
@@ -350,7 +357,6 @@ impl<H: Host> Platform for Linux<H> {
                 return Ok(session(engine, link, checked, Vec::new()));
             }
         };
-        let environment = H::environment();
         let mut checked = generate::linux_tun(kind, &config.0, &link, POLICY.mark)
             .map_err(|_| Refusal::InvalidConfig)?;
         if !environment.ipv6 {
@@ -971,6 +977,45 @@ mod tests {
         };
         assert!(device.config.borrow().is_none());
         assert!(device.link.starts_with("bydlo") && device.link.len() == 13);
+    }
+
+    #[test]
+    fn wireguard_reports_effective_dns_after_family_filtering() {
+        use crate::dispatch::Connection;
+        use bydlo_ipc::{PROTOCOL_VERSION, Request, Response};
+        let original = ENVIRONMENT.with(Cell::get);
+        for dns in [DnsMode::Resolved, DnsMode::File] {
+            ENVIRONMENT.with(|e| e.set(Environment { ipv6: false, dns }));
+            let host = FakeHost::default();
+            let dir = tempfile::tempdir().unwrap();
+            let mut net = Network::open(dir.path(), backend(&host), policy()).unwrap();
+            let mut client = Connection::default();
+            let mut ask = |request| client.handle(&policy(), &mut net, &request).0;
+            ask(Request::Hello {
+                protocol: PROTOCOL_VERSION,
+            });
+            for (servers, answer) in [
+                ("2001:db8::1", Response::DnsUnchanged),
+                ("2001:db8::1, 10.8.0.1", Response::Done),
+            ] {
+                let engine = TunEngine::AmneziaWg;
+                let config = Config(
+                    profile(engine)
+                        .0
+                        .replace("DNS=10.8.0.1", &format!("DNS={servers}")),
+                );
+                assert_eq!(
+                    ask(Request::StartTun {
+                        engine,
+                        version: "test".into(),
+                        config
+                    }),
+                    answer
+                );
+                assert_eq!(ask(Request::StopTun {}), Response::Done);
+            }
+        }
+        ENVIRONMENT.with(|e| e.set(original));
     }
 
     #[test]

@@ -71,7 +71,7 @@ pub(super) fn telegram(
             return;
         }
         ui.set_tool_busy(true);
-        ui.set_tg_client_failed(false);
+        ui.set_tg_client_warning(0);
         ui.set_tg_domains_failed(false);
         let store = store.clone();
         let state = state.clone();
@@ -231,12 +231,12 @@ pub(super) fn poll(ui: &Desktop, telegram: &RefCell<Option<Telegram>>) {
     let mut slot = telegram.borrow_mut();
     if let Some(t) = slot.take_if(|t| t.finished()) {
         ui.set_tg(false);
-        ui.set_tg_client_failed(false);
+        ui.set_tg_client_warning(0);
         if let Err(error) = tokio::runtime::Handle::current().block_on(t.finish(false)) {
             ui.set_notice(failure(error));
         }
     } else if let Some(t) = slot.as_ref() {
-        ui.set_tg_client_failed(t.client_failed());
+        ui.set_tg_client_warning(i32::from(t.client_warning()));
         ui.set_tg_domains_failed(t.domains_failed());
     }
 }

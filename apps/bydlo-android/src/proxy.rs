@@ -76,9 +76,10 @@ pub(crate) fn bind(
         let Some(ui) = weak.upgrade().filter(|_| visible) else {
             return Hidden::Stop;
         };
-        let (status, client_failed, domains_failed) = service::status();
-        if ui.get_tg_client_failed() != client_failed {
-            ui.set_tg_client_failed(client_failed);
+        let (status, client_warning, domains_failed) = service::status();
+        let client_warning = i32::from(client_warning);
+        if ui.get_tg_client_warning() != client_warning {
+            ui.set_tg_client_warning(client_warning);
         }
         if ui.get_tg_domains_failed() != domains_failed {
             ui.set_tg_domains_failed(domains_failed);

@@ -164,23 +164,27 @@ impl Subscriptions {
 
     fn change(&self, ui: &Desktop, change: Change, chosen: bool, gate: Download) {
         let profiles = (self.current)();
-        let connected = ui.get_phase() == Phase::Connected;
-        let proxy =
-            (connected && !ui.get_device_active()).then(|| ui.get_local_proxy().to_string());
+        let connected = ui.get_phase() == Phase::Connected && !matches!(&change, Change::Remove(_));
+        #[cfg(target_os = "android")]
+        let proxy = connected.then(|| bydlo_runtime::vpn::request_port().ok_or(Error::Offline));
+        #[cfg(not(target_os = "android"))]
+        let proxy = (connected && !ui.get_device_active()).then(|| {
+            ui.get_local_proxy()
+                .parse::<std::net::SocketAddrV4>()
+                .map(|socket| socket.port())
+                .map_err(|_| Error::Offline)
+        });
         let (store, mut client) = (self.store.clone(), self.client.clone());
         let replace = self.replace.clone();
         ui.set_loading(true);
         let started = background(
             ui,
             move || {
-                if let Some(address) = proxy {
-                    let socket = address
-                        .parse::<std::net::SocketAddrV4>()
-                        .map_err(|_| Error::Offline)?;
+                if let Some(port) = proxy {
                     client
                         .as_mut()
                         .ok_or(Error::Offline)?
-                        .use_local_proxy(socket.port())
+                        .use_local_proxy(port?)
                         .map_err(|_| Error::Offline)?;
                 }
                 profiles.change_subscription(&store, client.as_mut(), change)
