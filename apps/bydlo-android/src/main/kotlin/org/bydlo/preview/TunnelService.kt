@@ -33,6 +33,7 @@ class TunnelService : VpnService() {
     private var managed = false
     private val timer = Handler(Looper.getMainLooper())
     @Volatile private var revoked = false
+    @Volatile private var managedRetry = false
     private var retryDelay = 0L
     private var generation = 0
     // A connection from the window waits for its next attempt without an interface.
@@ -41,6 +42,7 @@ class TunnelService : VpnService() {
     @Volatile private var title = NAME
 
     private fun reportManaged(value: Boolean) {
+        if (!value) managedRetry = false
         managed = value
         Native.managed(value)
     }
@@ -186,6 +188,7 @@ class TunnelService : VpnService() {
     private fun retryOrFinish(startId: Int, session: Long, connected: Long = 0L) {
         if (revoked || Native.session() != session) return finish(startId)
         if (!managed) return reconnectOrFinish(startId, session)
+        managedRetry = true
         retryDelay = Native.managedRetryMs(retryDelay, connected)
         start = startId
         val ticket = generation
@@ -305,6 +308,7 @@ class TunnelService : VpnService() {
     }
 
     private fun showConnected() {
+        managedRetry = false
         getSystemService(NotificationManager::class.java)
             .notify(NOTIFICATION, notification(R.string.vpn_connected))
     }
@@ -334,6 +338,8 @@ class TunnelService : VpnService() {
     }
 
     companion object {
+        internal fun tileStatus() = TileStatus(Native.tileState(), current?.get()?.managedRetry == true)
+
         private var current: java.lang.ref.WeakReference<TunnelService>? = null
 
         fun refreshIfRunning() {

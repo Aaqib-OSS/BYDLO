@@ -477,6 +477,7 @@ impl Desktop {
             None if applied.added > 0 => applied.first,
             _ => usize::try_from(self.get_selected()).unwrap_or_default(),
         };
+        self.set_added_count(applied.added as i32);
         self.show_profiles(&applied.profiles, selected);
         let mut settings = self.prefs();
         if let Some(look) = look {
@@ -508,7 +509,7 @@ impl Desktop {
             Notice::DuplicateProfiles
         } else if applied.added < count {
             Notice::EntriesSkipped
-        } else if active.is_some() {
+        } else if active.is_some() || applied.added > 1 {
             Notice::ProfilesAdded
         } else {
             Notice::None

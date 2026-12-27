@@ -428,9 +428,34 @@ impl Client<Https> {
         Ok(client)
     }
 }
+pub const CHECK_LIMIT: Duration = Duration::from_secs(8);
+
+#[cfg(any(target_os = "android", test))]
+fn remaining_check_time(elapsed: Duration) -> Option<Duration> {
+    CHECK_LIMIT
+        .checked_sub(elapsed)
+        .filter(|time| !time.is_zero())
+}
+
+#[test]
+fn android_probe_includes_setup_and_rejects_late_results() {
+    let seconds = Duration::from_secs;
+    assert_eq!(remaining_check_time(seconds(3)), Some(seconds(5)));
+    assert_eq!(remaining_check_time(seconds(8)), None);
+    assert_eq!(remaining_check_time(seconds(9)), None);
+}
+
 /// Called only on a background worker following a manual Android connection.
 #[cfg(target_os = "android")]
-pub fn check_android(proxy: u16) -> bool {
+pub fn check_android(proxy: u16, started: std::time::Instant) -> bool {
+    // Bound workers even if a platform call stalls beyond the UI deadline.
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+    let Ok(_permit) = SLOTS.try_acquire() else {
+        return false;
+    };
+    if remaining_check_time(started.elapsed()).is_none() {
+        return false;
+    }
     let Ok(mut client) = Client::online(SafetyPolicy::from_process()) else {
         return false;
     };
@@ -440,6 +465,9 @@ pub fn check_android(proxy: u16) -> bool {
     if client.use_local_proxy(proxy).is_err() {
         return false;
     }
+    let Some(timeout) = remaining_check_time(started.elapsed()) else {
+        return false;
+    };
     android_request(
         client.transport.proxy.as_ref(),
         true,
@@ -447,12 +475,13 @@ pub fn check_android(proxy: u16) -> bool {
         |route| {
             route
                 .get("https://cp.cloudflare.com/generate_204")
-                .timeout(Duration::from_secs(8))
+                .timeout(timeout)
                 .send()
                 .map(|response| response.status().as_u16())
                 .map_err(|_| RequestError::Failed)
         },
     ) == Ok(204)
+        && remaining_check_time(started.elapsed()).is_some()
 }
 
 /// One explicit desktop connection check, through the mixed loopback port or active TUN.
@@ -469,7 +498,7 @@ pub(crate) async fn check_connection(
     let mut builder = reqwest::Client::builder()
         .no_proxy()
         .https_only(true)
-        .timeout(Duration::from_secs(8))
+        .timeout(CHECK_LIMIT)
         .redirect(reqwest::redirect::Policy::none());
     if let Some(port) = proxy {
         let Ok(route) = reqwest::Proxy::https(format!("http://127.0.0.1:{port}")) else {

@@ -351,6 +351,7 @@ impl Profiles {
                 .position(|p| Some(&p.id) == feed.members.first())
                 .ok_or(ProfileError::Changed)?;
         }
+        feeds.sort_by_key(|feed| feed.start);
         let id = |index: Option<usize>| Some(state.profiles.get(index?)?.id.clone());
         let ids = (id(selected), id(always_on));
         (state.settings.selected, state.settings.last_android_vpn) = ids;
@@ -749,6 +750,49 @@ mod tests {
     }
 
     #[test]
+    fn refreshing_the_first_feed_preserves_its_slot_and_url_after_reload() {
+        struct Second;
+        impl Transport for Second {
+            fn get(&mut self, url: &url::Url, _: usize) -> Result<Vec<u8>, RequestError> {
+                assert_eq!(url.host_str(), Some("second.example"));
+                Ok(MANUAL.as_bytes().to_vec())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().into());
+        let keys = Keys::default();
+        let mut client = Client::new(Fake(Some(MANUAL)));
+        let (first, _) = Profiles::default()
+            .change_with(&store, &keys, Some(&mut client), Change::add("A", URL))
+            .unwrap();
+        let (mut current, _) = first
+            .change_with(
+                &store,
+                &keys,
+                Some(&mut Client::new(Second)),
+                Change::add("B", "https://second.example/list"),
+            )
+            .unwrap();
+        for _ in 0..2 {
+            let mut refresh = Client::new(Fake(Some(
+                "socks://example.net:1080#New\nsocks://example.org:1080#Manual",
+            )));
+            let (updated, _) = current
+                .change_with(&store, &keys, Some(&mut refresh), Change::Refresh(0))
+                .unwrap();
+            current = Profiles::load_with(&store, &keys).unwrap();
+            for profiles in [&updated, &current] {
+                assert_eq!(
+                    profiles.subscription_names().collect::<Vec<_>>(),
+                    ["A", "B"]
+                );
+                assert_eq!(profiles.subscription_sizes().collect::<Vec<_>>(), [2, 1]);
+                assert_eq!(profiles.source_name(2), "B");
+            }
+        }
+    }
+
+    #[test]
     fn revisions_are_isolated_and_survive_restart_and_backup_restore() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().into());
@@ -776,7 +820,7 @@ mod tests {
             ["Manual", "New", "Manual"]
         );
         let (remaining, _) = updated
-            .change_with(&store, &keys, None::<&mut Client<Fake>>, Change::Remove(1))
+            .change_with(&store, &keys, None::<&mut Client<Fake>>, Change::Remove(0))
             .unwrap();
         assert_eq!(remaining.subscription_names().collect::<Vec<_>>(), ["B"]);
         assert_eq!(remaining.labels().len(), 2);

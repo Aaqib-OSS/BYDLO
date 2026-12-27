@@ -315,21 +315,29 @@ impl<K: KeyStore> Vault<K> {
             .iter()
             .map(|p| &p.id)
             .collect::<std::collections::HashSet<_>>();
+        // Vault revisions append on refresh. Use the same order for sources and
+        // their secret addresses, including export and backup recovery.
+        let mut ordered = Vec::new();
         for feed in &records.feeds {
             if feed.members.iter().any(|id| ids.contains(id)) {
                 if !feed.members.iter().all(|id| ids.contains(id)) {
                     return Err(VaultError::Invalid);
                 }
-                visit(&feed.name, &feed.address);
-                feeds.push(crate::profiles::Source {
-                    name: feed.name.clone(),
-                    start: saved
-                        .iter()
-                        .position(|p| Some(&p.id) == feed.members.first())
-                        .ok_or(VaultError::Invalid)?,
-                    members: feed.members.clone(),
-                });
+                let start = saved
+                    .iter()
+                    .position(|p| Some(&p.id) == feed.members.first())
+                    .ok_or(VaultError::Invalid)?;
+                ordered.push((start, feed));
             }
+        }
+        ordered.sort_by_key(|(start, _)| *start);
+        for (start, feed) in ordered {
+            visit(&feed.name, &feed.address);
+            feeds.push(crate::profiles::Source {
+                name: feed.name.clone(),
+                start,
+                members: feed.members.clone(),
+            });
         }
         saved
             .iter()

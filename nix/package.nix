@@ -30,6 +30,7 @@ rustPlatform.buildRustPackage {
       ../crates
       ../ui
       ../components/components.lock.json
+      ../components/zbus
     ];
   };
 

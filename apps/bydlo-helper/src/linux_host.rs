@@ -970,6 +970,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dbus_header_accepts_extensions_and_preserves_known_fields() {
+        use zbus::{
+            Message,
+            message::{Flags, Header},
+            zvariant::serialized::Data,
+        };
+        let message = Message::method_call("/example", "Read")
+            .unwrap()
+            .build(&())
+            .unwrap();
+        let data = message.data();
+        let mut bytes = data.to_vec();
+        // The primary flags byte and the first field (path) in the D-Bus header.
+        bytes[2] = 0x82;
+        assert_eq!(bytes[16], 1);
+        bytes[16] = 42;
+        let extended = Data::new(bytes.as_slice(), data.context());
+        let (header, _): (Header<'_>, _) = extended.deserialize().unwrap();
+        assert!(header.primary().flags().contains(Flags::NoAutoStart));
+        assert!(header.path().is_none());
+        assert_eq!(header.member().unwrap().as_str(), "Read");
+        let mut invalid = data.to_vec();
+        invalid[16] = 0;
+        let invalid = Data::new(invalid, data.context());
+        assert!(invalid.deserialize::<Header<'_>>().is_err());
+    }
+
+    #[test]
     fn resolver_preserves_owner_group_and_mode_across_recovery() {
         use bydlo_helper::linux_net::Dns;
         use std::os::unix::fs::PermissionsExt;
