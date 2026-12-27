@@ -89,8 +89,13 @@ pub(super) async fn bridge<C: AsyncRead + AsyncWrite + Unpin>(
     router: &Router,
     host: &str,
 ) -> Result<()> {
-    exchange(client, s, &router.stats, |packet| {
-        post(router, host, packet)
+    exchange(client, s, &router.stats, |packet| async move {
+        let result = post(router, host, packet).await;
+        // A cancelled future or a client-side read/write failure never reaches this path.
+        if result.is_err() {
+            router.failed_post(host).await;
+        }
+        result
     })
     .await
 }

@@ -776,6 +776,15 @@ async fn amneziawg_revalidates_saved_profiles_and_only_uses_the_helper() {
     )) {
         result.unwrap();
         assert_eq!(s.runner.tun, Some(bydlo_ipc::TunEngine::AmneziaWg));
+        assert_eq!(
+            s.streams.meter.borrow().missing_dns,
+            cfg!(any(windows, target_os = "linux"))
+        );
+        s.stop().await.unwrap();
+        p.credentials =
+            Credentials::AmneziaWg(Secret::new(text.replace("Jc=3", "DNS=10.8.0.1\nJc=3")));
+        s.start(&request(&p, tmp.path())).await.unwrap();
+        assert!(!s.streams.meter.borrow().missing_dns);
         s.stop().await.unwrap();
     } else {
         assert_eq!(result, Err(Error::Unsupported));

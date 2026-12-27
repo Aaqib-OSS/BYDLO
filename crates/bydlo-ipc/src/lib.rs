@@ -36,7 +36,7 @@ pub enum TunEngine {
     /// AmneziaWG via amneziawg-go and UAPI on Windows.
     #[serde(rename = "amneziawg")]
     AmneziaWg,
-    /// OpenVPN 2.7 with DCO on Windows. Other platforms refuse it.
+    /// OpenVPN on Windows (DCO), Linux and macOS.
     #[serde(rename = "openvpn")]
     OpenVpn,
 }

@@ -93,7 +93,11 @@ pub enum Dns {
     /// systemd-resolved settings of one helper-owned link.
     Resolved { link: String, settings: LinkDns },
     /// The whole `/etc/resolv.conf`, only when it is a regular file and resolved is absent.
-    File { contents: String },
+    File {
+        contents: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attributes: Option<[u32; 3]>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,7 +135,10 @@ pub trait System {
     /// Unsupported when another resolver has replaced the regular file, for
     /// example with a symlink, or its size exceeds our snapshot limit.
     fn resolv_conf(&self) -> io::Result<String>;
-    fn set_resolv_conf(&mut self, contents: &str) -> io::Result<()>;
+    fn resolver_attributes(&self) -> io::Result<Option<[u32; 3]>> {
+        Ok(None)
+    }
+    fn set_resolv_conf(&mut self, contents: &str, attributes: Option<[u32; 3]>) -> io::Result<()>;
 }
 
 pub fn resource(value: &Net) -> Resource {
@@ -161,7 +168,12 @@ pub fn observe(sys: &impl System, target: &Net) -> io::Result<Net> {
             link: link.clone(),
             settings: sys.link_dns(link)?,
         }),
-        Net::Dns(Dns::File { .. }) => Net::Dns(Dns::File {
+        Net::Dns(Dns::File { attributes, .. }) => Net::Dns(Dns::File {
+            attributes: if attributes.is_some() {
+                sys.resolver_attributes()?
+            } else {
+                None
+            },
             contents: sys.resolv_conf()?,
         }),
     })
@@ -208,7 +220,7 @@ fn valid(value: &Net) -> bool {
                 && !matches!(r.table, 0 | 253 | 255)
                 && r.priority != 0
         }
-        Net::Dns(Dns::File { contents }) => contents.len() <= MAX_RESOLV_CONF,
+        Net::Dns(Dns::File { contents, .. }) => contents.len() <= MAX_RESOLV_CONF,
         Net::Dns(Dns::Resolved { .. }) => true,
     }
 }
@@ -218,7 +230,10 @@ pub fn capture(sys: &impl System, target: &Net) -> io::Result<Net> {
     if !valid(target) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    let current = observe(sys, target)?;
+    let mut current = observe(sys, target)?;
+    if let Net::Dns(Dns::File { attributes, .. }) = &mut current {
+        *attributes = sys.resolver_attributes()?;
+    }
     let exists = match &current {
         Net::Address(a) => a.present,
         Net::Rule(r) => r.present,
@@ -284,7 +299,10 @@ pub fn replace(sys: &mut impl System, expected: &Net, desired: &Net) -> io::Resu
         Net::Route(r) => sys.set_route(r)?,
         Net::Rule(r) => sys.set_rule(r)?,
         Net::Dns(Dns::Resolved { link, settings }) => sys.set_link_dns(link, settings)?,
-        Net::Dns(Dns::File { contents }) => sys.set_resolv_conf(contents)?,
+        Net::Dns(Dns::File {
+            contents,
+            attributes,
+        }) => sys.set_resolv_conf(contents, *attributes)?,
     }
     Ok(true)
 }
@@ -371,7 +389,10 @@ pub fn dns(mode: DnsMode, link: &str, servers: &[IpAddr]) -> Option<Net> {
             for server in servers {
                 contents.push_str(&format!("nameserver {server}\n"));
             }
-            Some(Net::Dns(Dns::File { contents }))
+            Some(Net::Dns(Dns::File {
+                contents,
+                attributes: None,
+            }))
         }
         DnsMode::Untouched => None,
     }
@@ -512,7 +533,7 @@ pub(crate) mod fake {
             }
             Ok(self.resolv_conf.clone())
         }
-        fn set_resolv_conf(&mut self, contents: &str) -> io::Result<()> {
+        fn set_resolv_conf(&mut self, contents: &str, _: Option<[u32; 3]>) -> io::Result<()> {
             self.write()?;
             self.resolv_conf = contents.to_owned();
             self.ack()
@@ -676,6 +697,7 @@ mod tests {
         });
         assert!(capture(&sys, &main).is_err());
         let huge = Net::Dns(Dns::File {
+            attributes: None,
             contents: "#".repeat(MAX_RESOLV_CONF + 1),
         });
         assert!(capture(&sys, &huge).is_err());

@@ -31,13 +31,15 @@ impl Listener {
     }
 
     /// The thread sleeps in `accept` until the process ends.
-    pub(super) fn run(&self, show: impl Fn() + Send + 'static) {
+    pub(super) fn run(&self, show: impl Fn() -> bool + Send + 'static) {
         let Ok(socket) = self.socket.try_clone() else {
             return;
         };
         std::thread::spawn(move || {
-            while socket.accept().is_ok() {
-                show();
+            while let Ok((mut stream, _)) = socket.accept() {
+                if show() {
+                    let _ = io::Write::write_all(&mut stream, &[1]);
+                }
             }
         });
     }
@@ -49,7 +51,10 @@ impl Drop for Listener {
     }
 }
 
-/// The connection is the whole message. It waits in the queue of a starting application.
-pub(super) fn send(data: &Path) -> io::Result<()> {
-    UnixStream::connect(data.join(SOCKET)).map(drop)
+pub(super) fn send(data: &Path, end: std::time::Instant) -> io::Result<()> {
+    let mut stream = UnixStream::connect(data.join(SOCKET))?;
+    stream.set_read_timeout(Some(
+        end.saturating_duration_since(std::time::Instant::now()),
+    ))?;
+    io::Read::read_exact(&mut stream, &mut [0])
 }

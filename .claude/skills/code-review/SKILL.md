@@ -1,11 +1,11 @@
 ---
-name: project-review
-description: Full, detailed review of the BYDLO 0.9 main branch (product logic as a real user meets it, code, reliability, security, telemetry, battery, installation, updates, documentation and each platform) that ends with deduplicated GitHub issues with priorities and a summary. Can also recheck fixed issues. Reads only, never fixes. Run only when the maintainer asks for a project review.
-argument-hint: "[all|product|code|reliability|security|telemetry|battery|install|update|docs|windows|linux|macos|android|<path>|recheck [<issue>...]] [--dry-run]"
+name: code-review
+description: Full, detailed review of the BYDLO 0.9 main branch (UI scenarios, product logic as a real user meets it, code, reliability, security, telemetry, battery, installation, updates, documentation and each platform) that ends with deduplicated GitHub issues with priorities and a summary. Can also recheck fixed issues. Reads only, never fixes. Run only when the maintainer asks for a project review.
+argument-hint: "[all|ui|product|code|reliability|security|telemetry|battery|install|update|docs|windows|linux|macos|android|<path>|recheck [<issue>...]] [--dry-run]"
 disable-model-invocation: true
 ---
 
-# project-review
+# code-review
 
 Goal: lower technical debt and prepare a release by turning **confirmed** problems into issues that can be closed.
 
@@ -45,7 +45,22 @@ create nothing. Without it, running this skill authorizes creating the issues, a
 5. List the source files with their line counts and mark each one when it is read. The list shows what is still
    unread and goes into the limits of the report.
 
+For every candidate, read the full thread of each related open issue with
+`gh issue view <number> --comments`. Search closed issues and linked PRs by symptom and cause.
+Compare the trigger, affected platforms and expected outcome, including scope added in comments.
+Drop duplicates and fixes already covered by a PR. Report new evidence under the existing number
+in the summary. A regression needs evidence on the current SHA and a link to the previous fix.
+
 ## 2. Review
+
+In `ui` mode, trace each visible action from its enabled and visible conditions through the callback,
+worker and persisted state to the next render. Check keyboard, touch, accessible labels, small screens,
+both locales and the path back from empty, busy, offline and error states. Record unreachable controls.
+For each asynchronous action in any mode, trace cancellation before and during commit, double clicks,
+late and reordered results, window close, restart, permission denial, partial writes and failed rollback.
+Compare a clean install with an upgrade using existing settings and secrets. Verify that a failed update
+keeps the previous data usable and gives the user a way to retry. Document unverified device behavior.
+
 
 Read whole files, not only grep hits. Keep a list of candidates with file and line. Tool output is cut when it is
 long, and test modules can start in the middle of a file: make sure the whole file was seen.

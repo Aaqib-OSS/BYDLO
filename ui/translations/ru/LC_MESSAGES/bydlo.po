@@ -1691,3 +1691,11 @@ msgstr "Проверьте имена пакетов в списке прило�
 msgctxt "Desktop"
 msgid "Save app exclusions"
 msgstr "Сохранить исключения приложений"
+
+msgctxt "Desktop"
+msgid "OpenVPN requires interactive login. Automatic retries stopped."
+msgstr "OpenVPN требует подтверждения входа. Автоматические повторы остановлены."
+
+msgctxt "Desktop"
+msgid "No DNS in the WireGuard or AmneziaWG profile. System DNS queries may bypass the VPN. Check DNS in the profile."
+msgstr "В профиле WireGuard или AmneziaWG нет DNS. Запросы к системному DNS могут идти мимо VPN. Проверьте DNS в профиле."

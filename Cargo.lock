@@ -747,6 +747,7 @@ dependencies = [
  "slint-build",
  "tokio",
  "tray-icon",
+ "windows-sys 0.101.0",
  "winresource",
 ]
 
