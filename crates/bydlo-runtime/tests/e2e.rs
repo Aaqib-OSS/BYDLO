@@ -852,7 +852,10 @@ fn start_server(
     }
     inbounds.insert(0, inbound);
     let config = if xhttp {
-        json!({"inbounds":inbounds,"outbounds":[{"protocol":"freedom"}]})
+        json!({"inbounds":inbounds,"outbounds":[{"protocol":"freedom","settings":{"finalRules":[
+            {"action":"allow","network":"tcp","ip":["127.0.0.1/32","::1/128"]},
+            {"action":"block","ip":["0.0.0.0/0","::/0"]}
+        ]}}]})
     } else {
         json!({"log":{"level":"warn"},"inbounds":inbounds,"outbounds":[{"type":"direct"}]})
     };
