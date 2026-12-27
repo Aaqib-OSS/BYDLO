@@ -308,6 +308,11 @@ fn default_routes_when_direct_telegram_is_unavailable() -> Result<()> {
             ..
         }
     )));
+    for domain in config::parse_list(include_str!("cf-domains.txt"))? {
+        assert!(plan.iter().any(
+            |route| matches!(route,Route::Web{host,cf:true,..} if host==&format!("kws2.{domain}"))
+        ));
+    }
     s.dc = 1;
     assert!(matches!(
         routes::plan(&s, &cfg)?.first(),

@@ -360,6 +360,10 @@ msgid "Start"
 msgstr "Запустить"
 
 msgctxt "Desktop"
+msgid "Telegram may use third-party relays selected by Flowseal. Disable them in Advanced."
+msgstr "Telegram может использовать сторонние узлы из списка Flowseal. Их можно отключить в дополнительных настройках."
+
+msgctxt "Desktop"
 msgid "Disable built-in CF relays selected by Flowseal"
 msgstr "Не использовать встроенные узлы CF из списка Flowseal"
 

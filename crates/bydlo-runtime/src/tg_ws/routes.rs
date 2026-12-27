@@ -77,12 +77,11 @@ pub(super) fn plan(session: &Session, cfg: &Config) -> Result<Vec<Route>> {
         });
     }
     if !test {
-        let mut domains: Vec<&str> =
-            if cfg.cf_domains.is_empty() && !cfg.disable_builtin && !cfg.plain_cf {
-                include_str!("cf-domains.txt").lines().collect()
-            } else {
-                cfg.cf_domains.iter().map(String::as_str).collect()
-            };
+        let mut domains = if cfg.cf_domains.is_empty() && !cfg.disable_builtin && !cfg.plain_cf {
+            config::parse_list(include_str!("cf-domains.txt"))?
+        } else {
+            cfg.cf_domains.clone()
+        };
         for i in (1..domains.len()).rev() {
             let mut bytes = [0; 4];
             if getrandom::fill(&mut bytes).is_err() {

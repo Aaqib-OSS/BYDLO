@@ -1336,7 +1336,8 @@ export component Desktop inherits Window {
                             spacing: 5px;
                             Text { text: @tr("TgWsProxy"); color: root.ink; font-size: 16px; font-weight: 500; }
                             Text {
-                                text: @tr("Local Telegram proxy");
+                                text: !root.mock && !root.tg-saved.disable-builtin && root.tg-saved.domains == "" ?
+                                    @tr("Telegram may use third-party relays selected by Flowseal. Disable them in Advanced.") : @tr("Local Telegram proxy");
                                 color: root.muted; wrap: word-wrap; font-size: 13px;
                             }
                         }
