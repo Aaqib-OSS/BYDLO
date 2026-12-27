@@ -51,15 +51,6 @@ pub(super) fn load_device<N: Native>(
         .policy
         .ensure_allowed(GuardedAction::StartEngine)
         .ok()?;
-    load_device(tunnel, store, keys, false)
-}
-
-pub(super) fn load_device<N: Native>(
-    tunnel: &Tunnel<N>,
-    store: &Store,
-    keys: impl KeyStore,
-    tile: bool,
-) -> Option<usize> {
     tunnel
         .policy
         .ensure_allowed(GuardedAction::PrivilegedOperation)

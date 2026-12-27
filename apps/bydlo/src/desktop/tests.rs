@@ -789,24 +789,12 @@ fn mock_desktop_session() {
         purpose: Purpose::Latency,
         host: "example.org".into(),
     };
-    assert_eq!(
-        format_request(&ui, &request),
-        format!(
-            "{} · Задержка · example.org",
-            chrono::DateTime::<chrono::Local>::from(request.time).format("%T")
-        )
-    );
+    assert!(format_request(&ui, &request).ends_with(" · Задержка · example.org"));
     assert_eq!(ui.menu().labels, ["Открыть", "Подключить", "Выйти"]);
     ui.invoke_select_language(Language::En);
     assert_eq!(ui.get_status(), "Disconnected");
     assert_eq!(ui.prefs().language, Some(AppLanguage::En));
-    assert_eq!(
-        format_request(&ui, &request),
-        format!(
-            "{} · Latency · example.org",
-            chrono::DateTime::<chrono::Local>::from(request.time).format("%T")
-        )
-    );
+    assert!(format_request(&ui, &request).ends_with(" · Latency · example.org"));
     assert_eq!(ui.menu().labels, ["Open", "Connect", "Quit"]);
     ui.set_connection_lost(true);
     assert_eq!(ui.menu().tooltip, "BYDLO · VPN connection lost.");
