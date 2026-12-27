@@ -486,6 +486,8 @@ export component Desktop inherits Window {
         ? @tr("Nix · To update, run nix flake update bydlo in your system configuration, then nixos-rebuild switch. For nix run, add --refresh.") : "";
     in property <string> openvpn-version;
     in property <string> local-proxy;
+    in property <bool> check-pending;
+    in property <bool> check-failed;
     in property <bool> connection-lost;
     out property <string> loss-message: @tr("VPN connection lost.");
     out property <string> tray-open: @tr("Open");
@@ -846,14 +848,12 @@ export component Desktop inherits Window {
     private property <[image]> symbols: [@image-url("../../ui/icons/vpn.svg"), @image-url("../../ui/icons/tools.svg"), @image-url("../../ui/icons/settings.svg")];
     /// "Connect at launch" waits for the network. Choosing another profile ends the wait.
     in property <bool> network-waiting;
-    in property <bool> check-pending;
-    in property <bool> check-failed;
     private property <bool> can-select: phase == Phase.idle || (network-waiting && phase == Phase.connecting);
     out property <string> status: phase == Phase.connecting && network-waiting ? @tr("Waiting for the network…") :
         phase == Phase.connecting ? @tr("Connecting…") :
+        phase == Phase.connected && split-openvpn ? @tr("Partial VPN") :
         phase == Phase.connected && check-pending ? @tr("Checking connection…") :
         phase == Phase.connected && check-failed ? @tr("No response. Try another server.") :
-        phase == Phase.connected && split-openvpn ? @tr("Partial VPN") :
         phase == Phase.connected ? (device-active ? @tr("Connected · whole device") : @tr("Connected")) :
         phase == Phase.stopping ? @tr("Stopping…") : @tr("Disconnected");
     out property <bool> offer-paste: profiles.length == 0 && phase == Phase.idle;
@@ -1090,9 +1090,10 @@ export component Desktop inherits Window {
                         height: 128px;
                         y: connection.top;
                         status: root.loading && root.profiles.length == 0 ? @tr("Updating profiles…") :
+                            root.phase == Phase.connected && (root.check-failed || root.check-pending) ? root.status :
                             root.failed ? @tr("Connection error") :
                             root.phase == Phase.stopping ? @tr("Please wait") :
-                            root.phase == Phase.connected && !root.check-pending && !root.check-failed && !root.split-openvpn ? @tr("Connected") : root.status;
+                            root.phase == Phase.connected && !root.split-openvpn ? @tr("Connected") : root.status;
                         ink: root.status-color;
                         canvas: root.canvas;
                         empty: root.offer-paste;
