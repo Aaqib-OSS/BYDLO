@@ -73,7 +73,7 @@ func waitOpenVPN(ctx context.Context, vpn adapter.OpenVPNEndpoint, cancelled fun
 		case adapter.OpenVPNStateError:
 			return errors.New(status.Error)
 		case adapter.OpenVPNStateAuthPending:
-			return errors.New("OpenVPN: the server asks for interactive authentication")
+			return errAuthPending
 		}
 		select {
 		case <-ctx.Done():

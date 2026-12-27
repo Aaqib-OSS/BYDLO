@@ -119,6 +119,13 @@ struct State {
 const PROBE: Duration = Duration::from_secs(5);
 
 impl State {
+    fn failed(&mut self, route: Route, now: Instant) {
+        self.preferred.retain(|_, value| *value != route);
+        let (count, until) = self.retry.entry(route).or_insert((0, now));
+        *count = (*count + 1).min(7);
+        *until = now + Duration::from_secs(1 << *count);
+    }
+
     /// A Worker that used up its daily requests.
     fn exhausted(&self, route: &Route, now: Instant) -> bool {
         matches!(route, Route::Web { path, host, .. } if path.contains('?')
@@ -364,6 +371,14 @@ impl Router {
         }
     }
 
+    pub(super) async fn failed_post(&self, host: &str) {
+        self.stats.route_errors.fetch_add(1, Relaxed);
+        self.state
+            .lock()
+            .await
+            .failed(Route::Http(host.to_owned()), Instant::now());
+    }
+
     pub(super) async fn connect(&self, s: &Session) -> Result<Connected> {
         let mut cfg = self.cfg.clone();
         if cfg.refresh_domains && cfg.cf_domains.is_empty() {
@@ -444,10 +459,7 @@ impl Router {
                 }
             }
             self.stats.route_errors.fetch_add(1, Relaxed);
-            let mut state = self.state.lock().await;
-            let (count, until) = state.retry.entry(route).or_insert((0, Instant::now()));
-            *count = (*count + 1).min(7);
-            *until = Instant::now() + Duration::from_secs(1 << *count);
+            self.state.lock().await.failed(route, Instant::now());
         }
         Err(last)
     }
@@ -455,6 +467,31 @@ impl Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_media_post_pauses_only_that_node_without_replaying() {
+        let now = Instant::now();
+        let mut state = State::default();
+        let routes = [
+            Route::Http("a.example".into()),
+            Route::Http("b.example".into()),
+        ];
+        let mut posts = Vec::new();
+        for packet in [1, 2] {
+            let route = routes
+                .iter()
+                .find(|r| !state.blocked(r, now))
+                .unwrap()
+                .clone();
+            state.preferred.insert((-2, false), route.clone());
+            posts.push((route.clone(), packet));
+            if packet == 1 {
+                state.failed(route, now);
+                assert!(state.preferred.is_empty());
+            }
+        }
+        assert_eq!(posts, [(routes[0].clone(), 1), (routes[1].clone(), 2)]);
+    }
 
     #[test]
     fn worker_quota_applies_to_all_dcs_until_reset() {

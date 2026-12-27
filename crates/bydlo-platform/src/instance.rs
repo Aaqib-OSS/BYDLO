@@ -52,13 +52,15 @@ pub fn claim(data: &Path, wait: Duration) -> io::Result<Claim> {
             Err(TryLockError::Error(error)) => return Err(error),
             Err(TryLockError::WouldBlock) => (),
         }
-        if signal::send(&data).is_ok() {
+        if signal::send(&data, end).is_ok() {
             return Ok(Claim::Shown);
         }
         if Instant::now() >= end {
             return Ok(Claim::Silent);
         }
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(
+            Duration::from_millis(100).min(end.saturating_duration_since(Instant::now())),
+        );
     }
 }
 
@@ -70,7 +72,7 @@ pub struct Instance {
 
 impl Instance {
     /// Calls `show` from another thread for every later start, also for those that came first.
-    pub fn on_show(&self, show: impl Fn() + Send + 'static) {
+    pub fn on_show(&self, show: impl Fn() -> bool + Send + 'static) {
         if let Some(listener) = &self.listener {
             listener.run(show);
         }
@@ -110,17 +112,32 @@ mod tests {
         // The directory appears with the first start.
         let data = dir.path().join("Данные");
         let running = first(&data);
-        // The window is not ready yet, and the request is kept.
-        assert!(matches!(claim(&data, NOW).unwrap(), Claim::Shown));
         let (tx, shown) = mpsc::channel();
-        running.on_show(move || {
-            let _ = tx.send(());
-        });
+        running.on_show(move || tx.send(()).is_ok());
+        assert!(matches!(claim(&data, SOON).unwrap(), Claim::Shown));
         shown.recv_timeout(SOON).unwrap();
         let same = data.join("..").join("Данные");
-        assert!(matches!(claim(&same, NOW).unwrap(), Claim::Shown));
+        assert!(matches!(claim(&same, SOON).unwrap(), Claim::Shown));
         shown.recv_timeout(SOON).unwrap();
         assert!(shown.try_recv().is_err());
+    }
+
+    #[test]
+    fn receiving_a_request_is_not_a_window_acknowledgement() {
+        let dir = tempfile::tempdir().unwrap();
+        let running = first(dir.path());
+        let (tx, rx) = mpsc::channel();
+        let (release, stalled) = mpsc::channel();
+        running.on_show(move || {
+            let _ = tx.send(());
+            stalled.recv_timeout(SOON).is_ok()
+        });
+        assert!(matches!(
+            claim(dir.path(), Duration::from_millis(200)).unwrap(),
+            Claim::Silent
+        ));
+        rx.recv_timeout(SOON).unwrap();
+        release.send(()).unwrap();
     }
 
     #[test]
@@ -160,7 +177,8 @@ mod tests {
         #[cfg(unix)]
         drop(std::os::unix::net::UnixListener::bind(dir.path().join(signal::SOCKET)).unwrap());
         let running = first(dir.path());
-        assert!(matches!(claim(dir.path(), NOW).unwrap(), Claim::Shown));
+        running.on_show(|| true);
+        assert!(matches!(claim(dir.path(), SOON).unwrap(), Claim::Shown));
         drop(running);
         drop(first(dir.path()));
     }

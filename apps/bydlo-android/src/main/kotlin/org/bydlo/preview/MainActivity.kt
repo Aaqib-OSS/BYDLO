@@ -17,7 +17,6 @@ import android.os.PersistableBundle
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.system.Os
-import java.io.InputStream
 import android.content.ContentResolver
 import android.widget.Toast
 import java.util.concurrent.RejectedExecutionException
@@ -92,6 +91,10 @@ class MainActivity : NativeActivity() {
         val address = String(request, 4, request.size - 4, Charsets.UTF_8)
         val url = java.net.URL(address)
         require(url.protocol == "https" && url.userInfo == null)
+        return timedDownload { checkTime -> download(url, limit, checkTime) }
+    }
+
+    private fun download(url: java.net.URL, limit: Int, checkTime: () -> Unit): ByteArray {
         val connection = url.openConnection() as javax.net.ssl.HttpsURLConnection
         try {
             connection.instanceFollowRedirects = false
@@ -102,7 +105,7 @@ class MainActivity : NativeActivity() {
             val status = connection.responseCode
             val header = byteArrayOf((status shr 8).toByte(), status.toByte())
             if (status !in 200..299 || status == 206) return header
-            return header + connection.inputStream.use { bounded(it, limit) }
+            return header + connection.inputStream.use { bounded(it, limit, checkTime) }
         } finally {
             connection.disconnect()
         }
@@ -428,19 +431,6 @@ private fun name(contentResolver: ContentResolver, uri: Uri): String = try {
 
 private fun opened(kind: Int, shared: Boolean, name: String, content: ByteArray): ByteArray =
     byteArrayOf(1, kind.toByte(), if (shared) 1 else 0) + name.toByteArray() + 0 + content
-
-// At most limit + 1 bytes: Rust rejects anything longer than the limit as too large.
-private fun bounded(input: InputStream, limit: Int): ByteArray {
-    val out = java.io.ByteArrayOutputStream()
-    val buffer = ByteArray(64 * 1024)
-    while (out.size() <= limit) {
-        val n = input.read(buffer, 0, minOf(buffer.size, limit + 1 - out.size()))
-        if (n < 0) break
-        out.write(buffer, 0, n)
-    }
-    return out.toByteArray()
-}
-
 
 // One provider read per process, one pending result per live window. No queued
 // work behind blocked providers and no strong reference back to the Activity.

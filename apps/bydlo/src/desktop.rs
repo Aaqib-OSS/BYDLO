@@ -20,15 +20,7 @@ use bydlo_runtime::{
     storage::{Settings, Store},
 };
 use slint::{CloseRequestResponse, ComponentHandle};
-use std::{
-    cell::RefCell,
-    rc::Rc,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::Duration,
-};
+use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 use tokio::runtime::Runtime;
 use vpn::Vpn;
 
@@ -221,18 +213,26 @@ pub(super) fn run(
     window_actions(&ui);
 
     // Another start of the application, or on macOS a click on its icon.
-    let asked = Arc::new(AtomicBool::new(false));
-    let ask = {
-        let (asked, wake) = (asked.clone(), wake.clone());
-        move || {
-            asked.store(true, Ordering::Relaxed);
-            wake.now();
-        }
-    };
     #[cfg(target_os = "macos")]
-    let _reopen = desktop::Reopen::new(ask.clone());
+    let _reopen = {
+        let weak = ui.as_weak();
+        desktop::Reopen::new(move || {
+            if let Some(ui) = weak.upgrade() {
+                open_window(&ui);
+            }
+        })
+    };
     if let Some(instance) = &instance {
-        instance.on_show(ask);
+        let weak = ui.as_weak();
+        instance.on_show(move || {
+            let (tx, rx) = std::sync::mpsc::channel();
+            weak.upgrade_in_event_loop(move |ui| {
+                open_window(&ui);
+                let _ = tx.send(ui.window().is_visible());
+            })
+            .is_ok()
+                && rx.recv_timeout(Duration::from_secs(10)).unwrap_or(false)
+        });
     }
 
     ui.show()?;
@@ -262,9 +262,6 @@ pub(super) fn run(
             zap(&ui);
             tools::poll(&ui, &telegram);
             poll_tray(&ui);
-            if asked.swap(false, Ordering::Relaxed) {
-                open_window(&ui);
-            }
             let shown = ui.window().is_visible();
             if visible || shown || save.borrow().pending() {
                 save.borrow_mut().poll(&ui);

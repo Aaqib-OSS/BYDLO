@@ -340,6 +340,9 @@ impl Session {
     }
 
     /// Connected in device mode, but the helper could not change the system DNS.
+    pub fn missing_dns(&self) -> bool {
+        self.meter.borrow().missing_dns
+    }
     pub fn dns_unchanged(&self) -> bool {
         self.meter.borrow().dns_unchanged
     }

@@ -54,29 +54,37 @@ fn set(event: &OwnedHandle) -> io::Result<()> {
 #[derive(Debug)]
 pub(super) struct Listener {
     event: Arc<OwnedHandle>,
+    ack: Arc<OwnedHandle>,
     closed: Arc<AtomicBool>,
 }
 
 impl Listener {
     pub(super) fn open(data: &Path) -> io::Result<Self> {
+        let ack_name = name_for_ack(data);
+        // SAFETY: NUL-terminated name, default rights and auto-reset.
+        let ack = owned(unsafe { CreateEventW(null(), 0, 0, ack_name.as_ptr()) })?;
         let name = name(data);
         // SAFETY: the name is a NUL-terminated string that outlives the call; default rights.
         // The event resets itself after one wait and is not set.
         let event = owned(unsafe { CreateEventW(null(), 0, 0, name.as_ptr()) })?;
         Ok(Self {
             event: Arc::new(event),
+            ack: Arc::new(ack),
             closed: Arc::default(),
         })
     }
 
-    pub(super) fn run(&self, show: impl Fn() + Send + 'static) {
+    pub(super) fn run(&self, show: impl Fn() -> bool + Send + 'static) {
+        let ack = self.ack.clone();
         let (event, closed) = (self.event.clone(), self.closed.clone());
         std::thread::spawn(move || {
             // SAFETY: this thread owns a reference to the open handle.
             while unsafe { WaitForSingleObject(event.as_raw_handle(), INFINITE) } == WAIT_OBJECT_0
                 && !closed.load(Ordering::SeqCst)
             {
-                show();
+                if show() && !closed.load(Ordering::SeqCst) {
+                    let _ = set(&ack);
+                }
             }
         });
     }
@@ -90,12 +98,31 @@ impl Drop for Listener {
     }
 }
 
-pub(super) fn send(data: &Path) -> io::Result<()> {
+pub(super) fn send(data: &Path, end: std::time::Instant) -> io::Result<()> {
     let name = name(data);
     // SAFETY: the name is a NUL-terminated string that outlives the call.
     let event = owned(unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr()) })?;
     // The user started this process, so it may let the other one bring its window forward.
     // SAFETY: the call takes no pointers. A refusal only leaves the window behind others.
     unsafe { AllowSetForegroundWindow(ASFW_ANY) };
-    set(&event)
+    let ack_name = name_for_ack(data);
+    // SAFETY: NUL-terminated name, SYNCHRONIZE access only.
+    let ack = owned(unsafe { OpenEventW(0x0010_0000, 0, ack_name.as_ptr()) })?;
+    // SAFETY: discard any previous late reply before signalling.
+    unsafe { WaitForSingleObject(ack.as_raw_handle(), 0) };
+    set(&event)?;
+    let ms = end
+        .saturating_duration_since(std::time::Instant::now())
+        .as_millis()
+        .min(u128::from(u32::MAX - 1));
+    // SAFETY: the handle stays open throughout this bounded wait.
+    if unsafe { WaitForSingleObject(ack.as_raw_handle(), ms as u32) } == WAIT_OBJECT_0 {
+        Ok(())
+    } else {
+        Err(io::ErrorKind::TimedOut.into())
+    }
+}
+
+fn name_for_ack(data: &Path) -> Vec<u16> {
+    name(&data.join("ack"))
 }

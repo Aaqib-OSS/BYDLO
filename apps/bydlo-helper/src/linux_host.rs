@@ -199,7 +199,9 @@ impl Launcher for Host {
             "/proc/sys/net/ipv6/conf/all/disable_ipv6",
         ));
         let dns = match Path::new(RESOLV_CONF).symlink_metadata() {
-            Ok(meta) if meta.is_file() => DnsMode::File,
+            Ok(meta) if meta.is_file() && resolver_attributes(Path::new(RESOLV_CONF)).is_ok() => {
+                DnsMode::File
+            }
             Ok(meta) if meta.is_symlink() => match std::fs::read_link(RESOLV_CONF) {
                 Ok(target) if target.to_string_lossy().contains("/run/systemd/resolve/") => {
                     DnsMode::Resolved
@@ -674,21 +676,43 @@ impl System for Host {
         }
         std::fs::read_to_string(RESOLV_CONF)
     }
-    fn set_resolv_conf(&mut self, contents: &str) -> io::Result<()> {
-        use std::os::unix::fs::PermissionsExt;
-        ensure_process_allows(GuardedAction::PrivilegedOperation)?;
-        // Atomic: a reader sees the old or the new file, never a partial one.
-        let mut file = tempfile::NamedTempFile::new_in("/etc")?;
-        file.write_all(contents.as_bytes())?;
-        file.as_file().sync_all()?;
-        file.as_file()
-            .set_permissions(std::fs::Permissions::from_mode(0o644))?;
-        if !Path::new(RESOLV_CONF).symlink_metadata()?.is_file() {
-            return Err(io::ErrorKind::Unsupported.into());
-        }
-        file.persist(RESOLV_CONF).map_err(|e| e.error)?;
-        Ok(())
+    fn resolver_attributes(&self) -> io::Result<Option<[u32; 3]>> {
+        resolver_attributes(Path::new(RESOLV_CONF)).map(Some)
     }
+    fn set_resolv_conf(&mut self, contents: &str, attributes: Option<[u32; 3]>) -> io::Result<()> {
+        ensure_process_allows(GuardedAction::PrivilegedOperation)?;
+        replace_resolver(Path::new(RESOLV_CONF), contents, attributes)
+    }
+}
+
+fn resolver_attributes(path: &Path) -> io::Result<[u32; 3]> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = path.symlink_metadata()?;
+    if !meta.is_file() || meta.nlink() != 1 || meta.mode() & 0o7000 != 0 {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    Ok([meta.uid(), meta.gid(), meta.mode() & 0o777])
+}
+
+fn replace_resolver(path: &Path, contents: &str, attributes: Option<[u32; 3]>) -> io::Result<()> {
+    use std::os::unix::fs::{PermissionsExt, chown};
+    let current = resolver_attributes(path)?;
+    let [uid, gid, mode] = attributes.unwrap_or(current);
+    if mode > 0o777 || current != [uid, gid, mode] {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let mut file =
+        tempfile::NamedTempFile::new_in(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    file.write_all(contents.as_bytes())?;
+    chown(file.path(), Some(uid), Some(gid))?;
+    file.as_file()
+        .set_permissions(std::fs::Permissions::from_mode(mode))?;
+    file.as_file().sync_all()?;
+    if resolver_attributes(path)? != current || resolver_attributes(file.path())? != current {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    file.persist(path).map_err(|e| e.error)?;
+    Ok(())
 }
 
 impl Host {
@@ -944,6 +968,36 @@ mod resolved {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolver_preserves_owner_group_and_mode_across_recovery() {
+        use bydlo_helper::linux_net::Dns;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("resolv.conf");
+        std::fs::write(&path, "original").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let original = resolver_attributes(&path).unwrap();
+        let before = Dns::File {
+            contents: "original".into(),
+            attributes: Some(original),
+        };
+        let journal = serde_json::to_vec(&before).unwrap();
+        for snapshot in [before, serde_json::from_slice(&journal).unwrap()] {
+            replace_resolver(&path, "vpn", None).unwrap();
+            assert_eq!(resolver_attributes(&path).unwrap(), original);
+            let Dns::File {
+                contents,
+                attributes,
+            } = snapshot
+            else {
+                panic!()
+            };
+            replace_resolver(&path, &contents, attributes).unwrap();
+            assert_eq!(resolver_attributes(&path).unwrap(), original);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "original");
+        }
+    }
 
     #[test]
     fn reverse_path_check_uses_effective_mode_on_the_uplink() {

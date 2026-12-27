@@ -80,7 +80,7 @@ crates/bydlo-ipc       Versioned app <-> helper messages, no logic.
 apps/bydlo             Desktop application (UI and tray), only displays runtime state.
 apps/bydlo-helper      Privileged helper (ADR-0004).
 apps/bydlo-android     Android application (Kotlin, Rust and Slint, ADR-0012).
-ui/                    UI files, icons, theme tokens, translations.
+ui/                    Icons and translations. The UI is in apps/bydlo/desktop.slint.
 docs/                  User guides, architecture decisions, roadmap, build, testing, compatibility (Russian).
 scripts/               env + check scripts (bash and PowerShell).
 .claude/               Agent skills, hooks, settings (see .claude/README.md).

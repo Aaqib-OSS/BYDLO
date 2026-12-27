@@ -249,7 +249,9 @@ impl Vpn {
             if phase != ui.get_phase() {
                 ui.set_split_openvpn(session.split_openvpn);
                 ui.set_phase(phase);
-                ui.set_dns_warning(if phase != Phase::Connected || !session.dns_unchanged() {
+                ui.set_dns_warning(if phase == Phase::Connected && session.missing_dns() {
+                    Notice::DnsMissing
+                } else if phase != Phase::Connected || !session.dns_unchanged() {
                     Notice::None
                 } else if cfg!(windows) {
                     Notice::DnsUnprotected

@@ -634,7 +634,11 @@ fn mock_desktop_session() {
     assert!(!ui.invoke_can_apply_transfer(false));
     assert!(ui.invoke_can_apply_transfer(true));
     ui.set_transfer_has_appearance(false);
-    for warning in [Notice::DnsUnchanged, Notice::DnsUnprotected] {
+    for warning in [
+        Notice::DnsUnchanged,
+        Notice::DnsUnprotected,
+        Notice::DnsMissing,
+    ] {
         ui.set_phase(Phase::Connected);
         ui.set_dns_warning(warning);
         ui.set_notice(Notice::LinkCopied);

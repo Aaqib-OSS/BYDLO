@@ -45,10 +45,13 @@ const (
 	resultBusy    = 1
 	resultInvalid = 2
 	resultFailed  = 3
+	resultPending = 4
 )
 
 // noTun is the descriptor value for an engine without a TUN device (local proxy mode).
 const noTun = -1
+
+var errAuthPending = errors.New("interactive login required")
 
 type logSink func(line string)
 
@@ -102,6 +105,9 @@ func bydlo_engines_start(engine C.int32_t, config *C.char, tunFd C.int32_t, log 
 	})
 	instance, err := start(int(engine), C.GoString(config), int(tunFd), lines, cancelled)
 	if err != nil {
+		if errors.Is(err, errAuthPending) {
+			return resultPending
+		}
 		lines.errorf("start: %v", err)
 		if errors.Is(err, errInvalid) {
 			return resultInvalid

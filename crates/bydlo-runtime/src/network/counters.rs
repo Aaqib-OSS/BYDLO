@@ -25,6 +25,7 @@ pub(crate) struct Meter {
     pub(crate) traffic: Option<Traffic>,
     /// The helper left the system DNS as it was.
     pub(crate) dns_unchanged: bool,
+    pub(crate) missing_dns: bool,
 }
 impl Meter {
     pub(crate) fn running() -> Self {
@@ -32,6 +33,7 @@ impl Meter {
             started: Some(Instant::now()),
             traffic: None,
             dns_unchanged: false,
+            missing_dns: false,
         }
     }
 }

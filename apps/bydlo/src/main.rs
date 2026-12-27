@@ -2,6 +2,8 @@
 //! Keep console diagnostics bilingual. Recovery can run before preferences are
 //! loaded, and startup errors may prevent Slint from initializing translations.
 
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod components;
 mod desktop;
 mod tray;
@@ -19,6 +21,15 @@ fn main() -> std::process::ExitCode {
     let action = args.next();
     if action.as_deref() == Some("--proxy-guardian".as_ref()) {
         return bydlo_runtime::engines::run_guardian(args.collect());
+    }
+    #[cfg(windows)]
+    #[allow(unsafe_code)]
+    {
+        use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+        // SAFETY: no pointers. A graphical launcher has no console to attach to.
+        unsafe {
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
     }
     if action.as_deref() == Some("component".as_ref()) {
         return components::run(args.collect());

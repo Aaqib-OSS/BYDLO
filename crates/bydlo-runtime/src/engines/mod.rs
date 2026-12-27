@@ -74,7 +74,10 @@ impl Connection<'_> {
             config: config.render(),
         })
     }
-    async fn amneziawg(&self, log: &crate::network::RequestLog) -> Result<TunRequest, Error> {
+    async fn amneziawg(
+        &self,
+        log: &crate::network::RequestLog,
+    ) -> Result<(TunRequest, bool), Error> {
         let Credentials::AmneziaWg(text) = &self.profile.credentials else {
             return Err(generate::Error::Credentials.into());
         };
@@ -97,11 +100,20 @@ impl Connection<'_> {
         }
         let req = crate::amneziawg::request(&mut wg, |host| addresses.get(host).copied())
             .map_err(|_| generate::Error::Protocol)?;
-        Ok(TunRequest {
-            engine: bydlo_ipc::TunEngine::AmneziaWg,
-            version: req.version,
-            config: req.config,
-        })
+        let routes = || wg.peers.iter().flat_map(|peer| &peer.allowed_ips);
+        let covers = |prefix: &str| routes().any(|route| route == prefix);
+        let missing = cfg!(any(windows, target_os = "linux"))
+            && wg.dns.is_empty()
+            && (routes().any(|route| route.ends_with("/0"))
+                || (covers("0.0.0.0/1") && covers("128.0.0.0/1")));
+        Ok((
+            TunRequest {
+                engine: bydlo_ipc::TunEngine::AmneziaWg,
+                version: req.version,
+                config: req.config,
+            },
+            missing,
+        ))
     }
     async fn prepare(&self) -> Result<Plan, Error> {
         let mut error = Error::Missing(Kind::SingBox);
@@ -265,17 +277,20 @@ impl<R: Runner> Supervisor<R> {
         }
         if protocol.requires_device_mode() {
             let logs = self.streams.logs.clone();
-            let child = timeout(self.tun_start_limit, async {
-                let request = match protocol {
-                    Protocol::OpenVpn => connection.openvpn()?,
+            let (child, missing_dns) = timeout(self.tun_start_limit, async {
+                let (request, missing_dns) = match protocol {
+                    Protocol::OpenVpn => (connection.openvpn()?, false),
                     Protocol::AmneziaWg => connection.amneziawg(&self.journal).await?,
                     _ => return Err(generate::Error::Protocol.into()),
                 };
-                self.runner.launch_tun(request, logs).await
+                self.runner
+                    .launch_tun(request, logs)
+                    .await
+                    .map(|child| (child, missing_dns))
             })
             .await
             .map_err(|_| Error::StartTimeout)??;
-            return self.supervise(child, None, self.tun_stop_limit);
+            return self.supervise(child, None, self.tun_stop_limit, missing_dns);
         }
         let custom = matches!(protocol, Protocol::Custom { .. });
         let mut plan = connection.prepare().await?;
@@ -319,13 +334,14 @@ impl<R: Runner> Supervisor<R> {
             Error::Version if own => Error::OwnUnsuitable,
             error => error,
         })?;
-        self.supervise(child, counters, stop_limit)
+        self.supervise(child, counters, stop_limit, false)
     }
     fn supervise(
         &mut self,
         mut child: R::Child,
         counters: Option<CounterClient>,
         limit: Duration,
+        missing_dns: bool,
     ) -> Result<(), Error> {
         let meter = self.streams.meter.clone();
         let shown = self.traffic_shown.clone();
@@ -334,6 +350,7 @@ impl<R: Runner> Supervisor<R> {
         let logs = self.streams.logs.clone();
         meter.send_replace(Meter {
             dns_unchanged: child.dns_unchanged(),
+            missing_dns,
             ..Meter::running()
         });
         state.send_replace(State::Running);

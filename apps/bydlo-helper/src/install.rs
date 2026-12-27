@@ -323,20 +323,23 @@ fn wait_stopped(
     Ok(())
 }
 
-/// Remove the state directory of a removed service. It stays while a journal still names
-/// changes to undo: the next installation needs it. Returns whether nothing is left.
+/// Keep the stopped service available for recovery until all changes are undone.
 #[cfg(any(windows, test))]
-fn remove_state(state: &Path) -> io::Result<bool> {
+fn finish_uninstall(state: &Path, delete: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
     match state.symlink_metadata() {
         Ok(meta) if meta.is_dir() => (),
         Ok(_) => return Err(io::ErrorKind::PermissionDenied.into()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return delete(),
         Err(error) => return Err(error),
     }
     if state.join("zapret.json").try_exists()? || !bydlo_runtime::recovery::rolled_back(state)? {
-        return Ok(false);
+        return Err(io::Error::other("network rollback incomplete"));
     }
-    std::fs::remove_dir_all(state).map(|()| true)
+    delete()?;
+    if let Err(error) = std::fs::remove_dir_all(state) {
+        eprintln!("bydlo-helper: cannot remove helper-state: {error}");
+    }
+    Ok(())
 }
 
 /// The process of the service. It lives a little longer than the state "stopped", and until
@@ -382,7 +385,7 @@ pub(crate) fn uninstall(purge: bool) -> io::Result<()> {
         Err(Error::Winapi(error)) if error.raw_os_error() == Some(SERVICE_DOES_NOT_EXIST) => None,
         Err(error) => return Err(io::Error::other(error)),
     };
-    if let Some(service) = service {
+    if let Some(service) = &service {
         let status = || service.query_status().map_err(io::Error::other);
         let running = status()?.process_id.filter(|id| *id != 0).and_then(process);
         // The service rolls its sessions back before it reports the stop. A service that is
@@ -400,23 +403,19 @@ pub(crate) fn uninstall(purge: bool) -> io::Result<()> {
         if let Some(process) = running {
             wait_stopped(limits::KILLED_EXIT, PAUSE, || Ok(exited(&process)))?;
         }
-        service.delete().map_err(io::Error::other)?;
     }
+    let delete = || match service {
+        Some(service) => service.delete().map_err(io::Error::other),
+        None => Ok(()),
+    };
     if purge {
         let exe = std::env::current_exe()?;
         let program_files = std::env::var_os("ProgramFiles").ok_or(io::ErrorKind::NotFound)?;
         ensure_protected_location(&exe, Path::new(&program_files))?;
         let dir = exe.parent().ok_or(io::ErrorKind::InvalidInput)?;
-        // The service is gone either way. An error here would only block the removal of BYDLO.
-        match remove_state(&dir.join("helper-state")) {
-            Ok(true) => (),
-            Ok(false) => {
-                eprintln!("bydlo-helper: helper-state is kept: some changes are not undone")
-            }
-            Err(error) => eprintln!("bydlo-helper: cannot remove helper-state: {error}"),
-        }
+        return finish_uninstall(&dir.join("helper-state"), delete);
     }
-    Ok(())
+    delete()
 }
 
 #[cfg(test)]
@@ -450,7 +449,7 @@ mod tests {
     fn the_state_is_removed_only_after_a_complete_rollback() {
         let dir = tempfile::tempdir().unwrap();
         let state = dir.path().join("helper-state");
-        assert!(remove_state(&state).unwrap());
+        assert!(finish_uninstall(&state, || Ok(())).is_ok());
         std::fs::create_dir(&state).unwrap();
         let journal = state.join("rollback.json");
         for pending in [
@@ -460,18 +459,19 @@ mod tests {
         ] {
             std::fs::write(&journal, pending).unwrap();
             assert!(
-                !remove_state(&state).unwrap() && journal.exists(),
+                finish_uninstall(&state, || panic!("deleted with pending changes")).is_err()
+                    && journal.exists(),
                 "{pending}"
             );
         }
         std::fs::write(&journal, r#"{"version":1,"changes":[]}"#).unwrap();
         std::fs::write(state.join("zapret.json"), "{}").unwrap();
-        assert!(!remove_state(&state).unwrap());
+        assert!(finish_uninstall(&state, || panic!("deleted with pending changes")).is_err());
         std::fs::remove_file(state.join("zapret.json")).unwrap();
         std::fs::write(state.join("session.lock"), "").unwrap();
-        assert!(remove_state(&state).unwrap() && !state.exists());
+        assert!(finish_uninstall(&state, || Ok(())).is_ok() && !state.exists());
         std::fs::write(&state, "a file").unwrap();
-        assert!(remove_state(&state).is_err());
+        assert!(finish_uninstall(&state, || Ok(())).is_err());
     }
 
     #[test]
