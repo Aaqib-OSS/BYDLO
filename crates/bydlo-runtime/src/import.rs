@@ -25,10 +25,12 @@ pub enum Error {
     AmneziaKey,
     #[error("unsupported profile options")]
     UnsupportedOptions,
+    #[error("unsupported protocol {0}")]
+    Deferred(&'static str),
     #[error("invalid or unsupported AmneziaWG configuration")]
     AmneziaWg,
     #[error("OpenVPN file refused")]
-    OpenVpn,
+    OpenVpn(openvpn::Error),
     #[error("own JSON refused: {0}")]
     Custom(#[from] bydlo_core::custom::Refused),
 }
@@ -41,8 +43,10 @@ pub enum Parsed {
 }
 
 pub fn unsupported_options(error: &ImportError) -> bool {
-    matches!(error, ImportError::UnsupportedOptions)
-        || matches!(error, ImportError::Line { source, .. } if **source == ImportError::UnsupportedOptions)
+    matches!(
+        error,
+        ImportError::UnsupportedOptions | ImportError::Insecure
+    ) || matches!(error, ImportError::Line { source, .. } if matches!(**source, ImportError::UnsupportedOptions | ImportError::Insecure))
 }
 
 /// Recognize tunnel files before link parsing. `name` is the file name without extension.
@@ -108,26 +112,31 @@ pub fn parse_text(text: &str, name: Option<String>) -> Result<Parsed, Error> {
         return parse_subscription(text)
             .map(Parsed::Ready)
             .map_err(|error| {
-                if unsupported_options(&error) {
+                if let ImportError::Line { source, .. } = &error
+                    && let ImportError::Deferred(protocol) = **source
+                {
+                    Error::Deferred(protocol)
+                } else if unsupported_options(&error) {
                     Error::UnsupportedOptions
                 } else {
                     Error::Links
                 }
             });
     }
-    let config = openvpn::parse(config).map_err(|_| Error::OpenVpn)?;
+    let config = openvpn::parse(config).map_err(Error::OpenVpn)?;
     if config.needs_credentials() {
         return Ok(Parsed::Login(Box::new(config), name));
     }
     openvpn_import(config, name)
         .map(Parsed::Ready)
-        .map_err(|_| Error::OpenVpn)
+        .map_err(Error::OpenVpn)
 }
 
-/// Counts only. Never pass profile fields or parser input to a notice.
+/// Only positions and fixed reasons can cross the UI boundary.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ImportReport {
     pub invalid: usize,
+    pub reasons: Vec<(usize, &'static str)>,
     pub duplicates: usize,
     pub ignored_options: usize,
     pub extra_sections: bool,
@@ -138,6 +147,23 @@ impl ImportReport {
     pub fn of(data: &Subscription) -> Self {
         let mut report = Self {
             invalid: data.skipped.len(),
+            reasons: data
+                .skipped
+                .iter()
+                .map(|line| {
+                    (
+                        line.number,
+                        match line.error {
+                            ImportError::Deferred(name) => name,
+                            ImportError::Insecure => "insecure",
+                            ImportError::UnsupportedOptions => "options",
+                            ImportError::Credentials => "credentials",
+                            ImportError::Endpoint => "endpoint",
+                            _ => "invalid",
+                        },
+                    )
+                })
+                .collect(),
             ..Self::default()
         };
         for warning in &data.clash_warnings {

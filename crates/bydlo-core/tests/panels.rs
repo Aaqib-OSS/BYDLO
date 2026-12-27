@@ -60,3 +60,33 @@ fn a_subscription_accounts_for_every_server() {
         assert!(list.profiles.iter().all(|p| p.profile.name.is_some()));
     }
 }
+
+#[test]
+fn xhttp_round_trips_and_rejects_untrusted_nested_settings() {
+    use bydlo_core::{
+        generate::{android_xray, windows_xray},
+        share,
+    };
+    let base = "vless://12345678-1234-4123-8123-123456789abc@example.org:443?security=reality&pbk=sample&sni=example.net&type=splithttp&path=%2Fx";
+    for mode in ["auto", "packet-up", "stream-up", "stream-one"] {
+        let link = format!(
+            "{base}&mode={mode}&extra=%7B%22headers%22%3A%7B%22Authorization%22%3A%22fake-token%22%7D%7D"
+        );
+        let list = parse_subscription(&link).unwrap();
+        let p = &list.profiles[0];
+        assert!(!format!("{:?}", p.profile).contains("fake-token"));
+        assert!(share::link(p).is_some());
+        assert!(generate(Engine::SingBox, p, Mode::Tun, Routing::All).is_err());
+        let config = generate(Engine::Xray, p, Mode::Tun, Routing::All).unwrap();
+        assert!(android_xray(config.expose()).is_ok());
+        assert!(windows_xray(config.expose(), 1, "Ethernet").is_ok());
+        assert!(android_xray(&config.expose().replace("headers", "downloadSettings")).is_err());
+    }
+    for bad in [
+        "mode=bad",
+        "extra=%7B%22downloadSettings%22%3A%7B%7D%7D",
+        "extra=%7B%22unknown%22%3A1%7D",
+    ] {
+        assert!(parse_subscription(&format!("{base}&{bad}")).is_err());
+    }
+}

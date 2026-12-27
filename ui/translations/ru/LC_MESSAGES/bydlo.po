@@ -45,6 +45,98 @@ msgid "Connected"
 msgstr "Подключено"
 
 msgctxt "Desktop"
+msgid "OpenVPN line {}: scripts and plugins are forbidden."
+msgstr "Строка {} OpenVPN. Скрипты и плагины запрещены."
+
+msgctxt "Desktop"
+msgid "OpenVPN line {}: embed files in the profile."
+msgstr "Строка {} OpenVPN. Встройте файлы в профиль."
+
+msgctxt "Desktop"
+msgid "OpenVPN line {}: invalid or unsupported directive. pull-filter is unsupported."
+msgstr "Строка {} OpenVPN. Ошибка в директиве или она не поддерживается. pull-filter не поддерживается."
+
+msgctxt "Desktop"
+msgid "OpenVPN line {}: invalid block. Password-protected keys are unsupported."
+msgstr "Строка {} OpenVPN. Ошибка в блоке. Ключи с паролем не поддерживаются."
+
+msgctxt "Desktop"
+msgid "AnyTLS is not supported yet."
+msgstr "AnyTLS пока не поддерживается."
+
+msgctxt "Desktop"
+msgid "ShadowTLS is not supported yet."
+msgstr "ShadowTLS пока не поддерживается."
+
+msgctxt "Desktop"
+msgid "SSH is not supported yet."
+msgstr "SSH пока не поддерживается."
+
+msgctxt "Desktop"
+msgid "NaiveProxy is not supported yet."
+msgstr "NaiveProxy пока не поддерживается."
+
+msgctxt "Desktop"
+msgid "BYDLO stays in the tray. Choose Quit there to stop it."
+msgstr "BYDLO продолжает работать в трее. Чтобы закрыть приложение, выберите «Выйти» в меню значка."
+
+msgctxt "Desktop"
+msgid "Use ByeDPI or VPN, one at a time."
+msgstr "Одновременно можно использовать только один режим — ByeDPI или VPN."
+
+msgctxt "Desktop"
+msgid "tpws cannot run with Whole device or the system proxy."
+msgstr "tpws несовместим с режимом «Всё устройство» и системным прокси."
+
+msgctxt "Desktop"
+msgid "Zapret cannot run with Whole device, WireGuard or OpenVPN."
+msgstr "Zapret несовместим с режимом «Всё устройство», WireGuard и OpenVPN."
+
+msgctxt "Desktop"
+msgid "Switching servers may briefly send traffic outside the VPN."
+msgstr "При смене сервера трафик может ненадолго пойти мимо VPN."
+
+msgctxt "Desktop"
+msgid "Only apps configured to use the local proxy go through the VPN."
+msgstr "Через VPN идут только программы, в которых указан локальный прокси."
+
+msgctxt "Desktop"
+msgid "Use system proxy"
+msgstr "Включить системный прокси"
+
+msgctxt "Desktop"
+msgid "Stop tool and connect"
+msgstr "Остановить инструмент и подключиться"
+
+msgctxt "Desktop"
+msgid "Disconnect and start tool"
+msgstr "Отключить VPN и запустить инструмент"
+
+msgctxt "Desktop"
+msgid "Disconnect the VPN before starting this tool."
+msgstr "Сначала отключите VPN, затем запустите инструмент."
+
+msgctxt "Desktop"
+msgid "Quit BYDLO and disconnect active sessions?"
+msgstr "Выйти из BYDLO и остановить активные подключения?"
+
+msgctxt "Desktop"
+msgid "Stop Zapret before connecting."
+msgstr "Сначала остановите Zapret."
+
+msgctxt "Desktop"
+msgid "Stop tpws before connecting."
+msgstr "Сначала остановите tpws."
+
+msgctxt "Desktop"
+msgid "Stop ByeDPI before connecting."
+msgstr "Сначала остановите ByeDPI."
+
+msgctxt "Desktop"
+msgid "Local proxy only"
+msgstr "Только локальный прокси"
+
+msgctxt "Desktop"
 msgid "Stopping…"
 msgstr "Отключение…"
 

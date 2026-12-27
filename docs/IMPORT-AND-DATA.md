@@ -27,8 +27,8 @@
 
 | Протокол | sing-box | Xray | Транспорт |
 |---|---|---|---|
-| VLESS | да | да | TCP, WebSocket, TLS, REALITY |
-| VMess, Trojan | да | да | TCP, WebSocket, TLS |
+| VLESS | да | да | TCP, WebSocket, gRPC¹, HTTPUpgrade¹, XHTTP¹, TLS, REALITY |
+| VMess, Trojan | да | да | TCP, WebSocket, gRPC¹, HTTPUpgrade¹, XHTTP¹, TLS |
 | Shadowsocks, SOCKS, HTTP(S) | да | да | TCP |
 | Hysteria 2, TUIC | да | нет | UDP |
 
@@ -46,6 +46,11 @@ HTTP-прокси передаёт только TCP, сервер SOCKS може
   `alpn`, `fp`, `flow`, `sid`, `spx`, `encryption`, `headerType`, `serviceName`, `mode`, `pbk` вне REALITY) и `headerType=none`
   не учитываются. То же для `0` и `false` у `allowInsecure`, `insecure`, `allow_insecure` и `disable_sni`.
 - `flow` у VLESS — `xtls-rprx-vision` или `xtls-rprx-vision-udp443`. sing-box получает первое значение в обоих случаях.
+¹ Только через Xray. Для XHTTP (`splithttp`) принимаются `host`, `path`, режимы `auto`, `packet-up`, `stream-up`, `stream-one`.
+В `extra` разрешены заголовки, `xPaddingBytes`, `xPaddingObfsMode`, `noGRPCHeader`, `noSSEHeader`,
+`scMaxEachPostBytes`, `scMinPostsIntervalMs` и `scStreamUpServerSecs`. Вложенный `downloadSettings` отклоняется.
+В Clash укажите `grpc-opts.grpc-service-name`, `httpupgrade-opts` или `xhttp-opts`. При передаче ссылки учитывайте, что она содержит секреты.
+
 - Для WebSocket `alpn` не учитывается: движки предлагают серверу только `http/1.1`.
 - Если у WebSocket с TLS указано только одно из имён `host` и `sni`, второе берётся из него, как в других клиентах. IP-адрес
   в `host` именем для TLS не становится. То же для `ws-opts.headers.Host` и `servername` в Clash.
@@ -286,3 +291,14 @@ Android не копирует данные BYDLO ни в облако, ни пр
   должен принадлежать пользователю, занимать 32 байта и быть закрыт для остальных.
 - Снимки в `tests/configs.snap` содержат только вымышленные данные. О фаззинге —
   в [TESTING.md](TESTING.md#фаззинг-импорта).
+
+### Подробности при отказе в импорте
+
+При импорте ссылок отчёт показывает номера строк в декодированной подписке и причины первых пяти отказов.
+Имена и ссылки из ненадёжного источника могут содержать ключи, поэтому в отчёте их нет.
+Неизвестные метаданные панели вызывают предупреждение. Настройки проверки сертификата, шифрования и транспорта
+нельзя пропускать без проверки.
+
+В OpenVPN можно заключать отдельные значения в кавычки. Блок `<connection>` поддерживает один `remote`,
+`proto`, `port` или `rport`. Служба сама выбирает права процесса и пропускает `user` и `group`.
+`pull-filter` и зашифрованные закрытые ключи пока не поддерживаются.

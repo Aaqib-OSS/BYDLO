@@ -524,8 +524,37 @@ impl Desktop {
         Ok(())
     }
 
+    pub(super) fn show_ovpn_error(&self, detail: Option<bydlo_runtime::import::openvpn::Error>) {
+        use bydlo_runtime::import::openvpn::Error;
+        let (line, reason) = match detail {
+            Some(Error::Forbidden(n)) => (n, 1),
+            Some(Error::ExternalFile(n)) => (n, 2),
+            Some(Error::Unsupported(n)) => (n, 3),
+            Some(Error::Block(n)) => (n, 4),
+            _ => (0, 0),
+        };
+        self.set_ovpn_line(line as i32);
+        self.set_ovpn_reason(reason);
+    }
+
     pub(super) fn show_import_report(&self, report: &bydlo_runtime::import::ImportReport) {
         self.set_import_invalid(report.invalid as i32);
+        let ru = self.get_language() == super::generated::Language::Ru;
+        let mut details = Vec::new();
+        for (number, reason) in report.reasons.iter().take(5) {
+            let text = match (*reason, ru) {
+                ("insecure", true) => "отключена проверка сертификата",
+                ("insecure", false) => "certificate checks disabled",
+                ("options", true) => "неподдерживаемые параметры",
+                ("options", false) => "unsupported options",
+                ("credentials", true) => "ошибка данных входа",
+                ("endpoint", true) => "неверный адрес или порт",
+                ("invalid", true) => "неверная запись",
+                (other, _) => other,
+            };
+            details.push(format!("#{number} — {text}"));
+        }
+        self.set_import_reasons(details.join(", ").into());
         self.set_import_duplicates(report.duplicates as i32);
         self.set_import_options(report.ignored_options as i32);
         self.set_import_sections(report.extra_sections);
@@ -871,4 +900,14 @@ fn qr_image(code: &share::Qr) -> slint::Image {
         *pixel = slint::Rgb8Pixel::new(level, level, level);
     }
     slint::Image::from_rgb8(pixels)
+}
+
+pub(super) fn deferred(name: &str) -> Notice {
+    match name {
+        "AnyTLS" => Notice::DeferredAny,
+        "ShadowTLS" => Notice::DeferredShadow,
+        "SSH" => Notice::DeferredSsh,
+        "NaiveProxy" => Notice::DeferredNaive,
+        _ => Notice::UnsupportedOptions,
+    }
 }

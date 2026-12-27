@@ -240,12 +240,8 @@ const STATES: &[State] = &[
     State {
         name: "VPN connected",
         prepare: |ui| ui.set_phase(Phase::Connected),
-        silent: &[
-            "Helsinki, VLESS",
-            "Tokyo, SOCKS",
-            "Mine, sing-box JSON",
-            "Mode:",
-        ],
+        // Other rows switch the active session.
+        silent: &["Helsinki, VLESS", "Mode:"],
     },
     State {
         name: "waiting for the network",

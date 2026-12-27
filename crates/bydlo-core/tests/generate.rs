@@ -290,7 +290,6 @@ fn explicit_link_defaults_match_omitted_options() {
         "allowInsecure=1",
         "insecure=1",
         "headerType=http",
-        "unknown=",
         "spx=%2F",
         "path=%2Fa",
     ] {
@@ -308,7 +307,7 @@ fn explicit_link_defaults_match_omitted_options() {
 fn no_silent_downgrade_or_disclosure() {
     assert!(parse_link("https://example.org:443?security=none").is_err());
     let input =
-        parse_link("https://user:fake-secret@example.org:443?unsupported=private-option").unwrap();
+        parse_link("https://user:fake-secret@example.org:443?pinSHA256=private-option").unwrap();
     assert!(!format!("{:?}", input.profile).contains("fake-secret"));
     for engine in [Engine::SingBox, Engine::Xray] {
         assert!(matches!(

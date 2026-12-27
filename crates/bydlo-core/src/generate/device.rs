@@ -361,6 +361,81 @@ pub fn android_openvpn(input: &ImportedProfile, routing: Routing<'_>) -> Result<
     Ok(Secret::new(doc.to_string()))
 }
 
+pub(super) fn valid_extra(extra: &Value) -> bool {
+    extra.as_object().is_some_and(|obj| {
+        obj.iter().all(|(key, value)| match key.as_str() {
+            "noGRPCHeader" | "noSSEHeader" | "xPaddingObfsMode" => value.is_boolean(),
+            "xPaddingBytes"
+            | "scMaxEachPostBytes"
+            | "scMinPostsIntervalMs"
+            | "scStreamUpServerSecs" => {
+                let number = |s: &str| s.parse::<u32>().ok().filter(|n| *n <= 16_777_216);
+                value.as_u64().is_some_and(|n| n <= 16_777_216)
+                    || value.as_str().is_some_and(|s| match s.split_once('-') {
+                        Some((lo, hi)) => {
+                            number(lo).zip(number(hi)).is_some_and(|(lo, hi)| lo <= hi)
+                        }
+                        None => number(s).is_some(),
+                    })
+            }
+            "headers" => value.as_object().is_some_and(|headers| {
+                headers.len() <= 32
+                    && headers.iter().all(|(name, v)| {
+                        !name.is_empty()
+                            && name.len() <= 128
+                            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                            && !matches!(
+                                name.to_ascii_lowercase().as_str(),
+                                "host" | "content-length" | "transfer-encoding" | "connection"
+                            )
+                            && text(v)
+                    })
+            }),
+            _ => false,
+        })
+    })
+}
+
+fn valid_stream_transport(stream: &Value) -> bool {
+    let Some(network) = stream["network"].as_str() else {
+        return false;
+    };
+    let allowed = format!("{network}Settings");
+    if [
+        "wsSettings",
+        "grpcSettings",
+        "httpupgradeSettings",
+        "xhttpSettings",
+    ]
+    .iter()
+    .any(|key| *key != allowed && stream.get(*key).is_some())
+    {
+        return false;
+    }
+    let settings = &stream[allowed];
+    match network {
+        "raw" => true,
+        "ws" | "httpupgrade" => fields(settings, &["path", "host"]) && texts(settings),
+        "grpc" => {
+            fields(settings, &["serviceName", "authority", "multiMode"])
+                && settings.get("serviceName").is_none_or(text)
+                && settings.get("authority").is_none_or(text)
+                && settings.get("multiMode").is_none_or(Value::is_boolean)
+        }
+        "xhttp" => {
+            fields(settings, &["path", "host", "mode", "extra"])
+                && matches!(
+                    settings["mode"].as_str(),
+                    Some("auto" | "packet-up" | "stream-up" | "stream-one")
+                )
+                && settings.get("host").is_none_or(text)
+                && settings.get("path").is_none_or(text)
+                && settings.get("extra").is_none_or(valid_extra)
+        }
+        _ => false,
+    }
+}
+
 fn valid_xray_outbound(o: &Value) -> bool {
     let Some(kind) = o["protocol"].as_str() else {
         return false;
@@ -425,18 +500,18 @@ fn valid_xray_outbound(o: &Value) -> bool {
                 "network",
                 "security",
                 "wsSettings",
+                "grpcSettings",
+                "httpupgradeSettings",
+                "xhttpSettings",
                 "tlsSettings",
                 "realitySettings",
             ],
         )
-        && matches!(stream["network"].as_str(), Some("ws" | "raw"))
+        && valid_stream_transport(stream)
         && matches!(
             stream["security"].as_str(),
             Some("none" | "tls" | "reality")
         )
-        && stream
-            .get("wsSettings")
-            .is_none_or(|w| fields(w, &["path", "host"]) && texts(w))
         && stream
             .get("tlsSettings")
             .is_none_or(|t| tls(t, &["serverName", "alpn", "fingerprint", "useSystemCA"]))

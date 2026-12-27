@@ -159,7 +159,6 @@ const FORBIDDEN: &[&str] = &[
     "dev-node",
     "down",
     "down-pre",
-    "group",
     "ipchange",
     "iproute",
     "learn-address",
@@ -177,7 +176,6 @@ const FORBIDDEN: &[&str] = &[
     "tls-verify",
     "tmp-dir",
     "up",
-    "user",
     "windows-driver",
     "writepid",
 ];
@@ -252,6 +250,7 @@ fn directive(args: &[&str], line: usize) -> Result<Option<String>, Error> {
         return Err(Error::ExternalFile(line));
     }
     let ok = match (name, rest) {
+        ("user" | "group", [account]) if plain(account) => return Ok(None),
         // Logging is fixed by BYDLO and passes through the redactor.
         ("verb" | "mute", [n]) if number(n, 11) => return Ok(None),
         // Installers add it for older clients. An unknown directive is still refused here.
@@ -457,6 +456,9 @@ pub fn parse(input: &str) -> Result<Config, Error> {
     let mut port: Option<NonZeroU16> = None;
     let mut remotes = Vec::new();
     let mut proto_set = false;
+    let mut connection = None;
+    let mut local_proto = None;
+    let mut local_port = None;
     let mut i = 0;
     while i < lines.len() {
         let line = i + 1;
@@ -468,6 +470,15 @@ pub fn parse(input: &str) -> Result<Config, Error> {
         }
         let mut args = Vec::new();
         for token in text.split_ascii_whitespace() {
+            let token = if !args.is_empty() && token.starts_with(['"', '\'']) {
+                token
+                    .get(1..)
+                    .and_then(|s| s.strip_suffix(char::from(token.as_bytes()[0])))
+                    .filter(|s| plain(s))
+                    .ok_or(Error::Unsupported(line))?
+            } else {
+                token
+            };
             if token.contains(['"', '\'', '\\']) {
                 return Err(Error::Unsupported(line));
             }
@@ -476,6 +487,33 @@ pub fn parse(input: &str) -> Result<Config, Error> {
         let Some(&first) = args.first() else {
             continue;
         };
+        match args.as_slice() {
+            ["<connection>"] if connection.is_none() => {
+                connection = Some((line, remotes.len()));
+                continue;
+            }
+            ["</connection>"] => {
+                let (_, start) = connection.take().ok_or(Error::Block(line))?;
+                if remotes.len() != start + 1 {
+                    return Err(Error::Block(line));
+                }
+                let (_, port, proto): &mut (String, Option<NonZeroU16>, Option<Proto>) =
+                    &mut remotes[start];
+                *port = port.or(local_port.take());
+                *proto = proto.or(local_proto.take());
+                continue;
+            }
+            ["proto", p] if connection.is_some() && local_proto.is_none() => {
+                local_proto = Some(Proto::parse(p).ok_or(Error::Unsupported(line))?);
+                continue;
+            }
+            ["port" | "rport", p] if connection.is_some() && local_port.is_none() => {
+                local_port = Some(p.parse().map_err(|_| Error::Unsupported(line))?);
+                continue;
+            }
+            _ if connection.is_some() && first != "remote" => return Err(Error::Unsupported(line)),
+            _ => (),
+        }
         if let Some(tag) = first.strip_prefix('<').and_then(|t| t.strip_suffix('>')) {
             if args.len() != 1 {
                 return Err(Error::Block(line));
@@ -570,6 +608,9 @@ pub fn parse(input: &str) -> Result<Config, Error> {
                 }
             }
         }
+    }
+    if let Some((line, _)) = connection {
+        return Err(Error::Block(line));
     }
     let default = port.unwrap_or(NonZeroU16::new(1194).ok_or(Error::Missing("remote"))?);
     config.remotes = remotes

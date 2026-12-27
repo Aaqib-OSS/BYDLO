@@ -120,7 +120,15 @@ impl Connection<'_> {
         if matches!(self.mode, Mode::Tun) && !self.own.is_empty() {
             return Err(Error::CustomTun);
         }
+        let xray_only = matches!(
+            self.profile.profile.transport.as_deref(),
+            Some("grpc" | "httpupgrade" | "xhttp" | "splithttp")
+        );
+        if xray_only && self.selection == Some(Kind::SingBox) {
+            return Err(Error::Missing(Kind::Xray));
+        }
         let choices = match self.selection {
+            None if xray_only => vec![Kind::Xray],
             Some(selected) => vec![selected],
             // The user's only own engine goes first, or it would hardly ever be used.
             None if self.own.sing_box.is_none() && self.own.xray.is_some() => {
