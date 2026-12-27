@@ -93,8 +93,12 @@ impl Importer {
         ui.set_loading(true);
         background(
             ui,
-            move || parse(opened),
-            move |ui, result| {
+            move || {
+                let mut detail = None;
+                (parse_detail(opened, &mut detail), detail)
+            },
+            move |ui, (result, detail)| {
+                ui.show_ovpn_error(detail);
                 ui.set_loading(false);
                 match result {
                     Ok(Parsed::Login(config, name)) => {
@@ -161,7 +165,11 @@ impl Importer {
     }
 }
 
+#[cfg(test)]
 fn parse(opened: Opened) -> Result<Parsed, Notice> {
+    parse_detail(opened, &mut None)
+}
+fn parse_detail(opened: Opened, detail: &mut Option<openvpn::Error>) -> Result<Parsed, Notice> {
     let bytes = Zeroizing::new(opened.bytes);
     if bytes.len() > IMPORT_BYTES {
         return Err(Notice::ReadFailed);
@@ -186,8 +194,12 @@ fn parse(opened: Opened) -> Result<Parsed, Notice> {
         Error::UnsupportedOptions => Notice::UnsupportedOptions,
         Error::AmneziaKey => Notice::AmneziaKey,
         Error::Links => Notice::InvalidSubscription,
+        Error::Deferred(name) => super::shared::deferred(name),
         Error::AmneziaWg => Notice::AwgRejected,
-        Error::OpenVpn => Notice::OpenvpnRejected,
+        Error::OpenVpn(error) => {
+            *detail = Some(error);
+            Notice::OpenvpnRejected
+        }
         Error::Custom(_) => Notice::CustomRejected,
     })
 }

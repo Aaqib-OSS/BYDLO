@@ -250,6 +250,13 @@ fn refresh_moves_an_existing_entry_and_never_creates_one() {
         );
         assert!(!entry.refresh(&new).unwrap());
         assert!(!entry.is_enabled().unwrap());
+        entry
+            .enable(&LaunchCommand {
+                program: old.clone(),
+                args: vec![],
+            })
+            .unwrap();
+        assert!(entry.refresh(&old).unwrap());
         entry.enable(&only(&old)).unwrap();
         assert!(!entry.refresh(&old).unwrap());
         assert!(entry.refresh(&new).unwrap());
@@ -287,7 +294,7 @@ fn refresh_changes_only_the_command() {
     assert!(xdg.refresh(new).unwrap());
     assert_eq!(
         fs::read_to_string(xdg.file()).unwrap(),
-        text("\"/new & <2>/bydlo\"")
+        text("\"/new & <2>/bydlo\" \"--autostart\"")
     );
     for custom in ["env A=1 bydlo", "\"/old/bydlo\" \"--mine\"", "bydlo"] {
         fs::write(xdg.file(), text(custom)).unwrap();

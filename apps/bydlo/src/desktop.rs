@@ -75,16 +75,40 @@ impl Desktop {
     }
 }
 
+fn start_hidden(login: bool, minimize: bool, tray: bool) -> bool {
+    login && minimize && tray
+}
+
+#[test]
+fn login_needs_a_tray_to_hide_the_window() {
+    assert!(start_hidden(true, true, true));
+    assert!(!start_hidden(true, true, false));
+    assert!(!start_hidden(true, false, true));
+    assert!(!start_hidden(false, true, true));
+}
+
 fn window_actions(ui: &Desktop) {
     ui.on_quit(|| {
         let _ = slint::quit_event_loop();
     });
     let weak = ui.as_weak();
     ui.window().on_close_requested(move || {
-        if let Some(ui) = weak.upgrade()
-            && !(ui.get_minimize() && ui.get_has_tray())
-        {
-            ui.invoke_quit();
+        if let Some(ui) = weak.upgrade() {
+            if ui.get_minimize() && ui.get_has_tray() {
+                if !ui.get_tray_explained() {
+                    ui.set_tray_explained(true);
+                    desktop::notify_disconnect(ui.get_tray_explanation().to_string());
+                }
+            } else if ui.get_phase() != Phase::Idle
+                || ui.get_tg()
+                || ui.get_zap()
+                || ui.get_zap_busy()
+            {
+                ui.set_confirm_exit(true);
+                return CloseRequestResponse::KeepWindowShown;
+            } else {
+                ui.invoke_quit();
+            }
         }
         CloseRequestResponse::HideWindow
     });
@@ -148,6 +172,7 @@ fn tray_events(ui: &Desktop, wake: &Wake) -> impl FnMut(&Desktop) + use<> {
 pub(super) fn run(
     policy: SafetyPolicy,
     mut instance: Option<desktop::Instance>,
+    login: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let runtime = Runtime::new()?;
     let _guard = runtime.enter();
@@ -185,7 +210,18 @@ pub(super) fn run(
     let tpws = Package::current(Id::Tpws).is_ok();
     ui.set_zap_tpws(tpws);
     ui.set_zap_supported(tpws || Package::current(Id::Zapret2).is_ok());
-    let prefs = ui.read_settings(&store);
+    let first = store.first_launch();
+    let mut prefs = ui.read_settings(&store);
+    if first
+        && !ui.get_mock()
+        && !ui.get_safe()
+        && let Some(prefs) = &mut prefs
+    {
+        desktop::first_launch_defaults(prefs, ui.get_system_proxy_available());
+        if store.save_desktop(prefs.clone()).is_err() {
+            ui.set_notice(Notice::PreferencesSaveFailed);
+        }
+    }
     ui.configure(prefs.as_ref().unwrap_or(&Settings::default()))?;
     if prefs.is_none() {
         ui.set_transfer_available(false);
@@ -235,8 +271,10 @@ pub(super) fn run(
         instance.on_show(ask);
     }
 
-    ui.show()?;
     let mut poll_tray = tray_events(&ui, &wake);
+    if !start_hidden(login, ui.get_minimize(), ui.get_has_tray()) {
+        ui.show()?;
+    }
     let weak = ui.as_weak();
     let state = vpn.clone();
     let telegram = tg.clone();

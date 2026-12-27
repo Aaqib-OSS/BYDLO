@@ -946,7 +946,7 @@ mod tests {
                 .unwrap()
         };
         let links = "#profile-title: Fake\n\nsocks://example.net:1080#A\nsocks://example.net:1080#A\n\
-                     trojan://sample@example.net:443?type=grpc\ninvalid";
+                     trojan://sample@example.net:443?type=unsupported\ninvalid";
         let added = change(&Profiles::default(), links, Change::add("A", URL));
         assert_eq!(added.profiles.labels().len(), 1);
         assert_eq!((added.report.invalid, added.report.duplicates), (2, 1));
@@ -955,7 +955,7 @@ mod tests {
         let clash = r#"mode: rule
 proxies:
   - {type: trojan, server: a.example.org, port: 443, password: sample, unknown: true}
-  - {type: trojan, server: b.example.org, port: 443, password: sample, network: grpc}"#;
+  - {type: trojan, server: b.example.org, port: 443, password: sample, network: unsupported}"#;
         let updated = change(&added.profiles, clash, Change::Refresh(0));
         assert_eq!(updated.profiles.labels().len(), 1);
         assert_eq!(
@@ -1014,10 +1014,10 @@ proxies:
             Some("invalid"),
             Some(r#"{"outbounds":[{"type":"direct"}]}"#),
             Some("#profile-title: Fake"),
-            Some("trojan://sample@example.net:443?type=grpc\ninvalid"),
+            Some("trojan://sample@example.net:443?type=unsupported\ninvalid"),
             Some(
                 r#"proxies:
-  - {type: trojan, server: b.example.org, port: 443, password: sample, network: grpc}"#,
+  - {type: trojan, server: b.example.org, port: 443, password: sample, network: unsupported}"#,
             ),
         ] {
             let result = saved.change_with(

@@ -560,6 +560,12 @@ impl Store {
         Ok(Loaded::Current(state))
     }
 
+    pub fn first_launch(&self) -> bool {
+        [self.path(), self.backup(), self.dir.join("desktop.json")]
+            .into_iter()
+            .all(|path| matches!(path.try_exists(), Ok(false)))
+    }
+
     pub fn settings(&self) -> Result<Settings, StoreError> {
         match self.load()? {
             Loaded::Current(state) => Ok(state.settings),

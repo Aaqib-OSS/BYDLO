@@ -309,7 +309,15 @@ fn waiting_for_the_network_can_be_replaced(ui: &Desktop) {
     choose("Второй");
     assert_eq!((ui.get_selected(), toggled.get()), (1, 1));
     ui.set_network_waiting(false);
+    ui.set_phase(Phase::Connected);
+    ui.invoke_switch_server(0);
+    ui.invoke_switch_server(0);
+    assert_eq!(toggled.get(), 2);
+    ui.set_notice(Notice::ConnectionFailed);
     ui.set_phase(Phase::Idle);
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(150));
+    slint::platform::update_timers_and_animations();
+    ui.set_notice(Notice::None);
     ui.set_selected(0);
 }
 

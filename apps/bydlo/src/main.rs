@@ -42,10 +42,11 @@ fn main() -> std::process::ExitCode {
             // A file system without locks must not keep the application from starting.
             Err(_) => None,
         };
-        if action.is_none() {
+        let login = action.as_deref() == Some("--autostart".as_ref());
+        if action.is_none() || login {
             recover(policy, false);
         }
-        match desktop::run(policy, instance) {
+        match desktop::run(policy, instance, login) {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => {
                 eprintln!("Не удалось открыть интерфейс / Cannot open desktop UI");

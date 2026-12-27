@@ -59,6 +59,7 @@ export enum Notice {
     active-profile,
     cleanup-pending,
     profiles-added,
+    deferred-any, deferred-shadow, deferred-ssh, deferred-naive,
     openvpn-rejected,
     driver-required,
     protocol-unsupported,
@@ -79,6 +80,8 @@ export enum Notice {
     zapret-stopped,
     byedpi-failed,
     byedpi-or-vpn,
+    stop-tool,
+    stop-vpn,
     language-switch-failed,
     autostart-failed,
     theme-exported,
@@ -568,6 +571,50 @@ export component Desktop inherits Window {
     in property <bool> system-vpn;
     in property <bool> safe;
     in property <bool> has-tray;
+    in-out property <bool> tray-explained;
+    in-out property <bool> confirm-exit;
+    out property <string> tray-explanation: @tr("BYDLO stays in the tray. Choose Quit there to stop it.");
+    private property <bool> local-only: !android && !device-active && (!system-proxy || !system-proxy-available);
+    private property <bool> tool-conflict: android || device-active || (zap-tpws && system-proxy);
+    private property <int> next-server: -1;
+    private property <int> next-revision;
+    private property <bool> start-tool;
+    private property <bool> stop-tool;
+    private property <bool> pending-switch: next-server >= 0 || start-tool || stop-tool;
+    public function switch-server(index: int) {
+        if root.pending-switch || !root.can-select || root.loading || root.selected == index { return; }
+        if root.phase == Phase.connected {
+            root.next-server = index;
+            root.next-revision = root.profiles-revision;
+            root.notice = Notice.none;
+            root.toggle();
+        } else {
+            if root.network-waiting { root.toggle(); }
+            root.selected = index;
+            root.profile-selected(index);
+        }
+    }
+    Timer {
+        running: root.pending-switch;
+        interval: 100ms;
+        triggered => {
+            if root.phase == Phase.idle && !root.zap-busy && (!root.stop-tool || !root.zap || root.notice != Notice.none) {
+                if root.notice == Notice.none && !root.system-vpn && !root.loading {
+                    if root.start-tool { root.zapret(); }
+                    else if root.stop-tool && !root.zap { root.toggle(); }
+                    else if root.next-server >= 0 && root.next-server < root.profiles.length && root.next-revision == root.profiles-revision {
+                        root.selected = root.next-server;
+                        root.profile-selected(root.selected);
+                        if root.zap && root.tool-conflict { root.notice = Notice.stop-tool; }
+                        else { root.toggle(); }
+                    }
+                }
+                root.start-tool = false;
+                root.stop-tool = false;
+                root.next-server = -1;
+            }
+        }
+    }
     in property <[ProfileRow]> profiles;
     private property <int> editing: -1;
     private property <string> draft-name;
@@ -611,6 +658,9 @@ export component Desktop inherits Window {
         interval: 16ms;
         triggered => { root.switching = false; }
     }
+    in property <int> ovpn-line;
+    in property <int> ovpn-reason;
+    in property <string> import-reasons;
     in property <int> import-invalid;
     in property <int> import-duplicates;
     in property <int> import-options;
@@ -755,7 +805,7 @@ export component Desktop inherits Window {
     in property <int> skipped-count;
     out property <string> migration-summary: @tr("Copied: {}. Already present: {}. Skipped: {}.", migrated-count, existing-count, skipped-count);
     callback migrate-profiles();
-    private property <bool> dialog-open: (editing >= 0 && editing < profiles.length) || (sharing >= 0 && sharing < profiles.length)
+    private property <bool> dialog-open: confirm-exit || (editing >= 0 && editing < profiles.length) || (sharing >= 0 && sharing < profiles.length)
         || subscriptions-open || login-open || consent-open || helper-step != 0 || migration-step != MigrationStep.closed || transfer-step != 0;
     forward-focus: shell;
     out property <bool> can-drop-file: editing < 0 && sharing < 0 && !loading && !subscriptions-open && !login-open && !consent-open
@@ -838,10 +888,11 @@ export component Desktop inherits Window {
     private property <[image]> symbols: [@image-url("../../ui/icons/vpn.svg"), @image-url("../../ui/icons/tools.svg"), @image-url("../../ui/icons/settings.svg")];
     /// "Connect at launch" waits for the network. Choosing another profile ends the wait.
     in property <bool> network-waiting;
-    private property <bool> can-select: phase == Phase.idle || (network-waiting && phase == Phase.connecting);
+    private property <bool> can-select: !pending-switch && (phase == Phase.idle || (network-waiting && phase == Phase.connecting) || (phase == Phase.connected && !system-vpn && !(android && zap)));
     out property <string> status: phase == Phase.connecting && network-waiting ? @tr("Waiting for the network…") :
         phase == Phase.connecting ? @tr("Connecting…") :
         phase == Phase.connected && split-openvpn ? @tr("Partial VPN") :
+        phase == Phase.connected && local-only ? @tr("Local proxy only") :
         phase == Phase.connected ? (device-active ? @tr("Connected · whole device") : @tr("Connected")) :
         phase == Phase.stopping ? @tr("Stopping…") : @tr("Disconnected");
     out property <bool> offer-paste: profiles.length == 0 && phase == Phase.idle;
@@ -870,6 +921,7 @@ export component Desktop inherits Window {
         if notice == Notice.invalid-qr { return @tr("Choose a PNG or JPEG with one QR code."); }
         if notice == Notice.import-report {
             return @tr("Invalid or unsupported entries skipped: {}. Duplicates skipped: {}.", import-invalid, import-duplicates)
+                + (import-reasons != "" ? " " + import-reasons : "")
                 + (import-options > 0 ? " " + @tr("Profiles with ignored options: {}.", import-options) : "")
                 + (import-sections ? " " + @tr("Only the proxies section was imported.") : "");
         }
@@ -914,6 +966,14 @@ export component Desktop inherits Window {
         if notice == Notice.cleanup-pending { return @tr("Profile deleted. Reopen the app to finish removing its secrets."); }
         if notice == Notice.profiles-changed { return @tr("Profiles changed on disk. Reopen the app."); }
         if notice == Notice.profiles-added { return @tr("Profiles added. Selection unchanged."); }
+        if notice == Notice.deferred-any { return @tr("AnyTLS is not supported yet."); }
+        if notice == Notice.deferred-shadow { return @tr("ShadowTLS is not supported yet."); }
+        if notice == Notice.deferred-ssh { return @tr("SSH is not supported yet."); }
+        if notice == Notice.deferred-naive { return @tr("NaiveProxy is not supported yet."); }
+        if notice == Notice.openvpn-rejected && ovpn-reason == 1 { return @tr("OpenVPN line {}: scripts and plugins are forbidden.", ovpn-line); }
+        if notice == Notice.openvpn-rejected && ovpn-reason == 2 { return @tr("OpenVPN line {}: embed files in the profile.", ovpn-line); }
+        if notice == Notice.openvpn-rejected && ovpn-reason == 3 { return @tr("OpenVPN line {}: invalid or unsupported directive. pull-filter is unsupported.", ovpn-line); }
+        if notice == Notice.openvpn-rejected && ovpn-reason == 4 { return @tr("OpenVPN line {}: invalid block. Password-protected keys are unsupported.", ovpn-line); }
         if notice == Notice.openvpn-rejected { return @tr("OpenVPN file refused: scripts, plugins, external files or unsupported directives."); }
         if notice == Notice.driver-required { return @tr("Install the OpenVPN DCO driver in Settings first."); }
         if notice == Notice.amnezia-key { return @tr("BYDLO cannot read vpn:// keys. Export a .conf file from AmneziaVPN and open it here."); }
@@ -956,6 +1016,8 @@ export component Desktop inherits Window {
         if notice == Notice.zapret-stopped && zap-tpws { return @tr("tpws stopped with an error. Check that the helper is running and turn tpws on again."); }
         if notice == Notice.zapret-stopped { return @tr("Zapret stopped with an error. Check that the helper is running and turn Zapret on again."); }
         if notice == Notice.byedpi-failed { return @tr("ByeDPI stopped with an error. Start it again or choose another strategy."); }
+        if notice == Notice.stop-tool { return android ? @tr("Stop ByeDPI before connecting.") : zap-tpws ? @tr("Stop tpws before connecting.") : @tr("Stop Zapret before connecting."); }
+        if notice == Notice.stop-vpn { return @tr("Disconnect the VPN before starting this tool."); }
         if notice == Notice.byedpi-or-vpn { return @tr("Android runs only one of them at a time: the VPN connection or ByeDPI. Turn off the other one first."); }
         if notice == Notice.autostart-failed { return @tr("Could not change the login entry."); }
         if notice == Notice.language-switch-failed { return @tr("Could not switch language."); }
@@ -1080,18 +1142,22 @@ export component Desktop inherits Window {
                         status: root.loading && root.profiles.length == 0 ? @tr("Updating profiles…") :
                             root.failed ? @tr("Connection error") :
                             root.phase == Phase.stopping ? @tr("Please wait") :
-                            root.phase == Phase.connected && !root.split-openvpn ? @tr("Connected") : root.status;
+                            root.phase == Phase.connected && !root.split-openvpn && !root.local-only ? @tr("Connected") : root.status;
                         ink: root.status-color;
                         canvas: root.canvas;
                         empty: root.offer-paste;
-                        enabled: root.can-toggle || (self.empty && !root.loading && !root.waiting && (!root.android || root.transfer-available));
+                        enabled: (!root.pending-switch && root.can-toggle) || (self.empty && !root.loading && !root.waiting && (!root.android || root.transfer-available));
                         label: root.system-vpn ? @tr("Android VPN settings") :
                             root.loading && self.empty ? @tr("Profiles…") :
                             root.failed ? @tr("Retry") :
                             root.phase == Phase.stopping ? root.status : root.phase == Phase.connecting ? @tr("Cancel") :
                             root.phase == Phase.connected ? @tr("Disconnect") :
                             self.empty ? @tr("Paste link") : @tr("Connect");
-                        activate => { if self.empty { root.import-source(0); } else { root.toggle(); } }
+                        activate => {
+                            if self.empty { root.import-source(0); }
+                            else if root.phase == Phase.idle && root.zap && root.tool-conflict { root.notice = Notice.stop-tool; }
+                            else { root.toggle(); }
+                        }
                     }
                     if root.wide : Rectangle {
                         y: parent.height - 96px; height: 54px;
@@ -1218,11 +1284,7 @@ export component Desktop inherits Window {
                                     accessible-item-selectable: root.can-select;
                                     accessible-item-selected: root.selected == i;
                                     activate => {
-                                        if root.phase != Phase.idle {
-                                            if root.selected == i { return; }
-                                            root.toggle();
-                                        }
-                                        root.selected = i; root.profile-selected(i);
+                                        root.switch-server(i);
                                     }
                                     HorizontalLayout {
                                         padding-left: 12px; padding-right: 12px; spacing: 12px;
@@ -1313,7 +1375,9 @@ export component Desktop inherits Window {
                     padding: root.margin; spacing: 14px; alignment: start;
                     Text { text: root.pages[1]; color: root.ink; font-size: 18px; font-weight: 500; }
                     Text {
-                        text: @tr("These tools work independently of the VPN.");
+                        text: root.android ? @tr("Use ByeDPI or VPN, one at a time.") :
+                            root.zap-tpws ? @tr("tpws cannot run with Whole device or the system proxy.") :
+                            @tr("Zapret cannot run with Whole device, WireGuard or OpenVPN.");
                         color: root.muted; wrap: word-wrap;
                     }
                     Rectangle { height: 1px; background: root.line; }
@@ -1482,7 +1546,10 @@ export component Desktop inherits Window {
                             Action {
                                 width: 116px; enabled: !root.zap-busy; ink: root.zap ? root.ink : root.highlight; outlined: true;
                                 label: root.zap-busy ? @tr("Please wait") : root.zap ? @tr("Stop") : @tr("Start");
-                                activate => { root.zapret(); }
+                                activate => {
+                                    if !root.zap && root.phase != Phase.idle && root.tool-conflict { root.notice = Notice.stop-vpn; }
+                                    else { root.zapret(); }
+                                }
                             }
                         }
                         HorizontalLayout {
@@ -2062,6 +2129,25 @@ export component Desktop inherits Window {
                 }
             }
         }
+        if root.page == 0 && root.phase == Phase.connected && root.profiles.length > 1 && !root.system-vpn && !(root.android && root.zap) : Text {
+            text: @tr("Switching servers may briefly send traffic outside the VPN.");
+            color: root.muted; wrap: word-wrap; font-size: 13px; horizontal-alignment: center;
+        }
+        if root.page == 0 && root.local-only && root.profiles.length > 0 : HorizontalLayout {
+            padding-left: root.margin; padding-right: root.margin; spacing: 8px;
+            Text { text: @tr("Only apps configured to use the local proxy go through the VPN."); color: root.ink; wrap: word-wrap; horizontal-stretch: 1; font-size: 13px; }
+            if root.system-proxy-available && root.phase == Phase.idle : Action {
+                label: @tr("Use system proxy"); ink: root.highlight; activate => { root.system-proxy = true; }
+            }
+        }
+        if root.notice == Notice.stop-tool && root.zap && root.phase == Phase.idle : Action {
+            label: @tr("Stop tool and connect"); enabled: !root.zap-busy && !root.pending-switch; ink: root.highlight;
+            activate => { root.notice = Notice.none; root.stop-tool = true; root.zapret(); }
+        }
+        if root.notice == Notice.stop-vpn && root.phase == Phase.connected && !root.system-vpn : Action {
+            label: @tr("Disconnect and start tool"); ink: root.highlight; enabled: !root.pending-switch;
+            activate => { root.notice = Notice.none; root.start-tool = true; root.toggle(); }
+        }
         if root.notice != Notice.none && root.notice != Notice.offer-key-file : HorizontalLayout {
             padding-left: root.margin + root.safe-area-insets.left;
             padding-right: root.margin + root.safe-area-insets.right; spacing: 8px;
@@ -2487,6 +2573,15 @@ export component Desktop inherits Window {
                     first.text = ""; second.text = ""; appearance.checked = false;
                 }
             }
+        }
+    }
+    if root.confirm-exit : Modal {
+        open: root.dialog-open; surface: root.sheet-color; line: root.line; limit: 400px; gap: 12px;
+        cancel => { root.confirm-exit = false; }
+        Text { text: @tr("Quit BYDLO and disconnect active sessions?"); wrap: word-wrap; color: root.ink; }
+        HorizontalLayout {
+            Action { label: @tr("Dialog" => "Cancel"); ink: root.muted; activate => { root.confirm-exit = false; } }
+            Action { label: @tr("Quit"); ink: root.danger; activate => { root.quit(); } }
         }
     }
 }

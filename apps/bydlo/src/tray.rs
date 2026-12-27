@@ -48,9 +48,31 @@ pub(super) fn create(
     #[cfg(target_os = "macos")]
     let builder = builder.with_icon_templated(image);
     #[cfg(windows)]
-    let builder = builder.with_icon(image);
+    let builder = builder.with_icon(image).with_menu_on_left_click(false);
     let icon = builder.with_menu(Box::new(menu)).build().ok()?;
     let (tx, clicks) = std::sync::mpsc::channel();
+    #[cfg(windows)]
+    let wake = std::sync::Arc::new(wake);
+    #[cfg(windows)]
+    {
+        use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
+        let clicks = tx.clone();
+        let wake = wake.clone();
+        let id = items[0].id().clone();
+        TrayIconEvent::set_event_handler(Some(move |event| {
+            if matches!(
+                event,
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                }
+            ) {
+                let _ = clicks.send(MenuEvent { id: id.clone() });
+                wake();
+            }
+        }));
+    }
     MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event| {
         let _ = tx.send(event);
         wake();

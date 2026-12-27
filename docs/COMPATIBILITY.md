@@ -200,3 +200,16 @@
 ## BYDLO 0.4
 
 Матрица для 0.4.x — в [ветке `legacy/0.4`](https://github.com/endercodezz/BYDLO/blob/legacy/0.4/docs/COMPATIBILITY.md).
+
+## Транспорты и ограничения импорта 0.9
+
+| Профиль или функция | Поддержка |
+|---|---|
+| VLESS, VMess, Trojan через TCP или WebSocket | sing-box и Xray |
+| gRPC, HTTPUpgrade, XHTTP и SplitHTTP | 🧩 Xray. Для gRPC укажите имя сервиса |
+| Shadowsocks с плагином SIP003 | ❌ Плагины не запускаются |
+| Hysteria 2 со сменой портов | ❌ Только один порт |
+| VLESS encryption | ❌ Кроме `none` |
+| mKCP, имитация HTTP в TCP, Trojan REALITY | ❌ |
+| AnyTLS, ShadowTLS, SSH, NaiveProxy | ❌ Отложены за пределы 0.9 |
+| AmneziaWG с HeaderProtectionKey, ContentPaddingAddition или RekeyAfterTime | ❌ Отложены до проверки совместимости всех движков |

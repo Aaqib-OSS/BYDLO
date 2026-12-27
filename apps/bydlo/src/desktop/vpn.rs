@@ -169,6 +169,11 @@ impl Vpn {
             return;
         }
         ui.set_notice(Notice::None);
+        if ui.get_zap() && (ui.get_device_active() || (ui.get_zap_tpws() && ui.get_system_proxy()))
+        {
+            ui.set_notice(Notice::StopTool);
+            return;
+        }
         if ui.get_safe() && !ui.get_mock() {
             ui.set_notice(Notice::SafetyLock);
             return;

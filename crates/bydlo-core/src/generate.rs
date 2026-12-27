@@ -268,6 +268,56 @@ fn credentials(engine: Engine, input: &ImportedProfile) -> Result<(Kind, Value)>
     })
 }
 
+/// Panel metadata is kept in encrypted options. Never discard security or transport controls.
+pub(crate) fn metadata(key: &str, value: &str) -> bool {
+    if value.is_empty() && matches!(key, "ech" | "plugin" | "extra") {
+        return true;
+    }
+    let lower = key.to_ascii_lowercase();
+    !matches!(
+        lower.as_str(),
+        "allowinsecure"
+            | "insecure"
+            | "allow_insecure"
+            | "disable_sni"
+            | "headertype"
+            | "alpn"
+            | "encryption"
+            | "flow"
+            | "fp"
+            | "host"
+            | "mode"
+            | "path"
+            | "servicename"
+            | "authority"
+            | "sid"
+            | "spx"
+            | "pbk"
+            | "type"
+            | "obfs"
+            | "obfs-password"
+            | "extra"
+            | "congestion_control"
+            | "udp_relay_mode"
+            | "plugin"
+            | "mport"
+            | "ports"
+            | "ech"
+            | "pqv"
+            | "peer"
+            | "tls"
+            | "reality"
+            | "security"
+            | "sni"
+            | "network"
+            | "transport"
+    ) && ![
+        "cert", "verify", "pin", "insecure", "key", "tls", "auth", "encrypt",
+    ]
+    .iter()
+    .any(|term| lower.contains(term))
+}
+
 /// Use the same checks as generation without serializing an entire configuration.
 pub(crate) fn supports_link(input: &ImportedProfile) -> bool {
     [Engine::SingBox, Engine::Xray].into_iter().any(|engine| {
@@ -329,8 +379,17 @@ fn stream_settings<'a>(
     if quic && !sing {
         return Err(Error::Protocol);
     }
-    let ws = match p.transport.as_deref() {
+    let transport = p.transport.as_deref();
+    let xhttp = matches!(transport, Some("xhttp" | "splithttp"));
+    let grpc = transport == Some("grpc");
+    let upgrade = transport == Some("httpupgrade");
+    let ws = match transport {
         None | Some("tcp" | "raw") => false,
+        Some("grpc" | "httpupgrade" | "xhttp" | "splithttp")
+            if !sing && matches!(kind, Kind::Vless | Kind::Vmess | Kind::Trojan) =>
+        {
+            false
+        }
         Some("ws") if matches!(kind, Kind::Vless | Kind::Vmess | Kind::Trojan) => true,
         _ => return Err(Error::Option),
     };
@@ -350,6 +409,9 @@ fn stream_settings<'a>(
         return Err(Error::PlainVless);
     }
     let mut websocket = json!({});
+    if xhttp {
+        websocket["mode"] = json!("auto");
+    }
     let mut options = TlsOptions {
         server_name: p.server_name.as_deref(),
         ..TlsOptions::default()
@@ -372,16 +434,44 @@ fn stream_settings<'a>(
             "flow" if kind == Kind::Vless && security != "none" => {
                 auth["flow"] = json!(flow(value, sing)?)
             }
-            "path" | "host" if ws && value.chars().any(char::is_control) => {
+            "extra" if value.is_empty() => (),
+            "extra" if xhttp => {
+                let extra: Value = serde_json::from_str(value).map_err(|_| Error::Option)?;
+                if !device::valid_extra(&extra) {
+                    return Err(Error::Option);
+                }
+                websocket["extra"] = extra;
+            }
+            "mode"
+                if xhttp
+                    && matches!(
+                        value.as_str(),
+                        "auto" | "packet-up" | "stream-up" | "stream-one"
+                    ) =>
+            {
+                websocket["mode"] = json!(value)
+            }
+            "type" if grpc && kind == Kind::Vmess && value == "gun" => (),
+            "mode" if grpc && matches!(value.as_str(), "gun" | "multi") => {
+                websocket["multiMode"] = json!(value == "multi")
+            }
+            "serviceName" | "authority" if grpc && !value.chars().any(char::is_control) => {
+                websocket[key] = json!(value)
+            }
+            "path" if grpc && kind == Kind::Vmess && !value.chars().any(char::is_control) => {
+                websocket["serviceName"] = json!(value.trim_start_matches('/'))
+            }
+            "path" | "host" if (ws || upgrade || xhttp) && value.chars().any(char::is_control) => {
                 return Err(Error::Option);
             }
+            "path" | "host" if xhttp || upgrade => websocket[key] = json!(value),
             "path" if ws => websocket["path"] = json!(value),
             "host" if ws => ws_host = Some(value.as_str()),
             "serviceName" | "path" | "host" | "type"
                 if kind == Kind::Vmess && (value.is_empty() || value == "none") => {}
             // WebSocket runs over HTTP/1.1. Without a list both engines offer exactly that; with
             // `h2` in it the server may choose HTTP/2, and the handshake fails.
-            "alpn" if ws && security != "none" => (),
+            "alpn" if (ws || upgrade) && security != "none" => (),
             "fp" if quic => (),
             "fp" if security != "none" => options.fingerprint = Some(value),
             "pbk" if reality && !value.is_empty() => options.public_key = Some(value),
@@ -392,6 +482,7 @@ fn stream_settings<'a>(
                 obfs_password = Some(value).filter(|v| !v.is_empty())
             }
             key if kind == Kind::Tuic && valid_tuic(key, value) => auth[key] = json!(value),
+            key if metadata(key, value) => (),
             _ => return Err(Error::Option),
         }
     }
@@ -423,7 +514,7 @@ fn stream_settings<'a>(
     Ok(Stream {
         security,
         tls,
-        websocket: ws.then_some(websocket),
+        websocket: (ws || grpc || upgrade || xhttp).then_some(websocket),
     })
 }
 
@@ -560,9 +651,16 @@ fn xray_outbound(p: &Profile, kind: Kind, mut auth: Value, stream: Stream<'_>) -
         auth["port"] = json!(p.port);
         json!({"servers":[auth]})
     };
-    let mut stream = json!({"network":if websocket.is_some(){"ws"}else{"raw"},"security":security});
-    if let Some(websocket) = websocket {
-        stream["wsSettings"] = websocket
+    let mut stream = json!({"network":"raw","security":security});
+    if let Some(settings) = websocket {
+        let network = match p.transport.as_deref() {
+            Some("xhttp" | "splithttp") => "xhttp",
+            Some("grpc") => "grpc",
+            Some("httpupgrade") => "httpupgrade",
+            _ => "ws",
+        };
+        stream["network"] = json!(network);
+        stream[format!("{network}Settings")] = settings
     }
     if !tls.is_null() {
         stream[if security == "reality" {

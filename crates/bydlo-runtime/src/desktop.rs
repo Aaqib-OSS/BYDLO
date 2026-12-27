@@ -88,7 +88,7 @@ pub fn set_autostart(policy: SafetyPolicy, enabled: bool) -> std::io::Result<()>
     if enabled {
         entry.enable(&LaunchCommand {
             program: login_program()?,
-            args: Vec::new(),
+            args: vec!["--autostart".into()],
         })
     } else {
         entry.disable()
@@ -256,6 +256,35 @@ impl Profiles {
 }
 /// Whether sing-box and Xray profiles can run in "whole device" mode here: TUN needs the helper,
 /// which authenticates the desktop session before starting either engine.
+pub fn first_launch_defaults(prefs: &mut Settings, system_proxy: bool) {
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    let verified = crate::engines::helper::verified_version().is_some();
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    let verified = false;
+    choose_defaults(prefs, verified, system_proxy, cfg!(target_os = "macos"));
+}
+
+fn choose_defaults(prefs: &mut Settings, verified: bool, proxy: bool, needs_helper: bool) {
+    prefs.tray = true;
+    prefs.device_mode = verified;
+    prefs.system_proxy = !verified && proxy && !needs_helper;
+}
+
+#[test]
+fn first_launch_uses_a_verified_helper_or_the_available_system_proxy() {
+    for (helper, proxy, mac, expected) in [
+        (true, true, false, (true, false)),
+        (false, true, false, (false, true)),
+        (false, true, true, (false, false)),
+        (false, false, false, (false, false)),
+    ] {
+        let mut prefs = Settings::default();
+        choose_defaults(&mut prefs, helper, proxy, mac);
+        assert!(prefs.tray);
+        assert_eq!((prefs.device_mode, prefs.system_proxy), expected);
+    }
+}
+
 pub const DEVICE_MODE: bool = cfg!(any(windows, target_os = "linux", target_os = "macos"));
 
 /// How one profile connects with the saved preferences.
