@@ -85,7 +85,7 @@ pub(super) fn bind(
     ui: &Desktop,
     state: Rc<RefCell<Vpn>>,
     store: Arc<Store>,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<Option<Arc<bydlo_runtime::profiles::Choices>>, Box<dyn std::error::Error>> {
     #[cfg(target_os = "linux")]
     {
         let weak = ui.as_weak();
@@ -127,10 +127,10 @@ pub(super) fn bind(
         move || current.borrow().profiles.clone(),
         move |profiles| saved.borrow_mut().profiles = profiles,
     );
-    if !ui.get_mock() && !ui.get_safe() {
+    let choices = (!ui.get_mock() && !ui.get_safe()).then(|| {
         let current = state.clone();
-        ui.bind_selection(store.clone(), move || current.borrow().profiles.clone());
-    }
+        ui.bind_selection(store.clone(), move || current.borrow().profiles.clone())
+    });
     if ui.get_mock() {
         let mut state = state.borrow_mut();
         state.profiles.append(desktop::parse_subscription(
@@ -161,6 +161,7 @@ pub(super) fn bind(
             let selection = Import::select(source);
             ui.set_loading(false);
             match selection {
+                Ok(Some(Import::Clipboard(ref text))) if ui.paste_subscription(text) => (),
                 Ok(Some(input)) => {
                     if !matches!(
                         ui.get_notice(),
@@ -175,7 +176,7 @@ pub(super) fn bind(
             }
         });
     });
-    Ok(())
+    Ok(choices)
 }
 
 impl Desktop {

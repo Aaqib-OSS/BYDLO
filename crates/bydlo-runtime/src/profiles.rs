@@ -12,6 +12,45 @@ pub(crate) mod key_file;
 
 pub mod subscriptions;
 
+/// A flush waits for an in-flight write and also drains choices queued before
+/// the worker could start. The UI never waits on the writer while selecting.
+#[derive(Default)]
+#[allow(missing_debug_implementations)]
+pub struct Choices {
+    pending: std::sync::Mutex<Option<(Profiles, Option<usize>)>>,
+    failed: std::sync::Mutex<bool>,
+}
+
+impl Choices {
+    pub fn queue(&self, profiles: Profiles, index: Option<usize>) {
+        *self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((profiles, index));
+    }
+
+    pub fn flush(&self, store: &Store) -> Result<(), ProfileError> {
+        let mut failed = self
+            .failed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some((profiles, index)) = pending {
+            let result = profiles.save_selection(store, index);
+            *failed = result.is_err();
+            result
+        } else if *failed {
+            Err(ProfileError::Changed)
+        } else {
+            Ok(())
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Source {
     pub(crate) name: String,

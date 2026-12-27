@@ -5,7 +5,7 @@ use bydlo_runtime::{
     color::{self, Rgb},
     latency::{Latency, Progress, WindowCheck},
     network::RequestLog,
-    profiles::{ProfileEdit, ProfileError, Profiles},
+    profiles::{Choices, ProfileEdit, ProfileError, Profiles},
     safety::SafetyPolicy,
     share,
     storage::{
@@ -16,10 +16,7 @@ use bydlo_runtime::{
     vault::VaultError,
 };
 use slint::{ComponentHandle, Model};
-use std::{
-    rc::Rc,
-    sync::{Arc, Mutex, PoisonError},
-};
+use std::{rc::Rc, sync::Arc};
 
 /// One settings writer per window. Only successful snapshots are acknowledged.
 pub(super) struct Preferences {
@@ -617,26 +614,21 @@ impl Desktop {
         &self,
         store: Arc<Store>,
         current: impl Fn() -> Profiles + 'static,
-    ) {
-        type Choice = Arc<Mutex<Option<(Profiles, Option<usize>)>>>;
-        let latest = Choice::default();
-        let writing = Arc::new(Mutex::new(()));
+    ) -> Arc<Choices> {
+        let choices = Arc::new(Choices::default());
+        let pending = choices.clone();
         let weak = self.as_weak();
         self.on_profile_selected(move |index| {
             let Some(ui) = weak.upgrade() else { return };
             ui.set_choice_revision(ui.get_choice_revision().wrapping_add(1));
             let index = usize::try_from(index).ok();
-            *latest.lock().unwrap_or_else(PoisonError::into_inner) = Some((current(), index));
-            let (latest, writing, store) = (latest.clone(), writing.clone(), store.clone());
+            pending.queue(current(), index);
+            let (pending, store) = (pending.clone(), store.clone());
             let window = weak.clone();
             let worker = std::thread::Builder::new()
                 .name("profile-choice".into())
                 .spawn(move || {
-                    let _turn = writing.lock().unwrap_or_else(PoisonError::into_inner);
-                    let choice = latest.lock().unwrap_or_else(PoisonError::into_inner).take();
-                    if let Some((profiles, index)) = choice
-                        && profiles.save_selection(&store, index).is_err()
-                    {
+                    if pending.flush(&store).is_err() {
                         let _ = window.upgrade_in_event_loop(|ui| {
                             ui.set_notice(Notice::PreferencesSaveFailed);
                         });
@@ -648,6 +640,7 @@ impl Desktop {
                 ui.set_notice(Notice::PreferencesSaveFailed);
             }
         });
+        choices
     }
 
     /// "TCP latency" (#770): only after a click, and the results belong to the list on screen.

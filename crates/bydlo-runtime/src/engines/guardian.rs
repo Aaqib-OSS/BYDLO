@@ -122,33 +122,36 @@ impl Runner for Guardian {
         })
     }
 }
+// Private exit status after READY. Startup failures use the pipe protocol.
+const RECOVERY_REQUIRED: u8 = 42;
+
+fn guardian_result(code: Option<i32>) -> Result<(), Error> {
+    match code {
+        Some(0) => Ok(()),
+        Some(n) if n == i32::from(RECOVERY_REQUIRED) => Err(Error::Proxy),
+        _ => Err(Error::Process),
+    }
+}
+
 impl Process for Remote {
     async fn wait(&mut self) -> Result<(), Error> {
-        self.child
-            .wait()
-            .await
-            .map_err(|_| Error::Process)
-            .and_then(|status| {
-                if status.success() {
-                    Ok(())
-                } else {
-                    Err(Error::Process)
-                }
-            })
+        guardian_result(self.child.wait().await.map_err(|_| Error::Process)?.code())
     }
     async fn stop_tree(&mut self) -> Result<(), Error> {
         self.owner.take();
-        if self
-            .child
-            .wait()
-            .await
-            .map_err(|_| Error::Process)?
-            .success()
-        {
-            Ok(())
-        } else {
-            Err(Error::Process)
-        }
+        self.wait().await
+    }
+}
+
+#[test]
+fn remote_exit_preserves_rollback_failure() {
+    assert_eq!(guardian_result(Some(0)), Ok(()));
+    assert_eq!(
+        guardian_result(Some(i32::from(RECOVERY_REQUIRED))),
+        Err(Error::Proxy)
+    );
+    for status in [None, Some(1)] {
+        assert_eq!(guardian_result(status), Err(Error::Process));
     }
 }
 
@@ -328,10 +331,9 @@ pub(super) async fn supervise<R: Runner>(
         Some((lease, _)) => lease.rollback().await,
         None => Ok(()),
     };
-    timeout(Duration::from_secs(4), child.stop_tree())
-        .await
-        .map_err(|_| Error::StopTimeout)??;
+    let stopped = timeout(Duration::from_secs(4), child.stop_tree()).await;
     restored?;
+    stopped.map_err(|_| Error::StopTimeout)??;
     // A confirmed rollback lets the supervisor treat the exit as retryable.
     monitor_result
 }
@@ -373,18 +375,15 @@ pub fn run_guardian(args: Vec<OsString>) -> ExitCode {
     #[cfg(not(target_os = "macos"))]
     let lease = &mut lease;
     let (tx, rx) = oneshot::channel();
-    if runtime
-        .block_on(supervise(
-            &mut desktop::Desktop,
-            plan,
-            owner_exit(system_proxy.then_some(tx)),
-            std::io::stdout(),
-            system_proxy.then_some((lease, rx)),
-        ))
-        .is_ok()
-    {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
+    match runtime.block_on(supervise(
+        &mut desktop::Desktop,
+        plan,
+        owner_exit(system_proxy.then_some(tx)),
+        std::io::stdout(),
+        system_proxy.then_some((lease, rx)),
+    )) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(Error::Proxy | Error::Journal) => ExitCode::from(RECOVERY_REQUIRED),
+        Err(_) => ExitCode::FAILURE,
     }
 }

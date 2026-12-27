@@ -804,6 +804,9 @@ export component Desktop inherits Window {
     callback zapret();
     callback copy-link();
     callback import-source(int);
+    out property <string> feed-label: @tr("Subscription");
+    callback cancel-subscription() -> bool;
+    in property <bool> feed-writing;
     callback subscription(int, bool, string, string);
     in property <[string]> subscription-names;
     /// Servers of each subscription, for the question before its removal.
@@ -1172,22 +1175,22 @@ export component Desktop inherits Window {
                                                         @tr("Import and save");
                                                     color: root.muted; font-size: 12px; vertical-alignment: center;
                                                 }
-                                                for source[i] in [@tr("Clipboard"), @tr("File"), @tr("QR image")] : Command {
+                                                for source[i] in [@tr("Clipboard"), @tr("File"), @tr("QR image"), @tr("Subscription by URL")] : Command {
                                                     label: source; ink: root.ink; height: Metrics.target;
-                                                    activate => { root.import-source(i); sources.close(); }
+                                                    enabled: i != 3 || root.can-manage-subscriptions;
+                                                    activate => {
+                                                        if i == 3 { root.subscriptions-open = true; }
+                                                        else { root.import-source(i); }
+                                                        sources.close();
+                                                    }
                                                     HorizontalLayout {
                                                         padding-left: 10px; spacing: 10px;
                                                         Image {
-                                                            source: [@image-url("../../ui/icons/clipboard.svg"), @image-url("../../ui/icons/file.svg"), @image-url("../../ui/icons/qr.svg")][i];
+                                                            source: [@image-url("../../ui/icons/clipboard.svg"), @image-url("../../ui/icons/file.svg"), @image-url("../../ui/icons/qr.svg"), @image-url("../../ui/icons/link.svg")][i];
                                                             width: 16px; height: 16px; y: (parent.height - self.height) / 2; colorize: root.muted;
                                                         }
-                                                        Text { text: source; color: root.ink; font-size: 14px; vertical-alignment: center; }
+                                                        Text { text: source; color: i == 3 && !root.can-manage-subscriptions ? root.muted : root.ink; font-size: 14px; vertical-alignment: center; }
                                                     }
-                                                }
-                                                Action {
-                                                    label: @tr("Subscription by URL"); ink: root.highlight;
-                                                    enabled: root.can-manage-subscriptions;
-                                                    activate => { root.subscriptions-open = true; sources.close(); }
                                                 }
                                             }
                                         }
@@ -2185,7 +2188,11 @@ export component Desktop inherits Window {
     if root.subscriptions-open : subscriptions := Modal {
         open: root.dialog-open; surface: root.sheet-color; line: root.line; limit: 420px; gap: 10px;
         step: root.confirm-feed ? 1 : 0;
-        cancel => { if root.confirm-feed { root.confirm-feed = false; } else { root.subscriptions-open = false; } }
+        busy: root.feed-writing;
+        cancel => {
+            if root.confirm-feed { root.confirm-feed = false; }
+            else if !root.loading || root.cancel-subscription() { root.subscriptions-open = false; }
+        }
         Text {
             text: root.confirm-feed ? @tr("Remove subscription?") : @tr("Subscription by URL");
             color: root.ink; font-size: 16px; font-weight: 600;
@@ -2199,7 +2206,7 @@ export component Desktop inherits Window {
             }
             HorizontalLayout {
                 spacing: 8px;
-                Action {
+                if !root.feed-writing : Action {
                     label: @tr("Dialog" => "Cancel"); ink: root.ink;
                     activate => { subscriptions.cancel(); }
                 }
@@ -2232,10 +2239,12 @@ export component Desktop inherits Window {
                 }
             }
             feed-name := LineEdit {
+                enabled: !root.loading;
                 placeholder-text: @tr("New subscription name");
                 accessible-label: self.placeholder-text;
             }
             address := LineEdit {
+                enabled: !root.loading;
                 placeholder-text: @tr("HTTPS URL"); input-type: InputType.password;
                 accessible-label: self.placeholder-text;
             }
@@ -2247,7 +2256,7 @@ export component Desktop inherits Window {
             }
             HorizontalLayout {
                 spacing: 8px;
-                Action {
+                if !root.feed-writing : Action {
                     label: @tr("Dialog" => "Cancel"); ink: root.ink;
                     activate => { subscriptions.cancel(); }
                 }
