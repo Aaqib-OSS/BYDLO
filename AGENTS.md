@@ -192,5 +192,6 @@ The model is defined in ADR-0007 (`docs/ARCHITECTURE.md`).
 
 Only these are allowed: skills `.claude/skills/<name>/SKILL.md`, hooks `.claude/hooks/`,
 registration `.claude/settings.json`, inventory `.claude/README.md`.
-Never create `.agents`, `.codex`, `.cursor` or similar directories.
+`.agents` is allowed only as a symlink to `.claude`, for agents that look for skills there; never put separate files in it.
+Never create `.codex`, `.cursor` or similar directories.
 Hooks must never start engines, touch the network configuration, build the project or do anything risky.
