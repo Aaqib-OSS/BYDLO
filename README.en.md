@@ -127,7 +127,7 @@ Thank you to everyone who helps the project ❤️
 ## License
 
 BYDLO — Bypass Your Digital Limitations Online<br>
-Copyright (C) 2026 endercodezz and BYDLO contributors
+Copyright (C) 2026–2027 endercodezz and BYDLO contributors
 
 BYDLO is available under the [GNU General Public License v3.0 or later](LICENSE).
 Third-party components have [their own licenses](THIRD_PARTY_NOTICES.md) (in Russian).
