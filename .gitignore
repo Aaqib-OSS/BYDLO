@@ -21,7 +21,8 @@ artifacts/
 Thumbs.db
 
 # Claude Code local settings
-.claude/settings.local.json
+.agents/settings.local.json
+.agents/worktrees/
 
 # Python bytecode
 __pycache__/

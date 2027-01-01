@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Self-test for the PreToolUse network guard. Only feeds JSON to the hook; executes nothing it describes.
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-hook="$root/.claude/hooks/pre-tool-use-network-guard.sh"
+hook="$root/.agents/hooks/pre-tool-use-network-guard.sh"
 fail=0
 
 check() {
@@ -52,8 +52,8 @@ fi
   cd "$repo"
   git init -q
   git config core.autocrlf false
-  mkdir -p .claude/hooks crates/example/src apps/example/tests
-  cp "$root/.claude/hooks/post-tool-use-check.sh" .claude/hooks/
+  mkdir -p .agents/hooks crates/example/src apps/example/tests
+  cp "$root/.agents/hooks/post-tool-use-check.sh" .agents/hooks/
   fixture='const PATH: &str = "C:\\x.inf";'
   echo "$fixture" > crates/example/src/unchanged.rs
   touch AGENTS.md crates/example/src/lib.rs
@@ -62,7 +62,7 @@ fi
 
   check_post() {
     local code=0 output
-    output="$(bash .claude/hooks/post-tool-use-check.sh </dev/null 2>&1)" || code=$?
+    output="$(bash .agents/hooks/post-tool-use-check.sh </dev/null 2>&1)" || code=$?
     if [[ $code != "$1" || "$output" != *"$2"* ]]; then
       echo "FAIL post-tool-use ($1 $2): got $code $output"
       exit 1

@@ -1,4 +1,4 @@
-# .claude inventory
+# .agents inventory
 
 | Path | Kind | Purpose |
 |------|------|---------|
@@ -13,4 +13,4 @@ Claude Code discovers project skills in `.claude/skills/`; they need no entry in
 
 Hooks are Bash scripts. On Windows they need Git Bash (or another bash) on `PATH`.
 No hook builds the project: builds and tests run only in GitHub Actions (`AGENTS.md`, section 0).
-`.agents` is a symlink to this directory. No other agent-specific directories are allowed (see `AGENTS.md`).
+`.claude` is a symlink to this directory, so Claude Code finds the same files. No other agent-specific directories are allowed (see `AGENTS.md`).

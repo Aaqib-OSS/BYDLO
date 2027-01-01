@@ -8,7 +8,7 @@
       {
         "matcher": "Bash",
         "hooks": [
-          { "type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre-tool-use-network-guard.sh\"", "timeout": 10 }
+          { "type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR/.agents/hooks/pre-tool-use-network-guard.sh\"", "timeout": 10 }
         ]
       }
     ],
@@ -16,7 +16,7 @@
       {
         "matcher": "Write|Edit|Bash",
         "hooks": [
-          { "type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/post-tool-use-check.sh\"", "timeout": 20 }
+          { "type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR/.agents/hooks/post-tool-use-check.sh\"", "timeout": 20 }
         ]
       }
     ]
