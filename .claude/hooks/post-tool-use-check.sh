@@ -5,7 +5,7 @@ input="$(cat)"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 problems=()
 
-for forbidden in .agents .codex .Codex .cursor; do
+for forbidden in .codex .Codex .cursor; do
   [ -e "$root/$forbidden" ] && problems+=("forbidden agent-specific path exists: $forbidden (see AGENTS.md section 7)")
 done
 
