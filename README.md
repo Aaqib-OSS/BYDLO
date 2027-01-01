@@ -128,7 +128,7 @@ BYDLO использует работу этих проектов:
 ## Лицензия
 
 BYDLO — Bypass Your Digital Limitations Online<br>
-Copyright (C) 2026 endercodezz и участники проекта BYDLO
+Copyright (C) 2026–2027 endercodezz и участники проекта BYDLO
 
 BYDLO распространяется по лицензии [GNU GPL версии 3.0 или более поздней](LICENSE).
 У сторонних компонентов [свои лицензии](THIRD_PARTY_NOTICES.md).

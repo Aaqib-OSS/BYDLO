@@ -704,8 +704,8 @@ msgid "About BYDLO · {}"
 msgstr "О программе BYDLO · {}"
 
 msgctxt "Desktop"
-msgid "© 2026 endercodezz and BYDLO contributors. Free software under GPL-3.0, without any warranty."
-msgstr "© 2026 endercodezz и участники проекта BYDLO. Свободная программа под лицензией GPL-3.0, без каких-либо гарантий."
+msgid "© 2026–2027 endercodezz and BYDLO contributors. Free software under GPL-3.0, without any warranty."
+msgstr "© 2026–2027 endercodezz и участники проекта BYDLO. Свободная программа под лицензией GPL-3.0, без каких-либо гарантий."
 
 msgctxt "Desktop"
 msgid "Nix · To update, run nix flake update bydlo in your system configuration, then nixos-rebuild switch. For nix run, add --refresh."
