@@ -59,7 +59,7 @@ Do not weaken the safety policy or force mock in normal entry points to reconcil
 
 Safety mechanisms in the code base (keep them working):
 
-- `BYDLO_SAFE_DEV=1` (set by `scripts/env.sh` / `scripts/env.ps1`, `.claude/settings.json` and CI) makes
+- `BYDLO_SAFE_DEV=1` (set by `scripts/env.sh` / `scripts/env.ps1`, `.agents/settings.json` and CI) makes
   `bydlo_runtime::safety::SafetyPolicy` refuse every real engine start and privileged operation.
   Every such code path calls `SafetyPolicy::ensure_allowed` first.
 - **Mock Mode** (`--mock` flag or `BYDLO_MOCK=1`) replaces every engine with the
@@ -83,7 +83,7 @@ apps/bydlo-android     Android application (Kotlin, Rust and Slint, ADR-0012).
 ui/                    Icons and translations. The UI is in apps/bydlo/desktop.slint.
 docs/                  User guides, architecture decisions, roadmap, build, testing, compatibility (Russian).
 scripts/               env + check scripts (bash and PowerShell).
-.claude/               Agent skills, hooks, settings (see .claude/README.md).
+.agents/               Agent skills, hooks, settings (see .agents/README.md). `.claude` is a symlink to it.
 notice.json            Announcement read by installed 0.4 apps from `main`; keep it until 0.9.0 replaces 0.4.
 ```
 
@@ -148,7 +148,7 @@ and checks the Rust code for the Android targets, never the `VpnService` or engi
 - English translations are allowed in `README.en.md` and `CONTRIBUTING.en.md`.
   The Russian originals are authoritative.
   Whenever an original changes, update all its existing translations in the same PR.
-- This file (`AGENTS.md`) and `.claude/` stay in English (agent configuration). Code comments and commit messages stay in English.
+- This file (`AGENTS.md`) and `.agents/` stay in English (agent configuration). Code comments and commit messages stay in English.
 - Use Mock Mode for screenshots. Use the Russian UI for Russian docs and the English UI for English docs.
 
 ## 6. Git
@@ -190,8 +190,8 @@ The model is defined in ADR-0007 (`docs/ARCHITECTURE.md`).
 
 ## 7. Agent configuration locations
 
-Only these are allowed: skills `.claude/skills/<name>/SKILL.md`, hooks `.claude/hooks/`,
-registration `.claude/settings.json`, inventory `.claude/README.md`.
-`.agents` is allowed only as a symlink to `.claude`, for agents that look for skills there; never put separate files in it.
+Only these are allowed: skills `.agents/skills/<name>/SKILL.md`, hooks `.agents/hooks/`,
+registration `.agents/settings.json`, inventory `.agents/README.md`.
+`.claude` is only a symlink to `.agents`, for Claude Code; never turn it into a separate directory.
 Never create `.codex`, `.cursor` or similar directories.
 Hooks must never start engines, touch the network configuration, build the project or do anything risky.
